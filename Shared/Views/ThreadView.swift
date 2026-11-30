@@ -51,6 +51,7 @@ struct ThreadView: View {
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, 16)
+                .padding(.top, duo ? 22 : 0)   // no top bar on the Duo: room from the screen's edge
                 .frame(maxWidth: 780, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }

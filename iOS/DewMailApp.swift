@@ -90,6 +90,9 @@ private struct TabsInset: ViewModifier {
                 ScrollView(.horizontal, showsIndicators: false) { MailboxTabs().padding(.horizontal, 18) }
                     .padding(.vertical, 6)
                     .background(Theme.background)
+            } else {
+                // The Duo has no top bar or top safe area, so give the title room from the screen's edge.
+                Theme.background.frame(height: 22)
             }
         }
     }
