@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (8)</title>
+      <sparkle:version>8</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Unread count on the Dock icon (all unread, or new only); a draft in a conversation shows at its end with a pencil to carry on, and a Draft marker in the list; trackpad haptics on swipes; the toolbar no longer jumps around at in-between window sizes.</description>
+      <pubDate>Mon, 30 Nov 2026 16:44:17 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-8/DewMail.dmg" sparkle:edSignature="3MclZMkJ3VnhSiHtsBtUfoABVqaG7rV7QVBhptqneZukGfGDGW6GDCQ/KjUMLYn8lc1/X5YMI5f13gJMs9IpCw==" length="2452932" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (7)</title>
       <sparkle:version>7</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
