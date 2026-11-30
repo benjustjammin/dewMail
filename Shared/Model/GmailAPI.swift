@@ -157,6 +157,11 @@ struct GmailAPI {
         return try await perform(request)
     }
 
+    /// The conversation a message is in.
+    func threadID(ofMessage id: String) async throws -> String? {
+        try await get("messages/\(id)", ["format": "minimal"])["threadId"] as? String
+    }
+
     /// Moves a conversation to Gmail's Bin (it stays there for 30 days).
     func trash(_ threadID: String) async throws {
         _ = try await send("threads/\(threadID)/trash", [:])

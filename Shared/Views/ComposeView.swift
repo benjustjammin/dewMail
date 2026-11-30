@@ -126,7 +126,7 @@ struct ComposeView: View {
         }
         .modifier(LinkPrompt(controller: formatting))
         .onAppear {   // debug: `-DewMailLater YES` opens Send Later (screenshots)
-            if UserDefaults.standard.bool(forKey: "DewMailLater") { pickedTime = Self.laterChoices()[1].1; showingLater = true }
+            if UserDefaults.standard.bool(forKey: "DewMailLater") { pickedTime = Self.laterChoices()[2].1; showingLater = true }
         }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
@@ -308,7 +308,7 @@ struct ComposeView: View {
                 .keyboardShortcut(.return, modifiers: .command)
                 Rectangle().fill(Theme.composeText.opacity(0.25)).frame(width: 1, height: 14)
                 Button {
-                    if !showingLater { pickedTime = Self.laterChoices()[1].1 }
+                    if !showingLater { pickedTime = Self.laterChoices()[2].1 }
                     withAnimation(.snappy(duration: 0.2)) { showingLater.toggle() }
                 } label: {
                     Image(systemName: "chevron.up").font(.dm(size: 10, weight: .bold))
@@ -377,6 +377,14 @@ struct ComposeView: View {
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
+    /// The first quarter hour (:00, :15, :30, :45) at or after `date`.
+    static func nextQuarter(after date: Date) -> Date {
+        let calendar = Calendar.current
+        let minute = calendar.component(.minute, from: date)
+        let start = calendar.date(bySetting: .second, value: 0, of: date) ?? date
+        return calendar.date(byAdding: .minute, value: (15 - minute % 15) % 15, to: start) ?? date
+    }
+
     private static func sameMinute(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) < 60 }
 
     /// The day as a soft pill: Today, Tomorrow, the next few days, or a calendar.
@@ -403,12 +411,15 @@ struct ComposeView: View {
         }
     }
 
-    /// The time as a soft pill: every half hour from 7:00 to 20:30.
+    /// The time as a soft pill. Today: every 15 minutes from the next quarter hour to midnight. Other days: every
+    /// half hour from 7:00 to 20:30.
     private var timeMenu: some View {
         let calendar = Calendar.current
-        let times = stride(from: 7 * 60, through: 20 * 60 + 30, by: 30).compactMap {
+        let today = calendar.isDateInToday(pickedTime)
+        let (from, to, step) = today ? (0, 23 * 60 + 45, 15) : (7 * 60, 20 * 60 + 30, 30)
+        let times = stride(from: from, through: to, by: step).compactMap {
             calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: pickedTime)
-        }.filter { $0 > .now }
+        }.filter { $0 > Date.now.addingTimeInterval(60) }
         return Menu {
             ForEach(times, id: \.self) { time in
                 Button(time.formatted(date: .omitted, time: .shortened)) { pickedTime = time }
@@ -451,7 +462,7 @@ struct ComposeView: View {
         let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
         let monday = calendar.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
         func at(_ day: Date, _ hour: Int) -> Date { calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)! }
-        return [("In an hour", now.addingTimeInterval(3600)), ("Tomorrow morning", at(tomorrow, 8)),
+        return [("In 15 minutes", Self.nextQuarter(after: now.addingTimeInterval(14 * 60))), ("In an hour", now.addingTimeInterval(3600)), ("Tomorrow morning", at(tomorrow, 8)),
                 ("Tomorrow afternoon", at(tomorrow, 13)), ("Monday morning", at(monday, 8))]
     }
 

@@ -188,8 +188,9 @@ struct MailCommands: Commands {
                 Button("Mark as Unread") { if let id = store.actionTargetID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [])
                 Button("Delete") { if let id = store.actionTargetID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: [])
             }
-            .disabled(store.draft != nil)
-            Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: []).disabled(store.draft != nil)
+            .disabled(store.draft != nil || store.searchFocused)   // writing or searching: letters are for typing
+            Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: [])
+                .disabled(store.draft != nil || store.searchFocused)
         }
     }
 }

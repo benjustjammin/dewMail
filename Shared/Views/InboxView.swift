@@ -57,9 +57,15 @@ struct InboxView: View {
                         }
                     }
                     if store.sections.isEmpty, store.mailbox != .drafts {
-                        if store.searchResults != nil {
-                            ContentUnavailableView(store.isSearching ? "Searching…" : "No results", systemImage: "magnifyingglass")
-                                .padding(.top, 30)
+                        if store.searchResults != nil || store.searchProblem != nil {
+                            if let problem = store.searchProblem {
+                                ContentUnavailableView("Search didn't work", systemImage: "exclamationmark.magnifyingglass",
+                                                       description: Text(problem))
+                                    .padding(.top, 30)
+                            } else {
+                                ContentUnavailableView(store.isSearching ? "Searching…" : "No results", systemImage: "magnifyingglass")
+                                    .padding(.top, 30)
+                            }
                         } else if !store.isSearching {
                             ContentUnavailableView(store.mailbox == .inbox ? "All done" : "Nothing here",
                                                    systemImage: store.mailbox == .inbox ? "checkmark.circle" : store.mailbox.symbol)
@@ -625,7 +631,7 @@ struct ComposeButton: View {
         }
         .help("Compose (C)")
         .buttonStyle(.plain)
-        .keyboardShortcut(store.draft == nil ? KeyboardShortcut("c", modifiers: []) : nil)
+        .keyboardShortcut(store.draft == nil && !store.searchFocused ? KeyboardShortcut("c", modifiers: []) : nil)
         .accessibilityLabel("Compose")
     }
 }
@@ -655,6 +661,7 @@ struct SearchField: View {
                 .submitLabel(.search)
                 #endif
                 .onKeyPress(.escape) { store.searchText = ""; return .handled }
+                .onChange(of: focus?.wrappedValue ?? ownFocus) { _, focused in store.searchFocused = focused }
             if !store.searchText.isEmpty {
                 Button { store.searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)

@@ -67,9 +67,11 @@ final class MailStore {
 
     init() {
         NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
-            guard let id = note.object as? String else { return }
-            MainActor.assumeIsolated { self?.openFromNotification(id) }
+            let info = note.userInfo as? [String: String] ?? [:]
+            MainActor.assumeIsolated { self?.openFromNotification(thread: info["thread"], message: info["message"]) }
         }
+        // The inbox as it was (kept on this device), so it shows at once; then only what changed is fetched.
+        if isSignedIn, threads.isEmpty { threads = Self.loadCache() }
         if isSignedIn {
             Tracker.requestNotifications()   // asks once; after that it just sets up showing them
             startRefreshing()
@@ -176,6 +178,9 @@ final class MailStore {
         }
     }
     private(set) var isSearching = false
+    private(set) var searchProblem: String?
+    /// Mac: the search field has the keyboard, so the single-key shortcuts stand aside (letters are for typing).
+    var searchFocused = false
     /// iPhone and Duo: search is a button; this is whether its field is open.
     var showsSearch = false
     /// The matching conversations, in Gmail's order (nil when not searching).
@@ -198,12 +203,14 @@ final class MailStore {
             }.sorted { $0.date > $1.date }.map(\.id)
             return
         }
+        searchProblem = nil
         do {
-            let ids = try await gmail.threadIDs(query, max: 50)
+            let ids = try await gmail.threadIDs(query, max: 40)
+            guard searchText.trimmingCharacters(in: .whitespaces) == query else { return }
+            searchIDs = ids   // what's already here shows straight away; the rest fills in as it arrives
             try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
-            if searchText.trimmingCharacters(in: .whitespaces) == query { searchIDs = ids }
         } catch {
-            status = "Search didn't work: \(error.localizedDescription)"
+            searchProblem = error.localizedDescription
         }
     }
 
@@ -271,6 +278,7 @@ final class MailStore {
     }
 
     func signOut() {
+        try? FileManager.default.removeItem(at: Self.cacheURL)
         refreshLoop?.cancel()
         auth.signOut()
         historyID = nil
@@ -333,6 +341,7 @@ final class MailStore {
             status = nil
             announceNewMail()
             updateBadge()
+            saveCache()
             await tracker.refresh()
             applyTracking()
             if let selected, !selected.isLoaded { await load(selected.id) }
@@ -356,11 +365,16 @@ final class MailStore {
 
     private func fullLoad() async throws {
         let marker = try await gmail.historyID()   // taken first, so nothing that happens meanwhile is missed
-        threads = []
+        // Refreshed in place (what's on screen stays until it's replaced), then anything no longer listed goes.
         loadedMailboxes = []
-        try await list(.inbox)
-        try await list(.starred)
-        if sentInInbox { try await list(.sent) }
+        var listed = Set<String>()
+        for box in [Mailbox.inbox, .starred] + (sentInInbox ? [.sent] : []) {
+            let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30)
+            try await fetch(ids)
+            listed.formUnion(ids)
+            loadedMailboxes.insert(box)
+        }
+        threads.removeAll { !listed.contains($0.id) && $0.id != selectedID }
         historyID = marker
         if let found = try? await gmail.aliases(), !found.isEmpty {
             aliases = found
@@ -370,16 +384,19 @@ final class MailStore {
     }
 
     /// Lists a mailbox (once per session; changes after that come through history).
-    private func list(_ box: Mailbox) async throws {
-        let query = switch box {
+    private func query(for box: Mailbox) -> String {
+        switch box {
         case .inbox: "in:inbox"
         case .starred: "is:starred"
         case .sent: "in:sent"
         case .archive: "-in:inbox -in:sent -in:spam -in:trash"
         case .drafts: ""
         }
+    }
+
+    private func list(_ box: Mailbox) async throws {
         if box == .drafts { await loadDrafts(); return }
-        let ids = try await gmail.threadIDs(query, max: box == .inbox ? 50 : 30)
+        let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30)
         try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
         loadedMailboxes.insert(box)
     }
@@ -1011,12 +1028,26 @@ final class MailStore {
     }
 
     /// Tapping a notification opens its conversation.
-    func openFromNotification(_ threadID: String) {
+    /// Tapping a notification: the conversation it's about (new mail names it; a read notification names the email).
+    func openFromNotification(thread threadID: String?, message messageID: String?) {
         mailbox = .inbox
         searchText = ""
-        if let thread = threads.first(where: { $0.id == threadID }) { open(thread) }
-        else { Task { try? await fetch([threadID]); if let thread = threads.first(where: { $0.id == threadID }) { open(thread) } } }
+        Task {
+            var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
+            if id == nil, let messageID { id = try? await gmail.threadID(ofMessage: messageID) }
+            guard let id else { return }
+            if !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }
+            guard let thread = threads.first(where: { $0.id == id }) else { return }
+            open(thread)
+            requestedThread = id   // iPhone: show it full screen
+            #if os(macOS)
+            NSApp.activate()
+            NSApp.windows.first { $0.isVisible || $0.isMiniaturized }?.makeKeyAndOrderFront(nil)
+            #endif
+        }
     }
+    /// A conversation to bring on screen (the iPhone's navigation watches this).
+    var requestedThread: MailThread.ID?
 
     // MARK: Scheduled
 
@@ -1154,6 +1185,34 @@ final class MailStore {
     enum DraftError: LocalizedError {
         case tooBig
         var errorDescription: String? { "Attachments are too big for Gmail (25 MB in all). Try fewer, or share a link instead." }
+    }
+
+    // MARK: The inbox kept on this device
+
+    nonisolated private static var cacheURL: URL { URL.cachesDirectory.appending(path: "inbox.json") }
+
+    /// Saves the conversations' headers and the latest text (no pictures, attachments' contents or designed HTML,
+    /// which are fetched again when you open one).
+    private func saveCache() {
+        guard isSignedIn else { return }
+        let light = threads.prefix(300).map { thread -> MailThread in
+            var thread = thread
+            if thread.messages.contains(where: { $0.html != nil || $0.attachments.contains { $0.data != nil } }) { thread.isLoaded = false }
+            thread.messages = thread.messages.map { message in
+                var message = message
+                message.html = nil
+                message.attachments = message.attachments.map { var file = $0; file.data = nil; return file }
+                return message
+            }
+            return thread
+        }
+        let data = try? JSONEncoder().encode(Array(light))
+        Task.detached(priority: .utility) { try? data?.write(to: Self.cacheURL, options: .atomic) }
+    }
+
+    private static func loadCache() -> [MailThread] {
+        guard let data = try? Data(contentsOf: cacheURL) else { return [] }
+        return (try? JSONDecoder().decode([MailThread].self, from: data)) ?? []
     }
 
     // MARK: Plumbing

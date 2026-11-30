@@ -230,6 +230,7 @@ final class Tracker {
         content.title = kind == .clicked ? "Link clicked" : "Email read"
         content.body = kind == .clicked ? "\(what): someone clicked a link." : "\(what) was just opened."
         content.sound = .default
+        if let messageID = records.first(where: { $0.value.trackID == record.trackID })?.key { content.userInfo = ["message": messageID] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID + "." + kind.rawValue, content: content, trigger: nil))
     }
 
@@ -271,8 +272,12 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let thread = response.notification.request.content.userInfo["thread"] as? String else { return }
-        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: thread) }
+        let info = response.notification.request.content.userInfo
+        var keys: [String: String] = [:]
+        if let thread = info["thread"] as? String { keys["thread"] = thread }
+        if let message = info["message"] as? String { keys["message"] = message }
+        guard !keys.isEmpty else { return }
+        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: keys) }
     }
 }
 

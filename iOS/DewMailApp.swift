@@ -91,6 +91,12 @@ struct PhoneMail: View {
             }
         }
         .onChange(of: store.unreadCount) { store.updateBadge() }
+        // A notification was tapped: show its conversation (full screen on the iPhone and folded Duo).
+        .onChange(of: store.requestedThread) {
+            guard let id = store.requestedThread else { return }
+            if sizeClass != .regular { path = [id] }
+            store.requestedThread = nil
+        }
         .onOpenURL { url in setup = SetupLink(url: url) }
         .alert("Use your Mac's settings?", isPresented: Binding(get: { setup != nil }, set: { if !$0 { setup = nil } })) {
             Button("Use Them") { setup?.apply(to: store); setup = nil }

@@ -168,7 +168,7 @@ struct Attachment: Identifiable, Hashable {
     var size: String { ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file) }
 }
 
-struct Message: Identifiable, Hashable {
+struct Message: Identifiable, Hashable, Codable {
     let id: String
     var from: Person
     var to: [Person]
@@ -189,7 +189,7 @@ struct Message: Identifiable, Hashable {
 }
 
 /// A file someone sent. Downloaded from Gmail when you open it; small ones arrive with the email.
-struct MailAttachment: Identifiable, Hashable {
+struct MailAttachment: Identifiable, Hashable, Codable {
     var id: String
     var messageID: String
     var name: String
@@ -212,7 +212,7 @@ struct MailAttachment: Identifiable, Hashable {
 }
 
 /// A conversation: what the inbox lists and the reading view shows.
-struct MailThread: Identifiable, Hashable {
+struct MailThread: Identifiable, Hashable, Codable {
     let id: String
     var subject: String
     var messages: [Message]
