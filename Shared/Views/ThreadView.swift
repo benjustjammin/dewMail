@@ -27,8 +27,17 @@ struct ThreadView: View {
                     if showsPaneActions {
                         HStack(spacing: 6) {
                             ConversationActions(thread: thread)
-                            Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
-                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                            Button { store.selectedID = nil } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "xmark")
+                                    #if os(macOS)
+                                    if store.showKeyHints { KeyHint(key: "esc") }
+                                    #endif
+                                }
+                                .frame(minWidth: 26, minHeight: 26)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
                         }
                         .padding(.bottom, 4)
                     }
