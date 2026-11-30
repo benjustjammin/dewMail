@@ -29,15 +29,18 @@ struct ComposeView: View {
                 VStack(spacing: 0) {
                     if store.aliases.count > 1 {
                         fromRow
-                        if !inline { Divider().padding(.leading, 64) }
+                        if !inline { Divider() }
                     }
                     if !inline {
                         field("To", text: draft.to, prompt: "name@example.com", focus: .to)
-                        Divider().padding(.leading, 64)
+                        Divider()
                         field("Subject", text: draft.subject, prompt: "Subject", focus: .subject)
+                        Divider()
                     }
                 }
-                .background(inline ? Theme.background.opacity(0.6) : Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                // In its own window the fields sit straight on the page, divided by hairlines; the inline reply keeps a
+                // soft panel.
+                .background(inline ? Theme.background.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
             // The words get the room; the signature is a short preview underneath (it can be long: contact details,
@@ -71,25 +74,28 @@ struct ComposeView: View {
                     .help("Your signature, added under what you write")
                 }
             }
-            .padding(inline ? 10 : 12)
+            .padding(inline ? 10 : 0)
+            .padding(.horizontal, inline ? 0 : 2)
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(inline ? Theme.background.opacity(0.6) : Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(inline ? Theme.background.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(dropping ? 0.6 : 0), lineWidth: 2))
 
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.system(size: 11.5)).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if !inline { Divider() }
             bottomBar
         }
         .padding(inline ? 12 : 16)
-        .background(inline ? Theme.card : Theme.background)
+        .background((inline ? Theme.card : Theme.background).ignoresSafeArea())
         .clipShape(RoundedRectangle(cornerRadius: inline ? 14 : 0, style: .continuous))
         .shadow(color: .black.opacity(inline ? 0.12 : 0), radius: 14, y: 4)
         #if os(macOS)
         .frame(width: inline ? nil : 680, height: inline ? nil : 600)
         #else
         .toolbar(.hidden, for: .navigationBar)
+        .presentationBackground(Theme.background)   // no white strip under the page
         #endif
         .fileImporter(isPresented: $attaching, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             if case .success(let urls) = result { attach(urls) }
@@ -132,22 +138,30 @@ struct ComposeView: View {
     private var fromRow: some View {
         HStack(spacing: 10) {
             Text("From").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-            Picker("From", selection: Binding(get: { store.draft?.from }, set: { newValue in
-                store.draft?.from = newValue
-                // An alias's own signature comes with it.
-                if let newValue, let own = store.signatures.forAddress(newValue) { store.draft?.signatureID = own.id }
-            })) {
+            // A plain menu (the address and a chevron), like the signature menu.
+            Menu {
                 ForEach(store.aliases) { alias in
-                    Text(alias.name.isEmpty ? alias.email : "\(alias.name) <\(alias.email)>").tag(Alias.ID?.some(alias.id))
+                    Button(alias.name.isEmpty ? alias.email : "\(alias.name) <\(alias.email)>") {
+                        store.draft?.from = alias.id
+                        // An alias's own signature comes with it.
+                        if let own = store.signatures.forAddress(alias.email) { store.draft?.signatureID = own.id }
+                    }
                 }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(store.aliases.first { $0.id == store.draft?.from }?.email ?? "Choose")
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                }
+                .foregroundStyle(.primary)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
             .fixedSize()
             Spacer()
         }
         .font(.system(size: 13))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, inline ? 12 : 2)
         .padding(.vertical, 5)
     }
 
@@ -163,8 +177,8 @@ struct ComposeView: View {
                 #endif
                 .autocorrectionDisabled(field == .to)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.horizontal, inline ? 12 : 2)
+        .padding(.vertical, 10)
     }
 
     private var signature: Signature? { store.signatures.all.first { $0.id == store.draft?.signatureID } }
