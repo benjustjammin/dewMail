@@ -277,7 +277,8 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         if let thread = info["thread"] as? String { keys["thread"] = thread }
         if let message = info["message"] as? String { keys["message"] = message }
         guard !keys.isEmpty else { return }
-        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: keys) }
+        let found = keys   // a constant, so it can go to the main thread safely
+        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: found) }
     }
 }
 
