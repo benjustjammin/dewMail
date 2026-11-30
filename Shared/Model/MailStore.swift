@@ -337,8 +337,13 @@ final class MailStore {
 
     /// Fetches a conversation's full text.
     private func load(_ id: MailThread.ID) async {
-        guard isSignedIn, let thread = try? await gmail.thread(id, full: true, me: myAddresses),
-              let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        guard isSignedIn else { return }
+        let thread: MailThread
+        do { thread = try await gmail.thread(id, full: true, me: myAddresses) } catch {
+            status = "Couldn't load that conversation; it'll try again on the next refresh"
+            return
+        }
+        guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads[index] = thread
         applyTracking()
     }
@@ -473,9 +478,10 @@ final class MailStore {
             let sent = try await gmail.send(raw: raw, threadID: reply?.id)
             if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
             finishCompose()
-            // Just this conversation, not a whole refresh.
+            // Just this conversation, not a whole refresh; with its full text if it's the one on screen.
             try? await fetch([sent.thread])
             applyTracking()
+            if selectedID == sent.thread { await load(sent.thread) }
             return nil
         } catch {
             return error.localizedDescription
