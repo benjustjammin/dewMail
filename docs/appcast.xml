@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (7)</title>
+      <sparkle:version>7</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Formatting shortcuts: ⇧⌘8 bulleted list, ⇧⌘7 numbered list, ⌘\ clear formatting (with ⌘B ⌘I ⌘U and ⌘K).</description>
+      <pubDate>Mon, 30 Nov 2026 16:23:56 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-7/DewMail.dmg" sparkle:edSignature="Qr/GtFDjdITkJ5mcQ6fRJGc7YvoD27PtbRAmdjEob2W/JOk1MgoxdI1RtXD7sg5XQp75pLKhdelDviTie1rYCA==" length="2439605" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (6)</title>
       <sparkle:version>6</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
