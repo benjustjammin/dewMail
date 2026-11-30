@@ -10,19 +10,30 @@ DROP = "M512 232 C 556 302, 664 386, 664 482 A 152 152 0 0 1 512 634 A 152 152 0
 DX, DY, SCALE = 318, 560, .25
 SPOT = f"translate({DX} {DY}) scale({SCALE}) translate(-512 -470)"
 
-def halo_wedges(cx, cy, r=140, n=180):
-    out = []
+def halo_fill():
+    """A rainbow sweep filling the drop, swept from a point outside it (below and to the left), so the colours run
+    across the drop in smooth bands with no pinched centre. The whole spectrum is spread over just the angle the
+    drop covers as seen from that point."""
+    cx, cy = DX - 150, DY + 120
+    # Points around the drop's outline (its tip, sides and bottom), placed by SPOT.
+    outline = [(512, 232), (560, 300), (464, 300), (630, 400), (394, 400), (664, 482), (360, 482),
+               (620, 590), (404, 590), (512, 634)]
+    points = [(DX + (x - 512) * SCALE, DY + (y - 470) * SCALE) for x, y in outline]
+    angles = [math.atan2(y - cy, x - cx) for x, y in points]
+    a_min, a_max = min(angles), max(angles)
+    n, r, out = 90, 600, []
     for i in range(n):
-        a0, a1 = math.radians(i * 360 / n - 90), math.radians((i + 1.4) * 360 / n - 90)
-        rr, gg, bb = colorsys.hsv_to_rgb((0.03 + i / n) % 1, .74, 1)
+        a0 = a_min + (a_max - a_min) * i / n
+        a1 = a_min + (a_max - a_min) * (i + 1.5) / n
+        rr, gg, bb = colorsys.hsv_to_rgb(0.0 + 0.80 * i / (n - 1), .72, 1)   # red → orange → … → violet
         out.append(f'<path d="M{cx} {cy} L{cx + r*math.cos(a0):.1f} {cy + r*math.sin(a0):.1f} L{cx + r*math.cos(a1):.1f} '
                    f'{cy + r*math.sin(a1):.1f}Z" fill="#{int(rr*255):02x}{int(gg*255):02x}{int(bb*255):02x}"/>')
     return "\n".join(out)
 
 def icon(name, tile, back, front, title, line, drop, halo=False, shadow=".22", card_shadow=".12"):
     if halo:
-        mark = f'''<g mask="url(#ring)" filter="url(#soft)">{halo_wedges(DX, DY - 4)}</g>
-    <use href="#drop" transform="{SPOT}" fill="{drop[0]}"/>'''
+        mark = f'''<g clip-path="url(#dropclip)"><g filter="url(#soft)">{halo_fill()}</g></g>
+    <ellipse cx="452" cy="468" rx="24" ry="48" transform="{SPOT} rotate(-24 452 468)" fill="#fff" fill-opacity=".55"/>'''
     else:
         mark = f'''<use href="#drop" transform="{SPOT}" fill="url(#water)"/>
     <ellipse cx="452" cy="468" rx="24" ry="48" transform="{SPOT} rotate(-24 452 468)" fill="#fff" fill-opacity=".55"/>'''
@@ -34,10 +45,10 @@ def icon(name, tile, back, front, title, line, drop, halo=False, shadow=".22", c
     <linearGradient id="water" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{drop[0]}"/><stop offset="1" stop-color="{drop[1]}"/></linearGradient>
     <filter id="tile-shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="12" stdDeviation="14" flood-color="#1a1408" flood-opacity="{shadow}"/></filter>
     <filter id="card" x="-20%" y="-30%" width="140%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#2a1e0a" flood-opacity="{card_shadow}"/></filter>
-    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.2"/></filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
     <clipPath id="tile"><rect id="tile-rect" x="100" y="100" width="824" height="824" rx="185"/></clipPath>
     <path id="drop" d="{DROP}"/>
-    <mask id="ring"><use href="#drop" transform="{SPOT}" fill="none" stroke="#fff" stroke-width="120" stroke-linejoin="round"/></mask>
+    <clipPath id="dropclip"><use href="#drop" transform="{SPOT}"/></clipPath>
   </defs>
   <rect class="mac-only" x="100" y="100" width="824" height="824" rx="185" fill="{tile[0]}" filter="url(#tile-shadow)"/>
   <g clip-path="url(#tile)">
@@ -60,8 +71,8 @@ BLUE = ("#62a8ff", "#2d5fea")
 icon("Classic", tile=("#f8f6f2", "#eeeae3"), back="#fdfcfa", front="#ffffff", title="#1c1c1e", line="#d9d4cb", drop=BLUE)
 icon("Ink", tile=("#2a2a2d", "#141416"), back="#2f2f33", front="#3a3a3f", title="#f2f0ec", line="#5d5c60", drop=BLUE,
      shadow=".35", card_shadow=".35")
-icon("HaloLight", tile=("#ffffff", "#f7f7f8"), back="#fbfbfc", front="#ffffff", title="#1c1c1e", line="#dcdce0",
-     drop=("#ffffff", "#ffffff"), halo=True, shadow=".18", card_shadow=".10")
-icon("HaloDark", tile=("#1b1b1e", "#0c0c0e"), back="#232327", front="#2c2c31", title="#f2f0ec", line="#55555b",
-     drop=("#2c2c31", "#2c2c31"), halo=True, shadow=".35", card_shadow=".35")
+# The halo styles are Classic and Ink with a rainbow drop.
+icon("HaloLight", tile=("#f8f6f2", "#eeeae3"), back="#fdfcfa", front="#ffffff", title="#1c1c1e", line="#d9d4cb", drop=BLUE, halo=True)
+icon("HaloDark", tile=("#2a2a2d", "#141416"), back="#2f2f33", front="#3a3a3f", title="#f2f0ec", line="#5d5c60", drop=BLUE, halo=True,
+     shadow=".35", card_shadow=".35")
 print("wrote 4 SVGs")
