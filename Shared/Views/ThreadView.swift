@@ -130,7 +130,7 @@ struct ThreadView: View {
             .animation(.snappy(duration: 0.2), value: store.draft?.replyTo?.id == thread.id && !store.isComposing)
             #endif
         }
-        .background(Theme.background)
+        .background(Theme.background.ignoresSafeArea())
         .onAppear { if UserDefaults.standard.bool(forKey: "DewMailActionsBelow") { actionsBelow = true } }   // debug: screenshots
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

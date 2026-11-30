@@ -65,6 +65,8 @@ struct PhoneMail: View {
             }
             .environment(\.duoLayout, isDuo)
             .frame(width: proxy.size.width, height: proxy.size.height)
+            // The warm page right to the edges (under the Duo's side column, the top and the bottom bar).
+            .background(Theme.background.ignoresSafeArea())
             // The side column's buttons, anchored to the bottom of the strip (it's on the left in landscape).
             .overlay(alignment: safe.leading > safe.trailing ? .bottomLeading : .bottomTrailing) {
                 if isDuo {
@@ -179,6 +181,7 @@ private struct NarrowMail: View {
             }
             .refreshable { await store.refresh() }
             .toolbar(.hidden, for: .navigationBar)
+            .background(Theme.background.ignoresSafeArea())
             .toolbarBackground(Theme.background, for: .navigationBar)
             .navigationDestination(for: MailThread.ID.self) { id in
                 if let thread = store.threads.first(where: { $0.id == id }) {
@@ -219,7 +222,7 @@ private struct WideMail: View {
                 }
                 .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
             }
-            .background(Theme.background)
+            .background(Theme.background.ignoresSafeArea())
             .toolbar {
                 if !isDuo {
                     ToolbarItemGroup(placement: .primaryAction) {

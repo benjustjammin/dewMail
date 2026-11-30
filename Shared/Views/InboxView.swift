@@ -83,7 +83,7 @@ struct InboxView: View {
             }
             .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
         }
-        .background(Theme.background.onTapGesture { store.leaveSearchField() })
+        .background(Theme.background.ignoresSafeArea().onTapGesture { store.leaveSearchField() })
     }
 
     /// "Inbox", the one-line summary, and when it last synced.
