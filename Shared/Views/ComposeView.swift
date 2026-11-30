@@ -32,11 +32,19 @@ struct ComposeView: View {
         let reply = store.draft?.replyTo
         VStack(spacing: inline ? 8 : 10) {
             header(reply: reply)
-            if !inline || store.aliases.count > 1 {
+            if !inline || store.aliases.count > 1 || copiesShown {
                 VStack(spacing: 0) {
                     if store.aliases.count > 1 {
                         fromRow
-                        if !inline { Divider() }
+                        if !inline || copiesShown { Divider() }
+                    }
+                    // The reply under a conversation: To, Cc and Bcc once you ask for them.
+                    if inline, copiesShown {
+                        field("To", text: draft.to, prompt: "name@example.com", focus: .to)
+                        Divider()
+                        field("Cc", text: draft.cc, prompt: "Copy in", focus: .cc)
+                        Divider()
+                        field("Bcc", text: draft.bcc, prompt: "Copy in privately", focus: .bcc)
                     }
                     if !inline {
                         field("To", text: draft.to, prompt: "name@example.com", focus: .to)
@@ -160,6 +168,11 @@ struct ComposeView: View {
             if inline {
                 Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
                 Text("Reply to \(store.draft?.to ?? "")").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                if !copiesShown {
+                    Button("Cc Bcc") { withAnimation(.snappy(duration: 0.18)) { showingCopies = true } }
+                        .buttonStyle(.borderless).font(.dm(size: 11.5)).foregroundStyle(.secondary)
+                        .help("Copy people in, openly (Cc) or privately (Bcc)")
+                }
             } else {
                 Text(reply == nil ? "New Email" : "Reply").font(.dm(size: 15, weight: .semibold))
             }
