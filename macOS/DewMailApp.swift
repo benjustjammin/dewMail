@@ -94,6 +94,7 @@ struct MailCommands: Commands {
             }
             .disabled(store.draft != nil)
             Button("Mark as Unread") { if let id = store.selectedID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [.shift, .command])
+            Button("Delete") { if let id = store.selectedID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: []).disabled(store.draft != nil)
             Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: []).disabled(store.draft != nil)
         }
     }

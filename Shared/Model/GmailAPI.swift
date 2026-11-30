@@ -25,6 +25,11 @@ struct GmailAPI {
                           isArchived: !labels.contains("INBOX"), labels: labels, isLoaded: full)
     }
 
+    /// Moves a conversation to Gmail's Bin (it stays there for 30 days).
+    func trash(_ threadID: String) async throws {
+        _ = try await send("threads/\(threadID)/trash", [:])
+    }
+
     /// Adds and removes labels on every message in a conversation (STARRED, UNREAD, INBOX…).
     func modify(_ threadID: String, add: [String] = [], remove: [String] = []) async throws {
         _ = try await send("threads/\(threadID)/modify", ["addLabelIds": add, "removeLabelIds": remove])

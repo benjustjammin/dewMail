@@ -397,6 +397,26 @@ final class MailStore {
         remote { thread.isStarred ? try await $0.modify(id, remove: ["STARRED"]) : try await $0.modify(id, add: ["STARRED"]) }
     }
 
+    /// Moves a conversation to Gmail's Bin and goes on to the next one.
+    func delete(_ id: MailThread.ID) {
+        let list = visibleThreads
+        let index = list.firstIndex { $0.id == id }
+        threads.removeAll { $0.id == id }
+        remote { try await $0.trash(id) }
+        if selectedID == id {
+            let remaining = visibleThreads
+            selectedID = nil
+            if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
+        }
+    }
+
+    /// Shows a mailbox (listing it from Gmail the first time).
+    func show(_ box: Mailbox) {
+        mailbox = box
+        selectedID = nil
+        Task { await refresh() }
+    }
+
     func archive(_ id: MailThread.ID) {
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }

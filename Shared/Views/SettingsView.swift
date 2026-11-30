@@ -310,7 +310,7 @@ private struct TrackingSettings: View {
 private struct ShortcutsSettings: View {
     private let groups: [(String, [(String, String)])] = [
         ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Refresh", "⇧⌘R")]),
-        ("Actions", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"), ("Mark as unread", "⇧⌘U")]),
+        ("Actions", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"), ("Mark as unread", "⇧⌘U"), ("Delete (to Gmail's Bin)", "⌫")]),
         ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Cancel", "Esc")]),
     ]
 

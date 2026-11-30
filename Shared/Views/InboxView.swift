@@ -93,11 +93,7 @@ struct MailboxTabs: View {
             ForEach(Mailbox.allCases) { box in
                 let selected = store.mailbox == box
                 let count = box == .inbox ? store.unreadCount : 0
-                Button {
-                    store.mailbox = box
-                    store.selectedID = nil
-                    Task { await store.refresh() }   // lists Sent or Archive the first time
-                } label: {
+                Button { store.show(box) } label: {
                     HStack(spacing: 6) {
                         Image(systemName: selected ? box.symbol + ".fill" : box.symbol).font(.system(size: 12))
                         Text(box.title)
@@ -166,6 +162,7 @@ struct InboxRow: View {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
             Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
             Button("Archive", systemImage: "archivebox") { store.archive(thread.id) }
+            Button("Delete", systemImage: "trash", role: .destructive) { store.delete(thread.id) }
         }
     }
 }
@@ -181,6 +178,7 @@ struct ConversationActions: View {
             action("Archive", "archivebox", key: "E") { store.archive(thread.id) }
             action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S") { store.toggleStar(thread.id) }
             action("Unread", "envelope.badge", key: nil) { store.markUnread(thread.id); store.selectedID = nil }
+            action("Delete", "trash", key: "⌫") { store.delete(thread.id) }
             Spacer()
         }
     }

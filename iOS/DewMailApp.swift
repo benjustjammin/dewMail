@@ -26,28 +26,46 @@ struct DewMailApp: App {
     }
 }
 
-/// Picks the layout for the screen, like Dew: iPhone (a conversation opens full screen, Compose floats), iPhone Duo
-/// folded (the same, with the buttons in the Duo's side column), and iPhone Duo open or iPad (the list and the
-/// conversation side by side, like the Mac).
+/// Picks the layout for the screen, like Dew: iPhone (a conversation opens full screen, Compose floats), and the
+/// iPhone Duo folded (the same) or open (the list and the conversation side by side). On the Duo the buttons live in
+/// its side column, under the clock: the mailboxes above Compose, Refresh and Settings; in a conversation, Back above
+/// Reply, Archive, Star, Unread and Delete.
 struct PhoneMail: View {
     @Environment(MailStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var path: [MailThread.ID] = []
 
     var body: some View {
         @Bindable var store = store
         GeometryReader { proxy in
             // iPhone Duo puts the status bar in a strip down the side: a wide side inset, little top inset.
-            let insets = proxy.safeAreaInsets
-            let isDuo = (max(insets.leading, insets.trailing) >= 44 && insets.top < 20)
+            let safe = proxy.safeAreaInsets
+            let isDuo = (max(safe.leading, safe.trailing) >= 44 && safe.top < 20)
                 || UserDefaults.standard.bool(forKey: "DewMailForceDuo")   // debug: simulator
+            let wide = sizeClass == .regular
             Group {
-                if sizeClass == .regular {
-                    WideMail()
+                if wide {
+                    WideMail(isDuo: isDuo)
                 } else {
-                    NarrowMail(isDuo: isDuo)
+                    NarrowMail(isDuo: isDuo, path: $path)
                 }
             }
+            .environment(\.duoLayout, isDuo)
             .frame(width: proxy.size.width, height: proxy.size.height)
+            // The side column's buttons, anchored to the bottom of the strip (it's on the left in landscape).
+            .overlay(alignment: safe.leading > safe.trailing ? .bottomLeading : .bottomTrailing) {
+                if isDuo {
+                    let leading = safe.leading > safe.trailing
+                    let strip = leading ? safe.leading : safe.trailing
+                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil) {
+                        path = []
+                        store.selectedID = nil
+                    }
+                    .frame(width: max(strip, 56))
+                    .offset(x: leading ? -strip : strip, y: max(safe.bottom - 20, 0))
+                    .padding(.bottom, 8)
+                }
+            }
         }
         .sheet(isPresented: $store.isComposing) { ComposeView() }
         .sheet(isPresented: $store.showsSettings) {
@@ -62,29 +80,17 @@ struct PhoneMail: View {
     }
 }
 
-/// The tabs under the top of the screen.
+/// The mailbox tabs under the top of the screen (iPhone; on the Duo they're in the side column).
 private struct TabsInset: ViewModifier {
+    let show: Bool
+
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top) {
-            ScrollView(.horizontal, showsIndicators: false) { MailboxTabs().padding(.horizontal, 18) }
-                .padding(.vertical, 6)
-                .background(Theme.background)
-        }
-    }
-}
-
-/// Compose, Refresh and Settings as toolbar buttons: on the Duo, iOS puts these in its side column.
-private struct MailToolbar: ToolbarContent {
-    let store: MailStore
-    var compose = true
-
-    var body: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
-            if compose {
-                Button { store.compose() } label: { Label("Compose", systemImage: "square.and.pencil") }
+            if show {
+                ScrollView(.horizontal, showsIndicators: false) { MailboxTabs().padding(.horizontal, 18) }
+                    .padding(.vertical, 6)
+                    .background(Theme.background)
             }
-            Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
-            Button { store.showsSettings = true } label: { Label("Settings", systemImage: "gearshape") }
         }
     }
 }
@@ -93,7 +99,7 @@ private struct MailToolbar: ToolbarContent {
 private struct NarrowMail: View {
     @Environment(MailStore.self) private var store
     let isDuo: Bool
-    @State private var path: [MailThread.ID] = []
+    @Binding var path: [MailThread.ID]
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -101,39 +107,42 @@ private struct NarrowMail: View {
                 store.open(thread)
                 path = [thread.id]
             }
-            .modifier(TabsInset())
+            .modifier(TabsInset(show: !isDuo))
             .overlay(alignment: .bottomTrailing) {
-                // The Duo has Compose in its side column instead.
                 if !isDuo { ComposeButton(compact: true).padding(22).shadow(radius: 8, y: 3) }
             }
             .refreshable { await store.refresh() }
             .toolbar {
-                if isDuo {
-                    MailToolbar(store: store)
-                } else {
+                if !isDuo {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { store.showsSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                     }
                 }
             }
+            .toolbar(isDuo ? .hidden : .automatic, for: .navigationBar)
             .toolbarBackground(Theme.background, for: .navigationBar)
             .navigationDestination(for: MailThread.ID.self) { id in
-                if let thread = store.threads.first(where: { $0.id == id }) { ThreadView(thread: thread) }
+                if let thread = store.threads.first(where: { $0.id == id }) {
+                    ThreadView(thread: thread)
+                        .toolbar(isDuo ? .hidden : .automatic, for: .navigationBar)
+                }
             }
         }
+        .onChange(of: path) { if path.isEmpty { store.selectedID = nil } }
     }
 }
 
-/// The open Duo and iPad: the list and the open conversation side by side, like the Mac.
+/// The open Duo (and iPad): the list and the open conversation side by side, like the Mac.
 private struct WideMail: View {
     @Environment(MailStore.self) private var store
+    let isDuo: Bool
 
     var body: some View {
         NavigationStack {
             GeometryReader { proxy in
                 HStack(spacing: 0) {
                     InboxView()
-                        .modifier(TabsInset())
+                        .modifier(TabsInset(show: !isDuo))
                         .refreshable { await store.refresh() }
                         .frame(width: store.selected == nil ? proxy.size.width : max(proxy.size.width * 0.44, 320))
                     if let thread = store.selected {
@@ -146,9 +155,104 @@ private struct WideMail: View {
                 .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
             }
             .background(Theme.background)
-            .toolbar { MailToolbar(store: store) }
+            .toolbar {
+                if !isDuo {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        Button { store.compose() } label: { Label("Compose", systemImage: "square.and.pencil") }
+                        Button { Task { await store.refresh() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }
+                        Button { store.showsSettings = true } label: { Label("Settings", systemImage: "gearshape") }
+                    }
+                }
+            }
+            .toolbar(isDuo ? .hidden : .automatic, for: .navigationBar)
             .toolbarBackground(Theme.background, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+/// The Duo's side column: two glass capsules, anchored to the bottom. In the inbox, the mailboxes above Compose,
+/// Refresh and Settings; in a conversation, Back above its actions.
+private struct DuoColumn: View {
+    @Environment(MailStore.self) private var store
+    let thread: MailThread?
+    let back: () -> Void
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if let thread {
+                capsule { control("Back", "chevron.backward", action: back) }
+                capsule {
+                    control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
+                    control("Archive", "archivebox") { store.archive(thread.id) }
+                    control(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star",
+                            tint: thread.isStarred ? .orange : nil) { store.toggleStar(thread.id) }
+                    control("Mark as Unread", "envelope.badge") { store.markUnread(thread.id); back() }
+                    control("Delete", "trash", tint: .red) { store.delete(thread.id) }
+                }
+            } else {
+                capsule {
+                    ForEach(Mailbox.allCases) { box in
+                        let selected = store.mailbox == box
+                        Button { store.show(box) } label: {
+                            Image(systemName: selected ? box.symbol + ".fill" : box.symbol)
+                                .frame(width: 44, height: 44)
+                                .background(selected ? Color.primary.opacity(0.08) : .clear, in: Circle())
+                                .overlay(alignment: .topTrailing) {
+                                    if box == .inbox, store.unreadCount > 0 {
+                                        Text("\(min(store.unreadCount, 99))")
+                                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                            .background(Theme.unread, in: Capsule())
+                                            .offset(x: 2, y: 2)
+                                    }
+                                }
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                        .accessibilityLabel(box.title)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                capsule {
+                    control("Compose", "square.and.pencil") { store.compose() }
+                    control("Refresh", "arrow.clockwise") { Task { await store.refresh() } }
+                    control("Settings", "gearshape") { store.showsSettings = true }
+                }
+            }
+        }
+        .font(.system(size: 19, weight: .medium))
+        .animation(.snappy(duration: 0.2), value: thread?.id)
+    }
+
+    private func capsule<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(spacing: 4) { content() }
+            .padding(.vertical, 8)
+            .frame(width: 52)
+            .modifier(GlassCapsule())
+    }
+
+    private func control(_ title: String, _ symbol: String, tint: Color? = nil, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).frame(width: 44, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
+        .accessibilityLabel(title)
+    }
+}
+
+/// Liquid Glass on iOS 26+, a material capsule before that (as in Dew).
+private struct GlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background(.regularMaterial, in: Capsule())
+                .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
+                .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
         }
     }
 }

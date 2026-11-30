@@ -8,13 +8,15 @@ struct ThreadView: View {
     let thread: MailThread
     /// Beside the list (Mac, open iPhone Duo, iPad): the actions sit above the subject, with a close button.
     var inPane = false
+    /// iPhone Duo: Back and the actions live in the side column instead.
+    @Environment(\.duoLayout) private var duo
     @State private var expanded: Set<Message.ID> = []
 
     private var showsPaneActions: Bool {
         #if os(macOS)
         true
         #else
-        inPane
+        inPane && !duo
         #endif
     }
 
@@ -68,10 +70,12 @@ struct ThreadView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !inPane { ToolbarItemGroup(placement: .bottomBar) {
+            if !inPane && !duo { ToolbarItemGroup(placement: .bottomBar) {
                 Button { store.archive(thread.id) } label: { Label("Archive", systemImage: "archivebox") }
                 Spacer()
                 Button { store.toggleStar(thread.id) } label: { Label("Star", systemImage: thread.isStarred ? "star.fill" : "star") }
+                Spacer()
+                Button(role: .destructive) { store.delete(thread.id) } label: { Label("Delete", systemImage: "trash") }
                 Spacer()
                 Button { store.compose(replyingTo: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             } }
@@ -338,4 +342,9 @@ struct FlowRow: Layout {
             row = max(row, size.height)
         }
     }
+}
+
+extension EnvironmentValues {
+    /// Set on the iPhone Duo, whose buttons go in the side column (see iOS/DewMailApp.swift).
+    @Entry var duoLayout = false
 }
