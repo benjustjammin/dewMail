@@ -3,12 +3,14 @@ import SwiftUI
 /// The app icon (Settings → Appearance): the classic envelope with its blue drop, or one of the alternatives, the
 /// same family as Dew's icons.
 enum AppIconChoice: String, CaseIterable, Identifiable {
-    case classic, ink, haloLight, haloDark
+    case classic, ink, haloLight, haloDark, spectrumLight, spectrumDark
     var id: String { rawValue }
     var title: String {
         switch self {
         case .haloLight: "Halo Light"
         case .haloDark: "Halo Dark"
+        case .spectrumLight: "Spectrum"
+        case .spectrumDark: "Spectrum Dark"
         default: rawValue.capitalized
         }
     }

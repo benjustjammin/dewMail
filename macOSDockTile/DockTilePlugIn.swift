@@ -7,7 +7,7 @@ import AppKit
 @objc(DewMailDockTilePlugIn)
 final class DewMailDockTilePlugIn: NSObject, NSDockTilePlugIn {
     private static let prefix = "com.automate.dewmail.appIcon."
-    private static let choices = ["classic", "ink", "haloLight", "haloDark"]
+    private static let choices = ["classic", "ink", "haloLight", "haloDark", "spectrumLight", "spectrumDark"]
     /// The Dock's own preferences domain for this plug-in (the Dock isn't sandboxed; Dew Mail can't write here).
     private let defaults = UserDefaults(suiteName: "com.automate.dewmail.docktile")
     private var tile: NSDockTile?

@@ -4,14 +4,15 @@ and the picker previews (also the Mac's Dock icons).
 
     python3 Tools/make-icons.py
     swiftc -O -o /tmp/render-icon Tools/render-icon.swift
-    for n in AppIcon AppIcon-Ink AppIcon-HaloLight AppIcon-HaloDark; do /tmp/render-icon Tools/$n.svg /tmp/dmicons/$n; done
+    for n in AppIcon AppIcon-Ink AppIcon-HaloLight AppIcon-HaloDark AppIcon-SpectrumLight AppIcon-SpectrumDark; do /tmp/render-icon Tools/$n.svg /tmp/dmicons/$n; done
     python3 Tools/make-catalogs.py /tmp/dmicons
 """
 import json, os, shutil, subprocess, sys
 
 src = sys.argv[1] if len(sys.argv) > 1 else "/tmp/dmicons"
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-names = {"Classic": "AppIcon", "Ink": "AppIcon-Ink", "HaloLight": "AppIcon-HaloLight", "HaloDark": "AppIcon-HaloDark"}
+names = {"Classic": "AppIcon", "Ink": "AppIcon-Ink", "HaloLight": "AppIcon-HaloLight", "HaloDark": "AppIcon-HaloDark",
+         "SpectrumLight": "AppIcon-SpectrumLight", "SpectrumDark": "AppIcon-SpectrumDark"}
 info = {"info": {"author": "xcode", "version": 1}}
 
 def resize(source, size, out):
