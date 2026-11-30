@@ -11,6 +11,9 @@ final class Tracker {
         var trackID: String
         var notify: Bool
         var tracking: Tracking
+        /// For the notification: what it was and who it went to (optional: records from before these were kept).
+        var subject: String?
+        var to: String?
     }
 
     private let cloud = NSUbiquitousKeyValueStore.default
@@ -143,8 +146,9 @@ final class Tracker {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
     }
 
-    func remember(messageID: String, trackID: String, notify: Bool) {
-        records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify))
+    func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil) {
+        records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify),
+                                    subject: subject.flatMap { $0.isEmpty ? nil : $0 }, to: to.flatMap { $0.isEmpty ? nil : $0 })
         save()
     }
 
@@ -220,9 +224,11 @@ final class Tracker {
 
     private func notify(_ record: Record, kind: TrackEvent.Kind) {
         let content = UNMutableNotificationContent()
-        let subject = records.first { $0.value.trackID == record.trackID }.flatMap { subjects[$0.key] } ?? "your email"
-        content.title = kind == .clicked ? "Link clicked" : "Email opened"
-        content.body = kind == .clicked ? "Someone clicked a link in “\(subject)”." : "“\(subject)” was just opened."
+        let subject = record.subject ?? records.first { $0.value.trackID == record.trackID }.flatMap { subjects[$0.key] }
+        // “Quote for the rewire” to Sarah Mitchell was just opened. (Or "Your email to Sarah…" with no subject.)
+        let what = [subject.map { "“\($0)”" } ?? "Your email", record.to.map { "to \($0)" }].compactMap { $0 }.joined(separator: " ")
+        content.title = kind == .clicked ? "Link clicked" : "Email read"
+        content.body = kind == .clicked ? "\(what): someone clicked a link." : "\(what) was just opened."
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID + "." + kind.rawValue, content: content, trigger: nil))
     }

@@ -409,7 +409,7 @@ struct ReadDrop: View {
                 if !Task.isCancelled { showing = inside }
             }
         }
-        .popover(isPresented: $showing, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
+        .trackingDetails(isPresented: $showing, tracking: tracking)
         .onChange(of: showing) { if !showing { pinned = false } }
         .task(id: tracking.events?.count) {   // debug: `-DewMailShowTracking YES` opens one popup for screenshots
             guard UserDefaults.standard.bool(forKey: "DewMailShowTracking"), (tracking.events?.count ?? 0) > 3, !Self.shownDebug else { return }
@@ -499,10 +499,14 @@ struct TrackingDetails: View {
                     .font(.system(size: 10.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
+        #if os(macOS)
         .padding(14)
         .frame(width: 290)
-        #if os(iOS)
-        .presentationCompactAdaptation(.popover)
+        #else
+        .padding(.horizontal, 24)
+        .padding(.top, 26)
+        .padding(.bottom, 16)
+        .frame(maxWidth: 460, alignment: .leading)
         #endif
     }
 
@@ -737,5 +741,22 @@ struct ShortcutsList: View {
         }
         .padding(18)
         .frame(width: 340)
+    }
+}
+
+extension View {
+    /// The opens-and-clicks details: a popover on the Mac; on iPhone a short sheet from the bottom (a popover there can
+    /// end up off the top of the screen).
+    func trackingDetails(isPresented: Binding<Bool>, tracking: Tracking) -> some View {
+        #if os(macOS)
+        popover(isPresented: isPresented, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
+        #else
+        sheet(isPresented: isPresented) {
+            ScrollView { TrackingDetails(tracking: tracking) }
+                .presentationDetents([.height(min(CGFloat(130 + 30 * min(tracking.events?.count ?? 1, 12)), 500)), .large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(Theme.background)
+        }
+        #endif
     }
 }

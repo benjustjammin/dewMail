@@ -776,6 +776,12 @@ final class MailStore {
         return (raw, trackID)
     }
 
+    /// "Sarah Mitchell, Tom" from "Sarah Mitchell <sarah@…>, tom@…" (for notifications).
+    static func names(_ to: String) -> String {
+        to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
+            .map { $0.name.isEmpty ? $0.email : $0.name }.joined(separator: ", ")
+    }
+
     /// Dew Mail's settings for a draft, kept with it in Gmail (so any device reopens it the same way).
     private func draftSettingsHeader(_ draft: Draft) -> String {
         var parts = ["track=\(draft.track ? 1 : 0)", "notify=\(draft.notify ? 1 : 0)"]
@@ -790,7 +796,10 @@ final class MailStore {
         do {
             let email = try await prepare(draft)
             let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
-            if let trackID = email.trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: draft.notify) }
+            if let trackID = email.trackID {
+                tracker.remember(messageID: sent.message, trackID: trackID, notify: draft.notify, subject: draft.subject,
+                                 to: Self.names(draft.to))
+            }
             await finishedWithDraft(draft)
             await arrived(sent.thread)
             return nil
@@ -930,7 +939,10 @@ final class MailStore {
             guard isSignedIn else { scheduled.removeAll { $0.id == item.id }; continue }
             do {
                 let sent = try await gmail.sendDraft(item.id)
-                if let trackID = item.trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify) }
+                if let trackID = item.trackID {
+                    tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify, subject: item.subject,
+                                     to: Self.names(item.to))
+                }
                 scheduled.removeAll { $0.id == item.id }
                 saveScheduled()
                 await arrived(sent.thread)

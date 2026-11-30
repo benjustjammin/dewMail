@@ -222,7 +222,7 @@ struct TrackingPill: View {
             .background((tracking.status >= .opened ? Theme.opened : Color.primary).opacity(0.08), in: Capsule())
         }
         .buttonStyle(.plain)
-        .popover(isPresented: $showing, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
+        .trackingDetails(isPresented: $showing, tracking: tracking)
     }
 }
 
