@@ -1046,6 +1046,29 @@ final class MailStore {
             #endif
         }
     }
+    // MARK: Handoff
+
+    static let handoffConversation = "com.automate.dewmail.conversation"
+    static let handoffDraft = "com.automate.dewmail.draft"
+
+    /// What this device offers your others: the draft you're writing (once it's saved to Gmail), or the conversation
+    /// you're reading.
+    var handoffDraftID: String? { draft?.gmailDraftID }
+    var handoffThread: MailThread? { handoffDraftID == nil ? selected : nil }
+
+    /// Gmail on the web, for a device without Dew Mail.
+    static func gmailWebURL(thread id: String) -> URL? { URL(string: "https://mail.google.com/mail/u/0/#all/\(id)") }
+
+    /// Carrying on from another device.
+    func continueActivity(_ activity: NSUserActivity) {
+        let info = activity.userInfo ?? [:]
+        if let id = info["draft"] as? String {
+            Task { await openDraft(DraftSummary(id: id, threadID: info["thread"] as? String, to: "", subject: "", snippet: "", date: .now)) }
+        } else if let id = info["thread"] as? String {
+            openFromNotification(thread: id, message: nil)
+        }
+    }
+
     /// A conversation to bring on screen (the iPhone's navigation watches this).
     var requestedThread: MailThread.ID?
 

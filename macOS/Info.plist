@@ -26,6 +26,11 @@
 	<string>public.app-category.productivity</string>
 	<key>NSDockTilePlugIn</key>
 	<string>DewMailDock.docktileplugin</string>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>com.automate.dewmail.conversation</string>
+		<string>com.automate.dewmail.draft</string>
+	</array>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUEnableAutomaticChecks</key>

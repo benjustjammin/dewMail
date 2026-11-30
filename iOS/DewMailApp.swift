@@ -10,6 +10,7 @@ struct DewMailApp: App {
     var body: some Scene {
         WindowGroup {
             PhoneMail().environment(store)
+                .modifier(HandoffModifier(store: store))
         }
         .onChange(of: phase) {
             if phase == .active { store.lookedAtInbox() }

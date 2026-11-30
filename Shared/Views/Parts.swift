@@ -103,3 +103,29 @@ struct UndoBar: View {
         }
     }
 }
+
+/// Handoff: offers the conversation you're reading, or the draft you're writing, to your other devices, and picks
+/// them up from there.
+struct HandoffModifier: ViewModifier {
+    let store: MailStore
+
+    func body(content: Content) -> some View {
+        content
+            .userActivity(MailStore.handoffConversation, element: store.handoffThread) { thread, activity in
+                activity.title = thread.subject
+                activity.userInfo = ["thread": thread.id]
+                activity.webpageURL = MailStore.gmailWebURL(thread: thread.id)
+                activity.isEligibleForHandoff = true
+            }
+            .userActivity(MailStore.handoffDraft, element: store.handoffDraftID) { id, activity in
+                let subject = store.draft?.subject ?? ""
+                activity.title = subject.isEmpty ? "New email" : subject
+                var info: [String: String] = ["draft": id]
+                if let thread = store.draft?.replyTo?.id { info["thread"] = thread }
+                activity.userInfo = info
+                activity.isEligibleForHandoff = true
+            }
+            .onContinueUserActivity(MailStore.handoffConversation) { store.continueActivity($0) }
+            .onContinueUserActivity(MailStore.handoffDraft) { store.continueActivity($0) }
+    }
+}

@@ -14,6 +14,7 @@ struct DewMailApp: App {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
                 .onAppear { appDelegate.store = store }
+                .modifier(HandoffModifier(store: store))
                 .frame(minWidth: 900, minHeight: 520)
         }
         .windowStyle(.hiddenTitleBar)

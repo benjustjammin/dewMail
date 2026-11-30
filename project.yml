@@ -39,6 +39,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
+        # Handoff: the conversation you're reading, or the draft you're writing.
+        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
         LSApplicationCategoryType: public.app-category.productivity
         # Keeps the chosen app icon in the Dock while Dew Mail is closed (macOSDockTile/).
         NSDockTilePlugIn: DewMailDock.docktileplugin
@@ -106,6 +108,8 @@ targets:
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
+        # Handoff: the conversation you're reading, or the draft you're writing.
+        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
         UILaunchScreen: {}
         # dewmail://setup links (the QR code in the Mac's Settings) open Dew Mail to copy the Mac's settings.
         CFBundleURLTypes:
