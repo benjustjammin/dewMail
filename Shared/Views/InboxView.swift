@@ -7,6 +7,8 @@ struct InboxView: View {
     @Environment(MailStore.self) private var store
     /// iPhone: tapping a row opens the conversation full screen. Mac: it opens in the pane beside the list.
     var onOpen: ((MailThread) -> Void)?
+    /// iPhone: a button level with the title (settings), with the summary moving to a line beneath.
+    var titleAccessory: AnyView?
 
     var body: some View {
         ScrollViewReader { scroller in
@@ -60,28 +62,53 @@ struct InboxView: View {
     }
 
     /// "Inbox", the one-line summary, and when it last synced.
-    private var titleRow: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
-            HStack(spacing: 8) {
-                Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                if !store.isSignedIn {
-                    Button("Sign in with Google") { Task { await store.signIn() } }
-                        .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+    @ViewBuilder private var titleRow: some View {
+        if let titleAccessory {
+            // iPhone: the title level with the button beside it (settings); the summary and sync on a line beneath.
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .center) {
+                    Text(store.mailbox.title).font(.system(size: 28, weight: .bold)).tracking(-0.4)
+                    Spacer(minLength: 8)
+                    titleAccessory
+                }
+                HStack(spacing: 8) {
+                    Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if !store.isSignedIn {
+                        Button("Sign in with Google") { Task { await store.signIn() } }
+                            .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                    }
+                    Spacer(minLength: 8)
+                    syncStatus
                 }
             }
-            Spacer(minLength: 8)
-            if let synced = store.lastSynced {
-                HStack(spacing: 5) {
-                    Circle().fill(store.error == nil && store.status == nil ? Color.green : Color.orange).frame(width: 6, height: 6)
-                    Text(store.status ?? (store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened)))
+            .padding(.horizontal, 4)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
+                HStack(spacing: 8) {
+                    Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if !store.isSignedIn {
+                        Button("Sign in with Google") { Task { await store.signIn() } }
+                            .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                    }
                 }
-                .font(.system(size: 11.5))
-                .foregroundStyle(store.status == nil ? Color.secondary : Color.orange)
-                .lineLimit(1)
+                Spacer(minLength: 8)
+                syncStatus
             }
+            .padding(.horizontal, 4)
         }
-        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder private var syncStatus: some View {
+        if let synced = store.lastSynced {
+            HStack(spacing: 5) {
+                Circle().fill(store.error == nil && store.status == nil ? Color.green : Color.orange).frame(width: 6, height: 6)
+                Text(store.status ?? (store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened)))
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(store.status == nil ? Color.secondary : Color.orange)
+            .lineLimit(1)
+        }
     }
 }
 
@@ -458,7 +485,7 @@ struct ComposeButton: View {
             .font(.system(size: 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
             .padding(.horizontal, compact ? 0 : 13)
-            .frame(width: compact ? 40 : nil, height: compact ? 40 : 28)
+            .frame(width: compact ? 48 : nil, height: compact ? 48 : 28)
             .background(Theme.compose, in: Capsule())
         }
         .buttonStyle(.plain)

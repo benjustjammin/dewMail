@@ -103,6 +103,8 @@ struct PhoneMail: View {
 /// The mailbox tabs under the top of the screen (iPhone; on the Duo they're in the side column).
 private struct TabsInset: ViewModifier {
     let show: Bool
+    /// Room above the title when the tabs aren't here (the Duo has no top safe area).
+    var spacer: CGFloat = 22
 
     func body(content: Content) -> some View {
         content.safeAreaInset(edge: .top) {
@@ -112,7 +114,7 @@ private struct TabsInset: ViewModifier {
                     .background(Theme.background)
             } else {
                 // The Duo has no top bar or top safe area, so give the title room from the screen's edge.
-                Theme.background.frame(height: 22)
+                Theme.background.frame(height: spacer)
             }
         }
     }
@@ -126,23 +128,32 @@ private struct NarrowMail: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            InboxView { thread in
+            InboxView(onOpen: { thread in
                 store.open(thread)
                 path = [thread.id]
-            }
-            .modifier(TabsInset(show: !isDuo))
-            .overlay(alignment: .bottomTrailing) {
-                if !isDuo { ComposeButton(compact: true).padding(22).shadow(radius: 8, y: 3) }
-            }
-            .refreshable { await store.refresh() }
-            .toolbar {
+            }, titleAccessory: isDuo ? nil : AnyView(
+                Button { store.showsSettings = true } label: {
+                    Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                }
+                .buttonStyle(.plain)
+                .modifier(GlassCapsule())
+                .accessibilityLabel("Settings")
+            ))
+            .modifier(TabsInset(show: false, spacer: isDuo ? 22 : 6))
+            // iPhone: the mailboxes in a floating bar at the bottom, with Compose beside it (the Duo has its column).
+            .safeAreaInset(edge: .bottom) {
                 if !isDuo {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button { store.showsSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
+                    HStack(alignment: .center) {
+                        MailboxBar()
+                        Spacer(minLength: 12)
+                        ComposeButton(compact: true).shadow(color: .black.opacity(0.2), radius: 8, y: 3)
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 4)
                 }
             }
-            .toolbar(isDuo ? .hidden : .automatic, for: .navigationBar)
+            .refreshable { await store.refresh() }
+            .toolbar(.hidden, for: .navigationBar)
             .toolbarBackground(Theme.background, for: .navigationBar)
             .navigationDestination(for: MailThread.ID.self) { id in
                 if let thread = store.threads.first(where: { $0.id == id }) {
@@ -266,6 +277,41 @@ private struct DuoColumn: View {
         .buttonStyle(.plain)
         .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.primary))
         .accessibilityLabel(title)
+    }
+}
+
+/// iPhone: the mailboxes as a floating glass bar (Inbox with its unread count, Starred, Sent, Archive).
+private struct MailboxBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(Mailbox.allCases) { box in
+                let selected = store.mailbox == box
+                Button { store.show(box) } label: {
+                    Image(systemName: selected ? box.symbol + ".fill" : box.symbol)
+                        .font(.system(size: 18, weight: .medium))
+                        .frame(width: 52, height: 40)
+                        .background(selected ? Color.primary.opacity(0.08) : .clear, in: Capsule())
+                        .overlay(alignment: .topTrailing) {
+                            if box == .inbox, store.unreadCount > 0 {
+                                Text("\(min(store.unreadCount, 99))")
+                                    .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                    .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+                                    .background(Theme.unread, in: Capsule())
+                                    .offset(x: -4, y: 1)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selected ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+                .accessibilityLabel(box.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .modifier(GlassCapsule())
     }
 }
 
