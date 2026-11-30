@@ -119,6 +119,9 @@ struct Message: Identifiable, Hashable {
     var messageID: String?
     /// Files that came with it (known once its full text is fetched), including pictures shown inside the email.
     var attachments: [MailAttachment] = []
+    /// Whether it has files, known even from the light listing (Gmail packs emails with attachments as
+    /// multipart/mixed). Pictures shown inside an email don't count.
+    var hasAttachments = false
 }
 
 /// A file someone sent. Downloaded from Gmail when you open it; small ones arrive with the email.
@@ -163,6 +166,8 @@ struct MailThread: Identifiable, Hashable {
     var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
     /// The best tracking news on anything you sent in this thread.
     var tracking: Tracking? { messages.compactMap(\.tracking).max { $0.status < $1.status } }
+    /// A paperclip in the list.
+    var hasAttachments: Bool { messages.contains { $0.hasAttachments || $0.attachments.contains { $0.contentID == nil } } }
 }
 
 /// The places in the sidebar.

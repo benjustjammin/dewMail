@@ -72,6 +72,7 @@ final class MailStore {
             if let id = UserDefaults.standard.string(forKey: "DewMailDelete") {
                 Task { try? await Task.sleep(for: .seconds(1.5)); self.delete(id) }
             }
+            if let query = UserDefaults.standard.string(forKey: "DewMailSearch") { searchText = query }   // debug: screenshots
             if UserDefaults.standard.bool(forKey: "DewMailScheduled") {
                 scheduled = [ScheduledEmail(id: "s1", sendAt: Self.nextMorning(), to: "tom@hughes-electrical.example",
                                             subject: "Materials list for Monday")]
@@ -141,7 +142,54 @@ final class MailStore {
 
     /// What J/K move through: what's on screen, in order.
     var visibleThreads: [MailThread] {
-        mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+        if let results = searchResults { return results }
+        return mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+    }
+
+    // MARK: Search
+
+    /// What you've typed in the search field (Gmail's search: words, from:, has:attachment, before:…).
+    var searchText = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            searchTask?.cancel()
+            let query = searchText.trimmingCharacters(in: .whitespaces)
+            guard !query.isEmpty else { searchIDs = nil; isSearching = false; return }
+            searchTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(350))   // wait for a pause in typing
+                guard !Task.isCancelled else { return }
+                await self?.search(query)
+            }
+        }
+    }
+    private(set) var isSearching = false
+    /// The matching conversations, in Gmail's order (nil when not searching).
+    private var searchIDs: [MailThread.ID]?
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+
+    var searchResults: [MailThread]? {
+        searchIDs.map { ids in ids.compactMap { id in threads.first { $0.id == id && !hiddenIDs.contains(id) } } }
+    }
+
+    private func search(_ query: String) async {
+        isSearching = true
+        defer { isSearching = false }
+        guard isSignedIn else {
+            // Sample mode: look through what's here.
+            let words = query.lowercased()
+            searchIDs = threads.filter { thread in
+                ([thread.subject, thread.correspondent.displayName, thread.correspondent.email] + thread.messages.map(\.body))
+                    .contains { $0.lowercased().contains(words) }
+            }.sorted { $0.date > $1.date }.map(\.id)
+            return
+        }
+        do {
+            let ids = try await gmail.threadIDs(query, max: 50)
+            try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
+            if searchText.trimmingCharacters(in: .whitespaces) == query { searchIDs = ids }
+        } catch {
+            status = "Search didn't work: \(error.localizedDescription)"
+        }
     }
 
     var unreadCount: Int { Set((threads(in: .inbox) + starredThreads).filter(\.isUnread).map(\.id)).count }
@@ -150,6 +198,9 @@ final class MailStore {
 
     /// The list, as shown: in the inbox Starred comes first, then everything else grouped by day.
     var sections: [Section] {
+        if let results = searchResults {
+            return results.isEmpty ? [] : [Section(title: results.count == 1 ? "1 result" : "\(results.count) results", threads: results)]
+        }
         var result: [Section] = []
         if mailbox == .inbox, starredOnTop, !starredThreads.isEmpty { result.append(Section(title: "Starred", threads: starredThreads, isStarred: true)) }
         let calendar = Calendar.current
@@ -445,6 +496,7 @@ final class MailStore {
     func show(_ box: Mailbox) {
         mailbox = box
         selectedID = nil
+        searchText = ""
         Task { await refresh() }
     }
 

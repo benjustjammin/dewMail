@@ -14,7 +14,7 @@ struct DewMailApp: App {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
                 .onAppear { appDelegate.store = store }
-                .frame(minWidth: 820, minHeight: 520)
+                .frame(minWidth: 900, minHeight: 520)
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 800)
@@ -34,11 +34,18 @@ struct DewMailApp: App {
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openSettings) private var openSettings
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
         @Bindable var store = store
         VStack(spacing: 0) {
             ZStack {
+                // Search on the left (by the window buttons), the mailboxes centred, actions on the right.
+                HStack {
+                    SearchField(focus: $searchFocused).frame(width: 180)
+                    Button("") { searchFocused = true }.keyboardShortcut("f").hidden().frame(width: 0)   // ⌘F
+                    Spacer()
+                }
                 MailboxTabs()
                 HStack(spacing: 4) {
                     Spacer()

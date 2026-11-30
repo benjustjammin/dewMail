@@ -45,9 +45,14 @@ struct InboxView: View {
                         }
                     }
                     if store.sections.isEmpty {
-                        ContentUnavailableView(store.mailbox == .inbox ? "All done" : "Nothing here",
-                                               systemImage: store.mailbox == .inbox ? "checkmark.circle" : store.mailbox.symbol)
-                            .padding(.top, 30)
+                        if store.searchResults != nil {
+                            ContentUnavailableView(store.isSearching ? "Searching…" : "No results", systemImage: "magnifyingglass")
+                                .padding(.top, 30)
+                        } else if !store.isSearching {
+                            ContentUnavailableView(store.mailbox == .inbox ? "All done" : "Nothing here",
+                                                   systemImage: store.mailbox == .inbox ? "checkmark.circle" : store.mailbox.symbol)
+                                .padding(.top, 30)
+                        }
                     }
                 }
                 .padding(.horizontal, 22)
@@ -80,6 +85,7 @@ struct InboxView: View {
                     Spacer(minLength: 8)
                     syncStatus
                 }
+                SearchField().padding(.top, 6)
             }
             .padding(.horizontal, 4)
         } else {
@@ -96,6 +102,9 @@ struct InboxView: View {
                 syncStatus
             }
             .padding(.horizontal, 4)
+            #if os(iOS)
+            SearchField().padding(.horizontal, 4).padding(.top, 2)   // the Duo and iPad (the Mac's is in the top bar)
+            #endif
         }
     }
 
@@ -207,6 +216,10 @@ struct InboxRow: View {
                             .padding(.horizontal, 5).frame(minHeight: 16).background(.quaternary.opacity(0.7), in: Capsule())
                     }
                     Spacer(minLength: 8)
+                    if thread.hasAttachments {
+                        Image(systemName: "paperclip").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                            .accessibilityLabel("Has attachments")
+                    }
                     Text(thread.date.listTime)
                         .font(.system(size: 11.5, weight: unread ? .semibold : .regular))
                         .foregroundStyle(unread ? Theme.unread : Color.secondary)
@@ -491,5 +504,42 @@ struct ComposeButton: View {
         .buttonStyle(.plain)
         .keyboardShortcut(store.draft == nil ? KeyboardShortcut("c", modifiers: []) : nil)
         .accessibilityLabel("Compose")
+    }
+}
+
+/// Search: Gmail's own (words, from:, to:, has:attachment, before:, label:…). Results replace the list until cleared.
+struct SearchField: View {
+    @Environment(MailStore.self) private var store
+    var focus: FocusState<Bool>.Binding?
+    @FocusState private var ownFocus: Bool
+
+    var body: some View {
+        @Bindable var store = store
+        HStack(spacing: 6) {
+            if store.isSearching { ProgressView().controlSize(.mini).frame(width: 14) }
+            else { Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).frame(width: 14) }
+            TextField("Search mail", text: $store.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 13))
+                .autocorrectionDisabled()
+                .focused(focus ?? $ownFocus)
+                #if os(iOS)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                #endif
+                .onKeyPress(.escape) { store.searchText = ""; return .handled }
+            if !store.searchText.isEmpty {
+                Button { store.searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 10)
+        #if os(macOS)
+        .frame(height: 28)
+        #else
+        .frame(height: 36)
+        #endif
+        .background(Color.primary.opacity(0.06), in: Capsule())
     }
 }
