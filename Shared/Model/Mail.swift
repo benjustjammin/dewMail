@@ -254,7 +254,6 @@ struct MailThread: Identifiable, Hashable, Codable {
     var snippet: String { latest.body.replacingOccurrences(of: "\n", with: " ") }
     /// Who to show in the list: the other people in the conversation.
     var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
-    /// The best tracking news on anything you sent in this thread.
     /// The newest email you sent with tracking on (the inbox shows how that one's doing, as Newton does).
     var tracking: Tracking? { messages.last { $0.tracking != nil }?.tracking }
     /// A paperclip in the list.
