@@ -7,10 +7,12 @@ import WebKit
 struct HTMLMessage: View {
     let html: String
     var allowRemote = false
+    /// Tucks away the earlier emails quoted underneath (see QuoteTrimmer).
+    var hideQuotes = false
     @State private var height: CGFloat = 60
 
     var body: some View {
-        WebBox(html: html, allowRemote: allowRemote, height: $height)
+        WebBox(html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, height: $height)
             .frame(height: height)
     }
 }
@@ -22,7 +24,7 @@ private let blockRemote = """
 @MainActor private var remoteBlocker: WKContentRuleList?
 
 /// Light styling so plain HTML reads like the rest of the app; designed emails keep their own look.
-private func page(_ html: String, allowRemote: Bool) -> String {
+private func page(_ html: String, allowRemote: Bool, hideQuotes: Bool) -> String {
     """
     <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
@@ -33,6 +35,7 @@ private func page(_ html: String, allowRemote: Bool) -> String {
       blockquote { margin: 6px 0 6px 2px; padding-left: 10px; border-left: 2px solid #d6d6d6; color: #555; }
       a { color: #2a6fe8; }
       \(allowRemote ? "" : "img[src^=\"http\"], img[src^=\"//\"] { display: none !important; }")
+      \(hideQuotes ? QuoteTrimmer.hiddenCSS : "")
     </style></head><body>\(html)</body></html>
     """
 }
@@ -41,16 +44,18 @@ private func page(_ html: String, allowRemote: Bool) -> String {
 private struct WebBox: NSViewRepresentable {
     let html: String
     let allowRemote: Bool
+    let hideQuotes: Bool
     @Binding var height: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
     func makeNSView(context: Context) -> WKWebView { WebBoxSetup.make(context.coordinator) }
-    func updateNSView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, coordinator: context.coordinator) }
+    func updateNSView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, coordinator: context.coordinator) }
 }
 #else
 private struct WebBox: UIViewRepresentable {
     let html: String
     let allowRemote: Bool
+    let hideQuotes: Bool
     @Binding var height: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
@@ -61,7 +66,7 @@ private struct WebBox: UIViewRepresentable {
         view.backgroundColor = .clear
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, coordinator: context.coordinator) }
+    func updateUIView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, coordinator: context.coordinator) }
 }
 #endif
 
@@ -83,8 +88,8 @@ private enum WebBoxSetup {
         return view
     }
 
-    static func load(_ view: WKWebView, html: String, allowRemote: Bool, coordinator: Coordinator) {
-        let key = "\(allowRemote)|\(html.hashValue)"
+    static func load(_ view: WKWebView, html: String, allowRemote: Bool, hideQuotes: Bool, coordinator: Coordinator) {
+        let key = "\(allowRemote)|\(hideQuotes)|\(html.hashValue)"
         guard coordinator.loaded != key else { return }
         coordinator.loaded = key
         Task {
@@ -97,7 +102,7 @@ private enum WebBoxSetup {
                 }
                 if let remoteBlocker { rules.add(remoteBlocker) }
             }
-            view.loadHTMLString(page(html, allowRemote: allowRemote), baseURL: nil)
+            view.loadHTMLString(page(html, allowRemote: allowRemote, hideQuotes: hideQuotes), baseURL: nil)
         }
     }
 }

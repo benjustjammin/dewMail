@@ -92,6 +92,7 @@ struct MessageCard: View {
     let message: Message
     let open: Bool
     @State private var allowImages: Bool?
+    @State private var showQuoted = false
     @State private var cleaned: (html: String, removed: Int)?
 
     var body: some View {
@@ -114,14 +115,18 @@ struct MessageCard: View {
                 if let html = message.html {
                     let page = cleaned?.html ?? html
                     let images = allowImages ?? store.loadImages
+                    let quoted = QuoteTrimmer.hasQuote(html: html)
                     imageBar(page: page, images: images)
-                    HTMLMessage(html: page, allowRemote: images)
+                    HTMLMessage(html: page, allowRemote: images, hideQuotes: quoted && !showQuoted)
+                    if quoted { quoteToggle }
                 } else {
-                    Text(message.body)
+                    let split = QuoteTrimmer.split(text: message.body)
+                    Text(showQuoted || !split.trimmed ? message.body : split.main)
                         .font(.system(size: 13.5))
                         .lineSpacing(2.5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    if split.trimmed { quoteToggle }
                 }
                 let shown = inlineIDs
                 if message.attachments.contains(where: { !shown.contains($0.contentID ?? "") }) {
@@ -139,6 +144,20 @@ struct MessageCard: View {
         .onAppear(perform: clean)
         .onChange(of: store.blockTrackers) { clean() }
         .onChange(of: message.html) { clean() }
+    }
+
+    /// Gmail's "•••": shows or hides the earlier emails quoted underneath this one.
+    private var quoteToggle: some View {
+        Button { withAnimation(.snappy(duration: 0.18)) { showQuoted.toggle() } } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 34, height: 18)
+                .background(Color.primary.opacity(showQuoted ? 0.12 : 0.07), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help(showQuoted ? "Hide the earlier emails" : "Show the earlier emails quoted here")
+        .accessibilityLabel(showQuoted ? "Hide quoted text" : "Show quoted text")
     }
 
     /// Pictures that appear inside the email (so they aren't listed again as attachments).

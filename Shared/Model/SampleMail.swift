@@ -24,7 +24,7 @@ enum SampleMail {
                             TrackEvent(kind: .clicked, at: ago(25.9), detail: "https://example.com/Quote-1142.pdf", device: "iphone"),
                             TrackEvent(kind: .opened, at: ago(6), device: "pc"), TrackEvent(kind: .opened, at: ago(2.3), device: "mac")])),
                 Message(id: "m2", from: sarah, to: [me], date: ago(2.1),
-                        body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah",
+                        body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah\n\nOn Sun, 29 Nov 2026 at 07:41, Ben <ben@example.com> wrote:\n> Hi Sarah,\n>\n> Attached is the quote for the full rewire, including the new consumer unit and EV charger.\n>\n> Thanks,\n> Ben",
                         attachments: [
                             MailAttachment(id: "a1", messageID: "m2", name: "Signed quote 1142.txt", type: "text/plain", size: 214,
                                            data: Data("Quote 1142: Grafton Underwood rewire\nSigned: Sarah Mitchell\nStart: 8th\n".utf8)),
