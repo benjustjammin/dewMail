@@ -16,7 +16,7 @@ struct GmailAPI {
     /// A conversation: headers and snippets only, or every message's full text.
     func thread(_ id: String, full: Bool, me: Set<String>) async throws -> MailThread {
         let query = ["format": full ? "full" : "metadata"]
-        let headers: [String: [String]] = full ? [:] : ["metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"]]
+        let headers: [String: [String]] = full ? [:] : ["metadataHeaders": ["From", "To", "Cc", "Subject", "Date", "Message-ID"]]
         let json = try await get("threads/\(id)", query, repeating: headers)
         // A draft reply is one of the conversation's messages in Gmail; it's shown as a draft card instead, so leave it
         // out (unless the conversation is nothing but a draft).
@@ -117,7 +117,8 @@ struct GmailAPI {
         }
         let settings = Self.settings(headers["x-dewmail-draft"])
         let messageID = message["id"] as? String ?? ""
-        return FetchedDraft(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "", subject: headers["subject"] ?? "",
+        return FetchedDraft(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "", cc: headers["cc"] ?? "",
+                            bcc: headers["bcc"] ?? "", subject: headers["subject"] ?? "",
                             bodyHTML: body, text: Self.bodyText(payload) ?? "", settings: settings, from: headers["from"] ?? "",
                             attachments: Self.attachments(in: payload, messageID: messageID).filter { $0.contentID == nil })
     }
@@ -280,6 +281,7 @@ struct GmailAPI {
         let id = json["id"] as? String ?? UUID().uuidString
         return Message(id: id, from: from,
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
+                       cc: headers["cc"].map { $0.split(separator: ",").map { person(String($0)) } },
                        date: Date(timeIntervalSince1970: millis / 1000),
                        body: full ? (bodyText(payload) ?? snippet) : snippet,
                        isFromMe: labels.contains("SENT") || me.contains(from.email.lowercased()),

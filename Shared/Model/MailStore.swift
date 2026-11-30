@@ -854,6 +854,8 @@ final class MailStore {
             var draft = Draft()
             draft.gmailDraftID = fetched.id
             draft.to = fetched.to
+            draft.cc = fetched.cc
+            draft.bcc = fetched.bcc
             draft.subject = fetched.subject
             draft.body = fetched.bodyHTML.map(RichText.attributed(fromHTML:))
                 ?? NSAttributedString(string: fetched.text, attributes: RichText.baseAttributes)
@@ -956,7 +958,7 @@ final class MailStore {
     /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
     private func prepare(_ draft: Draft, forDraft: Bool = false, sendAt: Date? = nil) async throws -> (raw: Data, trackID: String?) {
         let reply = draft.replyTo
-        let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
+        let to = Self.people(draft.to), cc = Self.people(draft.cc), bcc = Self.people(draft.bcc)
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
         let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
         var trackID: String?
@@ -969,12 +971,17 @@ final class MailStore {
         let quote = reply.map { thread in
             Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
         }
-        let raw = tracker.compose(from: from, to: to, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
+        let raw = tracker.compose(from: from, to: to, cc: cc, bcc: bcc, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
                                   quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
                                   attachments: draft.attachments, richBody: draft.body,
                                   extraHeaders: forDraft || sendAt != nil ? [draftSettingsHeader(draft, sendAt: sendAt, trackID: trackID)] : [])
         guard raw.count < 34_000_000 else { throw DraftError.tooBig }
         return (raw, trackID)
+    }
+
+    /// Addresses typed in a To, Cc or Bcc field.
+    static func people(_ text: String) -> [Person] {
+        text.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
     }
 
     /// "Sarah Mitchell, Tom" from "Sarah Mitchell <sarah@…>, tom@…" (for notifications).
@@ -1357,6 +1364,8 @@ extension GoogleAuth.AuthError: Equatable {
 struct Draft {
     var replyTo: MailThread?
     var to = ""
+    var cc = ""
+    var bcc = ""
     var subject = ""
     /// What you've written, with its formatting (bold, italic, underline, links, lists).
     var body = NSAttributedString()

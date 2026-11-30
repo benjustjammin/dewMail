@@ -62,12 +62,15 @@ final class Tracker {
 
     /// The email to send, as RFC 822: always HTML (your text as paragraphs, your Gmail signature, the quoted email on
     /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
-    func compose(from: Person, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
+    func compose(from: Person, to: [Person], cc: [Person] = [], bcc: [Person] = [], subject: String, body: String, signature: String?, quote: Quote?,
                  inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = [],
                  richBody: NSAttributedString? = nil, extraHeaders: [String] = []) -> Data {
         let sender = from.name.isEmpty ? from.email : "\(Self.encodeHeader(from.name)) <\(from.email)>"
         var lines = ["From: \(sender)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
+        if !cc.isEmpty { lines.append("Cc: " + cc.map(\.email).joined(separator: ", ")) }
+        // Bcc: Gmail delivers to these and takes the line out of the copies everyone else gets.
+        if !bcc.isEmpty { lines.append("Bcc: " + bcc.map(\.email).joined(separator: ", ")) }
         if let inReplyTo { lines += ["In-Reply-To: \(inReplyTo)", "References: \(inReplyTo)"] }
         lines += extraHeaders
 

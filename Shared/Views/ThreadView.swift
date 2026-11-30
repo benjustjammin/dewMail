@@ -157,6 +157,7 @@ struct MessageCard: View {
     let open: Bool
     @State private var allowImages: Bool?
     @State private var showQuoted = false
+    @State private var showDetails = false
     @State private var cleaned: (html: String, removed: Int)?
 
     var body: some View {
@@ -168,13 +169,28 @@ struct MessageCard: View {
                         Text(message.isFromMe ? "You" : message.from.displayName).font(.dm(size: 13, weight: .semibold))
                         if let tracking = message.tracking { ReadDrop(tracking: tracking) }
                     }
-                    Text(open ? "to " + message.to.map(\.displayName).joined(separator: ", ")
-                              : message.body.replacingOccurrences(of: "\n", with: " "))
-                        .font(.dm(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    if open {
+                        // "to Sarah, Tom ⌄": tap for who exactly, and when.
+                        Button { withAnimation(.snappy(duration: 0.18)) { showDetails.toggle() } } label: {
+                            HStack(spacing: 3) {
+                                Text("to " + (message.to + (message.cc ?? [])).map(\.displayName).joined(separator: ", ")).lineLimit(1)
+                                Image(systemName: "chevron.down").font(.dm(size: 8, weight: .bold))
+                                    .rotationEffect(.degrees(showDetails ? 180 : 0))
+                            }
+                            .font(.dm(size: 11.5)).foregroundStyle(.secondary)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .help(showDetails ? "Hide details" : "Show who it's from and to, and when")
+                    } else {
+                        Text(message.body.replacingOccurrences(of: "\n", with: " "))
+                            .font(.dm(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 8)
                 Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
             }
+            if open, showDetails { details.transition(.opacity.combined(with: .move(edge: .top))) }
             if open {
                 if let html = message.html {
                     let page = cleaned?.html ?? html
@@ -206,8 +222,37 @@ struct MessageCard: View {
         .shadow(color: .black.opacity(0.03), radius: 5, y: 1)
         .contentShape(Rectangle())
         .onAppear(perform: clean)
+        .onAppear { if UserDefaults.standard.bool(forKey: "DewMailDetails") { showDetails = true } }   // debug: screenshots
         .onChange(of: store.blockTrackers) { clean() }
         .onChange(of: message.html) { clean() }
+    }
+
+    /// The full header: who it's from, to, copied in, and the exact date.
+    private var details: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 4) {
+            row("From", [message.from])
+            row("To", message.to)
+            if let cc = message.cc, !cc.isEmpty { row("Cc", cc) }
+            GridRow {
+                Text("Date").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+                Text(message.date.formatted(date: .complete, time: .standard)).textSelection(.enabled)
+            }
+        }
+        .font(.dm(size: 11.5))
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+
+    private func row(_ label: String, _ people: [Person]) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(Array(people.enumerated()), id: \.offset) { _, person in
+                    Text(person.name.isEmpty ? person.email : "\(person.name)  <\(person.email)>").textSelection(.enabled)
+                }
+            }
+        }
     }
 
     /// Gmail's "•••": shows or hides the earlier emails quoted underneath this one.

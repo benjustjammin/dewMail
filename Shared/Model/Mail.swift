@@ -151,6 +151,8 @@ struct FetchedDraft {
     var id: String
     var threadID: String?
     var to: String
+    var cc: String
+    var bcc: String
     var subject: String
     var bodyHTML: String?
     var text: String
@@ -172,6 +174,8 @@ struct Message: Identifiable, Hashable, Codable {
     let id: String
     var from: Person
     var to: [Person]
+    /// Copied in (Cc); optional so emails kept on the device before this still load.
+    var cc: [Person]?
     var date: Date
     var body: String
     var isFromMe = false

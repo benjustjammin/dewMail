@@ -21,7 +21,8 @@ struct ComposeView: View {
     @State private var choosingDay = false
     @State private var pickedTime = Date.now
     @FocusState private var focus: Field?
-    private enum Field { case to, subject }
+    private enum Field { case to, cc, bcc, subject }
+    @State private var showingCopies = false
 
     private var draft: Binding<Draft> {
         Binding(get: { store.draft ?? Draft() }, set: { store.draft = $0 })
@@ -39,7 +40,20 @@ struct ComposeView: View {
                     }
                     if !inline {
                         field("To", text: draft.to, prompt: "name@example.com", focus: .to)
+                            .overlay(alignment: .trailing) {
+                                if !copiesShown {
+                                    Button("Cc Bcc") { withAnimation(.snappy(duration: 0.18)) { showingCopies = true } }
+                                        .buttonStyle(.borderless).font(.dm(size: 11.5)).foregroundStyle(.secondary)
+                                        .padding(.trailing, 4)
+                                }
+                            }
                         Divider()
+                        if copiesShown {
+                            field("Cc", text: draft.cc, prompt: "Copy in", focus: .cc)
+                            Divider()
+                            field("Bcc", text: draft.bcc, prompt: "Copy in privately", focus: .bcc)
+                            Divider()
+                        }
                         field("Subject", text: draft.subject, prompt: "Subject", focus: .subject)
                         Divider()
                     }
@@ -204,13 +218,18 @@ struct ComposeView: View {
                 .textFieldStyle(.plain).font(.dm(size: 13))
                 .focused($focus, equals: field)
                 #if os(iOS)
-                .keyboardType(field == .to ? .emailAddress : .default)
-                .textInputAutocapitalization(field == .to ? .never : .sentences)
+                .keyboardType(field == .subject ? .default : .emailAddress)
+                .textInputAutocapitalization(field == .subject ? .sentences : .never)
                 #endif
-                .autocorrectionDisabled(field == .to)
+                .autocorrectionDisabled(field != .subject)
         }
         .padding(.horizontal, inline ? 12 : 2)
         .padding(.vertical, 10)
+    }
+
+    /// Cc and Bcc show once asked for, or when a draft already has them.
+    private var copiesShown: Bool {
+        showingCopies || !(store.draft?.cc.isEmpty ?? true) || !(store.draft?.bcc.isEmpty ?? true)
     }
 
     private var signature: Signature? { store.signatures.all.first { $0.id == store.draft?.signatureID } }
