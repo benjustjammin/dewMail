@@ -354,10 +354,17 @@ private struct TrackingSettings: View {
 }
 
 private struct ShortcutsSettings: View {
+    @Environment(MailStore.self) private var store
     private let groups = ShortcutsList.groups
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Show shortcut keys on buttons", isOn: Bindable(store).showKeyHints)
+            } footer: {
+                Text("The little keys on Reply, Archive, Compose and the rest. They're all listed under the keyboard button too.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             ForEach(groups, id: \.0) { group in
                 Section(group.0) {
                     ForEach(group.1, id: \.0) { item in

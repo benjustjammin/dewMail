@@ -830,6 +830,11 @@ final class MailStore {
 
     // MARK: New mail notifications
 
+    /// Settings (Mac): the little key caps on buttons (R on Reply, C on Compose…).
+    var showKeyHints = UserDefaults.standard.object(forKey: "showKeyHints") == nil || UserDefaults.standard.bool(forKey: "showKeyHints") {
+        didSet { UserDefaults.standard.set(showKeyHints, forKey: "showKeyHints") }
+    }
+
     /// Settings: a notification for each new email (sender, subject, a line of it).
     var notifyNewMail = UserDefaults.standard.object(forKey: "notifyNewMail") == nil || UserDefaults.standard.bool(forKey: "notifyNewMail") {
         didSet { UserDefaults.standard.set(notifyNewMail, forKey: "notifyNewMail") }

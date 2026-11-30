@@ -373,9 +373,10 @@ struct ConversationActions: View {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
                 Text(title).lineLimit(1)
+                if store.showKeyHints, let key { KeyHint(key: key) }
             }
             .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 10)
+            .padding(.horizontal, store.showKeyHints && key != nil ? 7 : 10)
             .frame(height: 26)
             .background(Theme.card, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
@@ -585,7 +586,18 @@ struct ComposeButton: View {
         Button { store.compose() } label: {
             HStack(spacing: 7) {
                 Image(systemName: "square.and.pencil")
-                if !compact && !iconOnly { Text("Compose").lineLimit(1) }
+                if !compact && !iconOnly {
+                    Text("Compose").lineLimit(1)
+                    #if os(macOS)
+                    if store.showKeyHints {
+                        // A key cap like the others, light on the dark button.
+                        Text("C").font(.system(size: 10, weight: .semibold, design: .rounded))
+                            .foregroundStyle(Theme.composeText.opacity(0.75))
+                            .frame(minWidth: 16, minHeight: 16)
+                            .background(Theme.composeText.opacity(0.16), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                    }
+                    #endif
+                }
             }
             .font(.system(size: large || iconOnly ? 14 : 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
