@@ -178,6 +178,7 @@ final class MailStore {
     var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
+            searchTypedAt = .now
             searchTask?.cancel()
             let query = searchText.trimmingCharacters(in: .whitespaces)
             guard !query.isEmpty else { searchIDs = nil; isSearching = false; return }
@@ -192,6 +193,24 @@ final class MailStore {
     private(set) var searchProblem: String?
     /// Mac: the search field has the keyboard, so the single-key shortcuts stand aside (letters are for typing).
     var searchFocused = false
+    @ObservationIgnored var searchTypedAt = Date.distantPast
+
+    /// Takes the keyboard out of the search field (Mac), so the single-key shortcuts work again.
+    func leaveSearchField() {
+        searchFocused = false
+        #if os(macOS)
+        // Only a one-line field (search); an email you're writing keeps the keyboard.
+        if let window = NSApp.keyWindow, let editor = window.firstResponder as? NSTextView, editor.isFieldEditor {
+            window.makeFirstResponder(nil)
+        }
+        #endif
+    }
+
+    /// Pointing at a result after a pause in typing: you're done typing, so the shortcuts are for the results.
+    func pointedAtResult() {
+        guard searchFocused, searchResults != nil, Date.now.timeIntervalSince(searchTypedAt) > 0.8 else { return }
+        leaveSearchField()
+    }
     /// iPhone and Duo: search is a button; this is whether its field is open.
     var showsSearch = false
     /// The matching conversations, in Gmail's order (nil when not searching).

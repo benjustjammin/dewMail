@@ -42,7 +42,7 @@ struct InboxView: View {
                                         .swipeable(thread)
                                         .id(thread.id)
                                         .onTapGesture {
-                                            leaveSearchField()   // clicking an email (a search result too) leaves the field
+                                            store.leaveSearchField()   // clicking an email (a search result too) leaves the field
                                             if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
                                         }
                                     if index < section.threads.count - 1 {
@@ -82,7 +82,7 @@ struct InboxView: View {
             }
             .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
         }
-        .background(Theme.background.onTapGesture { leaveSearchField() })
+        .background(Theme.background.onTapGesture { store.leaveSearchField() })
     }
 
     /// "Inbox", the one-line summary, and when it last synced.
@@ -359,7 +359,10 @@ struct InboxRow: View {
         .accessibilityValue(thread.isUnread ? "Unread" : "")   // the dot used to say this
         .onHover { inside in
             hovering = inside
-            if inside { store.hoveredID = thread.id } else if store.hoveredID == thread.id { store.hoveredID = nil }
+            if inside {
+                store.hoveredID = thread.id
+                store.pointedAtResult()
+            } else if store.hoveredID == thread.id { store.hoveredID = nil }
         }
         .contextMenu {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
@@ -666,10 +669,11 @@ struct SearchField: View {
                 #endif
                 // Esc clears the search; Esc again (or on an empty one) leaves the field.
                 .onKeyPress(.escape) {
-                    if store.searchText.isEmpty { leaveSearchField() } else { store.searchText = "" }
+                    if store.searchText.isEmpty { store.leaveSearchField() } else { store.searchText = "" }
                     return .handled
                 }
                 .onChange(of: focus?.wrappedValue ?? ownFocus) { _, focused in store.searchFocused = focused }
+                .onSubmit { store.leaveSearchField() }   // Return: done typing, shortcuts are for the results
             if !store.searchText.isEmpty {
                 #if os(macOS)
                 if store.showKeyHints { KeyHint(key: "esc") }   // Esc clears it
@@ -749,12 +753,6 @@ struct TitleActions: View {
     }
 }
 
-/// Takes the keyboard out of the search field (Mac), so the single-key shortcuts work again.
-@MainActor func leaveSearchField() {
-    #if os(macOS)
-    NSApp.keyWindow?.makeFirstResponder(nil)
-    #endif
-}
 
 /// iPhone and Duo: the search field opened from its button, with Cancel to close it (and clear the search).
 struct OpenSearch: View {
