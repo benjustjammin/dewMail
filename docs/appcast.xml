@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (2)</title>
+      <sparkle:version>2</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Search; a paperclip on emails with attachments; undo for send and delete; scheduled emails (Send Later); keyboard shortcuts on the email under the pointer; quieter unread styling; set up your iPhone from a QR code; double-click the top bar to zoom; formatting when writing.</description>
+      <pubDate>Mon, 30 Nov 2026 14:57:24 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-2/DewMail.dmg" sparkle:edSignature="cgpnH2hrJB4MSVwZ6wjoeoNuYmGSqBLB408+Bxe/zSN/jzPzf9r9fUW5PZ5geXLPRDpMKmbGABrbKvsD1y+KCg==" length="2326554" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (1)</title>
       <sparkle:version>1</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
