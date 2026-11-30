@@ -30,11 +30,46 @@ struct GmailAPI {
         _ = try await send("threads/\(threadID)/modify", ["addLabelIds": add, "removeLabelIds": remove])
     }
 
-    /// Sends an RFC 822 message, in its conversation if it's a reply. Returns the new message's ID.
-    func send(raw: Data, threadID: String?) async throws -> String {
+    /// Sends an RFC 822 message, in its conversation if it's a reply. Returns the new message's and conversation's IDs.
+    func send(raw: Data, threadID: String?) async throws -> (message: String, thread: String) {
         var body: [String: Any] = ["raw": raw.base64URL]
         if let threadID { body["threadId"] = threadID }
-        return (try await send("messages/send", body))["id"] as? String ?? ""
+        let json = try await send("messages/send", body)
+        return (json["id"] as? String ?? "", json["threadId"] as? String ?? threadID ?? "")
+    }
+
+    /// Where Gmail's change history is now (a cheap marker to ask "what changed since?" from).
+    func historyID() async throws -> String {
+        try await get("profile", [:])["historyId"] as? String ?? ""
+    }
+
+    /// The conversations that changed since `historyID` (new mail, read, starred, archived…), and the new marker.
+    /// Throws `historyExpired` if Gmail no longer has that far back (then do a full load).
+    func changes(since historyID: String) async throws -> (threads: Set<String>, historyID: String) {
+        var changed = Set<String>()
+        var page: String?
+        var latest = historyID
+        repeat {
+            var query = ["startHistoryId": historyID, "maxResults": "500"]
+            if let page { query["pageToken"] = page }
+            let json = try await get("history", query)
+            for record in json["history"] as? [[String: Any]] ?? [] {
+                for key in ["messages", "messagesAdded", "messagesDeleted", "labelsAdded", "labelsRemoved"] {
+                    for item in record[key] as? [[String: Any]] ?? [] {
+                        let message = (item["message"] as? [String: Any]) ?? item
+                        if let thread = message["threadId"] as? String { changed.insert(thread) }
+                    }
+                }
+            }
+            latest = json["historyId"] as? String ?? latest
+            page = json["nextPageToken"] as? String
+        } while page != nil && changed.count < 200
+        return (changed, latest)
+    }
+
+    enum GmailError: LocalizedError {
+        case busy, historyExpired
+        var errorDescription: String? { self == .busy ? "Gmail asked Dew Mail to slow down for a minute." : "History expired." }
     }
 
     // MARK: Requests
@@ -62,6 +97,8 @@ struct GmailAPI {
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         guard (200..<300).contains(status) else {
             let message = ((json["error"] as? [String: Any])?["message"] as? String) ?? "Gmail error \(status)"
+            if status == 429 || (status == 403 && message.localizedCaseInsensitiveContains("quota")) { throw GmailError.busy }
+            if status == 404 && request.url?.path().hasSuffix("/history") == true { throw GmailError.historyExpired }
             throw GoogleAuth.AuthError.google(message)
         }
         return json

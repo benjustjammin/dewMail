@@ -86,9 +86,12 @@ struct InboxView: View {
             Spacer(minLength: 12)
             if let synced = store.lastSynced {
                 VStack(alignment: .trailing, spacing: 2) {
-                    Circle().fill(store.error == nil ? Color.green : Color.orange).frame(width: 7, height: 7)
+                    Circle().fill(store.error == nil && store.status == nil ? Color.green : Color.orange).frame(width: 7, height: 7)
                     Text(store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened))
                         .font(.system(size: 13)).foregroundStyle(.secondary)
+                    if let status = store.status {
+                        Text(status).font(.system(size: 11)).foregroundStyle(.orange)
+                    }
                 }
                 .padding(.top, 8)
             }
@@ -155,6 +158,7 @@ struct InboxView: View {
                 Button {
                     store.mailbox = box
                     store.selectedID = nil
+                    Task { await store.refresh() }   // lists Sent or Archive the first time
                 } label: {
                     HStack(spacing: 7) {
                         Image(systemName: selected ? box.symbol + ".fill" : box.symbol)

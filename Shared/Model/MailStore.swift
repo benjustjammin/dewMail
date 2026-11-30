@@ -122,6 +122,7 @@ final class MailStore {
     func signOut() {
         refreshLoop?.cancel()
         auth.signOut()
+        historyID = nil
         threads = SampleMail.threads()
         selectedID = nil
     }
@@ -136,50 +137,102 @@ final class MailStore {
         }
     }
 
-    /// Fetches the inbox, starred and the open mailbox from Gmail, and tracking news.
+    /// Brings the lists up to date. The first time (or if Gmail's history has expired) it lists the inbox, starred and
+    /// the open mailbox; after that it only asks Gmail what changed since last time and fetches just those
+    /// conversations, which keeps well inside Gmail's per-minute limits. Never two at once; backs off when Gmail asks.
     func refresh() async {
-        guard auth.isSignedIn else { return }
+        guard auth.isSignedIn, !isLoading, Date() >= backoffUntil else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            let me = auth.email ?? ""
-            var queries = ["in:inbox", "is:starred"]
-            switch mailbox {
-            case .sent: queries.append("in:sent")
-            case .archive: queries.append("-in:inbox -in:sent -in:spam -in:trash")
-            default: break
-            }
-            var ids: [String] = []
-            for query in queries { ids += try await gmail.threadIDs(query, max: query == "in:inbox" ? 60 : 40) }
-            let unique = Array(NSOrderedSet(array: ids)) as? [String] ?? ids
-            var fetched: [MailThread] = []
-            // Ten at a time: quick without hammering Gmail.
-            for chunk in stride(from: 0, to: unique.count, by: 10).map({ Array(unique[$0..<min($0 + 10, unique.count)]) }) {
-                fetched += try await withThrowingTaskGroup(of: MailThread.self) { group in
-                    for id in chunk {
-                        let known = threads.first { $0.id == id }
-                        group.addTask { @MainActor in
-                            let thread = try await self.gmail.thread(id, full: false, me: me)
-                            // Keep text already fetched if nothing new arrived.
-                            if let known, known.isLoaded, known.messages.count == thread.messages.count {
-                                var merged = known
-                                merged.isStarred = thread.isStarred; merged.isUnread = thread.isUnread; merged.isArchived = thread.isArchived
-                                return merged
-                            }
-                            return thread
-                        }
-                    }
-                    return try await group.reduce(into: []) { $0.append($1) }
+            if let historyID, !threads.isEmpty {
+                do {
+                    let (changed, latest) = try await gmail.changes(since: historyID)
+                    try await fetch(Array(changed))
+                    self.historyID = latest
+                } catch GmailAPI.GmailError.historyExpired {
+                    try await fullLoad()
                 }
+            } else {
+                try await fullLoad()
             }
-            threads = fetched
+            if !loadedMailboxes.contains(mailbox) { try await list(mailbox) }
             lastSynced = .now
             error = nil
+            status = nil
             await tracker.refresh()
             applyTracking()
             if let selected, !selected.isLoaded { await load(selected.id) }
+        } catch GmailAPI.GmailError.busy {
+            backoffUntil = Date().addingTimeInterval(60)   // Gmail's limits are per minute
+            status = "Gmail asked to slow down; retrying in a minute"
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Gmail's change marker from the last refresh (persisted, so a relaunch only fetches what's new).
+    @ObservationIgnored private var historyID: String? {
+        get { UserDefaults.standard.string(forKey: "historyID") }
+        set { UserDefaults.standard.set(newValue, forKey: "historyID") }
+    }
+    @ObservationIgnored private var backoffUntil = Date.distantPast
+    @ObservationIgnored private var loadedMailboxes: Set<Mailbox> = []
+    /// A quiet note under Synced (e.g. backing off), rather than an alert.
+    var status: String?
+
+    private func fullLoad() async throws {
+        let marker = try await gmail.historyID()   // taken first, so nothing that happens meanwhile is missed
+        threads = []
+        loadedMailboxes = []
+        try await list(.inbox)
+        try await list(.starred)
+        historyID = marker
+        status = nil
+    }
+
+    /// Lists a mailbox (once per session; changes after that come through history).
+    private func list(_ box: Mailbox) async throws {
+        let query = switch box {
+        case .inbox: "in:inbox"
+        case .starred: "is:starred"
+        case .sent: "in:sent"
+        case .archive: "-in:inbox -in:sent -in:spam -in:trash"
+        }
+        let ids = try await gmail.threadIDs(query, max: box == .inbox ? 50 : 30)
+        try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
+        loadedMailboxes.insert(box)
+    }
+
+    /// Fetches conversations' headers (five at a time) and merges them in, keeping text already loaded where nothing
+    /// new arrived. Ones that no longer exist are dropped.
+    private func fetch(_ ids: [String]) async throws {
+        let me = auth.email ?? ""
+        for chunk in stride(from: 0, to: ids.count, by: 5).map({ Array(ids[$0..<min($0 + 5, ids.count)]) }) {
+            let results = try await withThrowingTaskGroup(of: (String, MailThread?).self) { group in
+                for id in chunk {
+                    group.addTask { @MainActor in
+                        do { return (id, try await self.gmail.thread(id, full: false, me: me)) }
+                        catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") { return (id, nil) }
+                    }
+                }
+                return try await group.reduce(into: []) { $0.append($1) }
+            }
+            for (id, fresh) in results {
+                guard let fresh else { threads.removeAll { $0.id == id }; continue }
+                if let index = threads.firstIndex(where: { $0.id == id }) {
+                    let known = threads[index]
+                    if known.isLoaded, known.messages.count == fresh.messages.count {
+                        threads[index].isStarred = fresh.isStarred
+                        threads[index].isUnread = fresh.isUnread
+                        threads[index].isArchived = fresh.isArchived
+                    } else {
+                        threads[index] = fresh
+                    }
+                } else {
+                    threads.append(fresh)
+                }
+            }
         }
     }
 
@@ -273,10 +326,12 @@ final class MailStore {
             }
             let raw = tracker.compose(from: auth.email ?? "", to: to, subject: subject, body: body,
                                       inReplyTo: reply?.latest.messageID, trackID: trackID, links: links)
-            let messageID = try await gmail.send(raw: raw, threadID: reply?.id)
-            if let trackID { tracker.remember(messageID: messageID, trackID: trackID, notify: notify) }
+            let sent = try await gmail.send(raw: raw, threadID: reply?.id)
+            if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
             finishCompose()
-            await refresh()
+            // Just this conversation, not a whole refresh.
+            try? await fetch([sent.thread])
+            applyTracking()
             return nil
         } catch {
             return error.localizedDescription
