@@ -24,7 +24,7 @@ struct DewMailApp: App {
         // Now and then (iOS decides when, from minutes to hours), check for opens and clicks while Dew Mail is closed.
         .backgroundTask(.appRefresh(Self.refreshTask)) {
             Self.scheduleRefresh()
-            await store.checkTracking()
+            await store.backgroundCheck()
         }
     }
 
@@ -80,7 +80,8 @@ struct PhoneMail: View {
         }
         .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 24) }
         .animation(.snappy(duration: 0.2), value: store.pending.count)
-        .sheet(isPresented: $store.isComposing) { ComposeView() }
+        // Swiping the sheet away keeps the draft, like Close.
+        .sheet(isPresented: $store.isComposing, onDismiss: { if store.draft != nil { store.closeDraft() } }) { ComposeView() }
         .sheet(isPresented: $store.showsSettings) {
             NavigationStack {
                 SettingsView().navigationTitle("Settings")

@@ -101,6 +101,7 @@ private struct GeneralSettings: View {
                 }
             }
             Section {
+                Toggle("Notify me of new emails", isOn: Bindable(store).notifyNewMail)
                 Toggle("Show starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
             } header: {

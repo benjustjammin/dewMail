@@ -9,7 +9,10 @@ final class MailStore {
     var mailbox: Mailbox = .inbox
     var selectedID: MailThread.ID?
     /// The email being written (kept here, so a reply can pop out of the conversation pane without losing a word).
-    var draft: Draft?
+    var draft: Draft? {
+        didSet { if draft != nil, !suppressAutosave { scheduleDraftSave() } }
+    }
+    @ObservationIgnored private var suppressAutosave = false
     /// Shown in its own window/sheet; otherwise (Mac replies) at the bottom of the conversation pane.
     var isComposing = false
     /// Your Gmail address and its "Send mail as" aliases.
@@ -56,10 +59,16 @@ final class MailStore {
 
     /// Debug: `-DewMailSample YES` shows sample mail only and never touches Gmail (screenshots).
     static let sampleOnly = UserDefaults.standard.bool(forKey: "DewMailSample")
+    /// Debug: `-DewMailCleanShots YES` hides "sample mail" and Sign in (screenshots for the README).
+    static let cleanShots = UserDefaults.standard.bool(forKey: "DewMailCleanShots")
     var isSignedIn: Bool { auth.isSignedIn && !Self.sampleOnly }
     var account: String? { auth.email }
 
     init() {
+        NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
+            guard let id = note.object as? String else { return }
+            MainActor.assumeIsolated { self?.openFromNotification(id) }
+        }
         if isSignedIn {
             Tracker.requestNotifications()   // asks once; after that it just sets up showing them
             startRefreshing()
@@ -136,6 +145,7 @@ final class MailStore {
         case .starred: list = threads.filter(\.isStarred)
         case .sent: list = threads.filter { $0.messages.contains(where: \.isFromMe) }
         case .archive: list = threads.filter { $0.isArchived && !isInInbox($0) }
+        case .drafts: list = []   // Drafts shows Gmail's drafts and scheduled emails instead
         }
         return list.sorted { $0.date > $1.date }
     }
@@ -222,12 +232,17 @@ final class MailStore {
 
     /// "Today · 11 messages · 6 unread", under the title.
     var summary: String {
+        if mailbox == .drafts {
+            var parts = ["\(draftList.count) draft\(draftList.count == 1 ? "" : "s")"]
+            if !scheduled.isEmpty { parts.append("\(scheduled.count) scheduled") }
+            return parts.joined(separator: " · ")
+        }
         let list = visibleThreads
         let today = list.filter { Calendar.current.isDateInToday($0.date) }.count
         let unread = list.filter(\.isUnread).count
         var parts = ["\(today) today"]
         if mailbox == .inbox || unread > 0 { parts.append("\(unread) unread") }
-        if !isSignedIn { parts.append("sample mail") }
+        if !isSignedIn, !Self.cleanShots { parts.append("sample mail") }
         return parts.joined(separator: " · ")
     }
 
@@ -265,7 +280,7 @@ final class MailStore {
         refreshLoop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                try? await Task.sleep(for: .seconds(120))
+                try? await Task.sleep(for: .seconds(60))   // only asks Gmail what changed, so this stays light
             }
         }
         // Opens and clicks come from our own server, so check it more often than Gmail.
@@ -312,6 +327,7 @@ final class MailStore {
             lastSynced = .now
             error = nil
             status = nil
+            announceNewMail()
             await tracker.refresh()
             applyTracking()
             if let selected, !selected.isLoaded { await load(selected.id) }
@@ -355,7 +371,9 @@ final class MailStore {
         case .starred: "is:starred"
         case .sent: "in:sent"
         case .archive: "-in:inbox -in:sent -in:spam -in:trash"
+        case .drafts: ""
         }
+        if box == .drafts { await loadDrafts(); return }
         let ids = try await gmail.threadIDs(query, max: box == .inbox ? 50 : 30)
         try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
         loadedMailboxes.insert(box)
@@ -498,6 +516,7 @@ final class MailStore {
     func show(_ box: Mailbox) {
         mailbox = box
         selectedID = nil
+        if box == .drafts { Task { await loadDrafts() } }
         searchText = ""
         showsSearch = false
         Task { await refresh() }
@@ -563,9 +582,130 @@ final class MailStore {
     /// Mac: moves the reply out of the conversation into its own window.
     func popOutDraft() { isComposing = true }
 
+    /// Closes the draft, deleting it from Gmail (the bin).
     func discardDraft() {
-        draft = nil
-        isComposing = false
+        let id = draft?.gmailDraftID
+        saveTask?.cancel()
+        finishCompose()
+        Task { [weak self] in
+            await self?.saveTask?.value   // a save already under way finishes first, so it can be deleted too
+            guard let self, let id = id ?? self.lastSavedDraftID else { return }
+            self.lastSavedDraftID = nil
+            try? await self.gmail.deleteDraft(id)
+            self.draftList.removeAll { $0.id == id }
+        }
+    }
+
+    /// Closes the window but keeps the draft (saved to Gmail's Drafts now).
+    func closeDraft() {
+        guard let draft else { return finishCompose() }
+        saveTask?.cancel()
+        finishCompose()
+        guard !draft.isEmpty, isSignedIn else { return }
+        Task { await saveDraftNow(draft) }
+    }
+
+    // MARK: Drafts (Gmail's, so they sync everywhere)
+
+    /// Drafts in Gmail (not the ones waiting to be sent at a set time).
+    private(set) var draftList: [DraftSummary] = []
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The draft most recently saved for the open window (in case its window closed before the ID came back).
+    @ObservationIgnored private var lastSavedDraftID: String?
+
+    /// Saves the open draft to Gmail a couple of seconds after you stop typing.
+    private func scheduleDraftSave() {
+        guard isSignedIn, let draft, !draft.isEmpty else { return }
+        saveTask?.cancel()
+        saveTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled, let self, let current = self.draft else { return }
+            await self.saveDraftNow(current)
+        }
+    }
+
+    /// Writes a draft to Gmail (creating it the first time). The email is complete (signature, quote, attachments) so
+    /// it looks right in Gmail too; a header keeps Dew Mail's settings for it.
+    @discardableResult
+    private func saveDraftNow(_ draft: Draft) async -> String? {
+        do {
+            let raw = try await prepare(draft, forDraft: true).raw
+            let id = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
+            if let id {
+                try await gmail.updateDraft(id, raw: raw, threadID: draft.replyTo?.id)
+            } else {
+                let new = try await gmail.createDraft(raw: raw, threadID: draft.replyTo?.id)
+                lastSavedDraftID = new
+                if self.draft != nil {
+                    suppressAutosave = true
+                    self.draft?.gmailDraftID = new
+                    suppressAutosave = false
+                }
+                return new
+            }
+            return id
+        } catch {
+            status = "Couldn't save the draft to Gmail: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func loadDrafts() async {
+        guard isSignedIn else { return }
+        do {
+            let waiting = Set(scheduled.map(\.id))
+            draftList = try await gmail.drafts().filter { !waiting.contains($0.id) }
+        } catch {
+            status = "Couldn't load drafts: \(error.localizedDescription)"
+        }
+    }
+
+    /// Opens a draft to carry on writing: what you wrote with its formatting, attachments and settings.
+    func openDraft(_ summary: DraftSummary) async {
+        do {
+            let fetched = try await gmail.draft(summary.id)
+            var draft = Draft()
+            draft.gmailDraftID = fetched.id
+            draft.to = fetched.to
+            draft.subject = fetched.subject
+            draft.body = fetched.bodyHTML.map(RichText.attributed(fromHTML:))
+                ?? NSAttributedString(string: fetched.text, attributes: RichText.baseAttributes)
+            let settings = fetched.settings
+            draft.track = settings["track"] == "1"
+            draft.notify = settings["notify"] != "0"
+            draft.signatureID = settings["signature"].flatMap(UUID.init(uuidString:))
+            let fromEmail = (settings["from"] ?? GmailAPI.person(fetched.from).email).lowercased()
+            draft.from = aliases.first { $0.id == fromEmail }?.id ?? defaultAlias?.id
+            if let threadID = fetched.threadID, settings["reply"] == threadID {
+                if !threads.contains(where: { $0.id == threadID }) { try? await fetch([threadID]) }
+                draft.replyTo = threads.first { $0.id == threadID }
+            }
+            for file in fetched.attachments {
+                if let data = try? await gmail.attachment(file) {
+                    draft.attachments.append(Attachment(name: file.name, type: file.type, data: data))
+                }
+            }
+            suppressAutosave = true
+            restore(draft)
+            suppressAutosave = false
+        } catch {
+            self.error = "Couldn't open the draft: \(error.localizedDescription)"
+        }
+    }
+
+    func deleteGmailDraft(_ id: DraftSummary.ID) {
+        draftList.removeAll { $0.id == id }
+        remote { try await $0.deleteDraft(id) }
+    }
+
+    /// After sending or scheduling: the draft's work is done (scheduling reuses it).
+    private func finishedWithDraft(_ draft: Draft, keep: String? = nil) async {
+        await saveTask?.value
+        let id = draft.gmailDraftID ?? lastSavedDraftID
+        lastSavedDraftID = nil
+        guard let id, id != keep else { return }
+        try? await gmail.deleteDraft(id)
+        draftList.removeAll { $0.id == id }
     }
 
     /// Settings → Import from Gmail: refreshes your addresses and the imported copies of their signatures.
@@ -593,6 +733,9 @@ final class MailStore {
             return nil
         }
         if draft.track, tracker.key.isEmpty { return Tracker.TrackError.noKey.localizedDescription }
+        saveTask?.cancel()   // it's going now; no more saving
+        var draft = draft
+        draft.gmailDraftID = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
         guard undoSeconds > 0 else {
             let problem = await deliver(draft)
             if problem == nil { finishCompose() }
@@ -610,14 +753,14 @@ final class MailStore {
     }
 
     /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
-    private func prepare(_ draft: Draft) async throws -> (raw: Data, trackID: String?) {
+    private func prepare(_ draft: Draft, forDraft: Bool = false) async throws -> (raw: Data, trackID: String?) {
         let reply = draft.replyTo
         let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
         let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
         var trackID: String?
         let links = RichText.links(in: draft.body)
-        if draft.track {
+        if draft.track, !forDraft {   // drafts get their tracking when they're sent
             guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
             trackID = GoogleAuth.randomString(16)
             try await tracker.register(trackID!, links: links)
@@ -627,9 +770,19 @@ final class MailStore {
         }
         let raw = tracker.compose(from: from, to: to, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
                                   quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
-                                  attachments: draft.attachments, richBody: draft.body)
+                                  attachments: draft.attachments, richBody: draft.body,
+                                  extraHeaders: forDraft ? [draftSettingsHeader(draft)] : [])
         guard raw.count < 34_000_000 else { throw DraftError.tooBig }
         return (raw, trackID)
+    }
+
+    /// Dew Mail's settings for a draft, kept with it in Gmail (so any device reopens it the same way).
+    private func draftSettingsHeader(_ draft: Draft) -> String {
+        var parts = ["track=\(draft.track ? 1 : 0)", "notify=\(draft.notify ? 1 : 0)"]
+        if let signature = draft.signatureID { parts.append("signature=\(signature.uuidString)") }
+        if let from = draft.from { parts.append("from=\(from)") }
+        if let reply = draft.replyTo?.id { parts.append("reply=\(reply)") }
+        return "X-DewMail-Draft: " + parts.joined(separator: "; ")
     }
 
     /// Sends it to Gmail now. Returns an error, or nil when it went.
@@ -638,6 +791,7 @@ final class MailStore {
             let email = try await prepare(draft)
             let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
             if let trackID = email.trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: draft.notify) }
+            await finishedWithDraft(draft)
             await arrived(sent.thread)
             return nil
         } catch {
@@ -665,6 +819,50 @@ final class MailStore {
         isComposing = true
     }
 
+    // MARK: New mail notifications
+
+    /// Settings: a notification for each new email (sender, subject, a line of it).
+    var notifyNewMail = UserDefaults.standard.object(forKey: "notifyNewMail") == nil || UserDefaults.standard.bool(forKey: "notifyNewMail") {
+        didSet { UserDefaults.standard.set(notifyNewMail, forKey: "notifyNewMail") }
+    }
+
+    /// Notifies about unread inbox emails newer than the last ones this device told you about (the first time, it
+    /// just takes note). More than a handful at once become one summary.
+    private func announceNewMail() {
+        let defaults = UserDefaults.standard
+        let seen = defaults.double(forKey: "mailSeenUpTo")
+        let inbox = threads.filter { !$0.isArchived && !hiddenIDs.contains($0.id) }
+        let newest = inbox.map { $0.latest.date.timeIntervalSince1970 }.max() ?? Date().timeIntervalSince1970
+        defer { defaults.set(max(seen, newest), forKey: "mailSeenUpTo") }
+        guard seen > 0, notifyNewMail else { return }
+        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen }
+            .sorted { $0.date > $1.date }
+        guard !fresh.isEmpty else { return }
+        if fresh.count > 5 {
+            Tracker.notify(id: "mail.summary.\(Int(newest))", title: "\(fresh.count) new emails",
+                           body: fresh.prefix(3).map(\.correspondent.displayName).joined(separator: ", ") + " and others")
+        } else {
+            for thread in fresh {
+                Tracker.notify(id: "mail.\(thread.latest.id)", title: thread.correspondent.displayName, subtitle: thread.subject,
+                               body: thread.latest.body.replacingOccurrences(of: "\n", with: " "), thread: thread.id)
+            }
+        }
+    }
+
+    /// iOS's background refresh: new mail (and its notifications), opens and clicks, scheduled emails.
+    func backgroundCheck() async {
+        await refresh()
+        await checkTracking()
+    }
+
+    /// Tapping a notification opens its conversation.
+    func openFromNotification(_ threadID: String) {
+        mailbox = .inbox
+        searchText = ""
+        if let thread = threads.first(where: { $0.id == threadID }) { open(thread) }
+        else { Task { try? await fetch([threadID]); if let thread = threads.first(where: { $0.id == threadID }) { open(thread) } } }
+    }
+
     // MARK: Scheduled
 
     /// Emails waiting to go, soonest first (synced through iCloud).
@@ -686,8 +884,19 @@ final class MailStore {
         let item: ScheduledEmail
         if isSignedIn {
             do {
+                saveTask?.cancel()
+                await saveTask?.value
                 let email = try await prepare(draft)
-                let id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
+                let existing = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
+                let id: String
+                if let existing {
+                    try await gmail.updateDraft(existing, raw: email.raw, threadID: draft.replyTo?.id)   // the same draft, now tracked
+                    id = existing
+                } else {
+                    id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
+                }
+                lastSavedDraftID = nil
+                draftList.removeAll { $0.id == id }
                 item = ScheduledEmail(id: id, sendAt: date, to: draft.to, subject: draft.subject, threadID: draft.replyTo?.id,
                                       trackID: email.trackID, notify: draft.notify)
             } catch {
@@ -832,4 +1041,7 @@ struct Draft {
     var track = false
     var notify = true
     var attachments: [Attachment] = []
+    /// The Gmail draft it's saved as (autosaved while you write, so it's on your other devices too).
+    var gmailDraftID: String?
+    var isEmpty: Bool { to.trimmingCharacters(in: .whitespaces).isEmpty && subject.isEmpty && body.length == 0 && attachments.isEmpty }
 }

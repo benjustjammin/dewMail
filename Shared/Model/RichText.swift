@@ -274,6 +274,75 @@ enum RichText {
         return out + escape(text.substring(from: last))
     }
 
+    // MARK: Reopening drafts
+
+    /// Turns HTML written by `html(_:)` (divs, br, b, i, u, a, ul/ol/li) back into formatted text, for reopening a
+    /// draft. Anything else is treated as plain words.
+    static func attributed(fromHTML html: String) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        var bold = 0, italic = 0, underline = 0
+        var links: [URL?] = []
+        var lists: [(kind: ListKind, count: Int)] = []
+        func atLineStart() -> Bool { out.length == 0 || out.string.hasSuffix("\n") }
+        func append(_ text: String) {
+            var attributes = baseAttributes
+            attributes[.font] = font(baseFont, bold: bold > 0, italic: italic > 0)
+            if underline > 0 { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            if let link = links.last ?? nil { attributes[.link] = link }
+            out.append(NSAttributedString(string: text, attributes: attributes))
+        }
+        let tag = try! NSRegularExpression(pattern: #"<(/?)([a-zA-Z0-9]+)([^>]*)>"#)
+        let source = html as NSString
+        var last = 0
+        for match in tag.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            let text = source.substring(with: NSRange(location: last, length: match.range.location - last))
+            if !text.isEmpty { append(decode(text)) }
+            last = match.range.location + match.range.length
+            let closing = source.substring(with: match.range(at: 1)) == "/"
+            let name = source.substring(with: match.range(at: 2)).lowercased()
+            let rest = source.substring(with: match.range(at: 3))
+            switch (name, closing) {
+            case ("b", _), ("strong", _): bold += closing ? -1 : 1
+            case ("i", _), ("em", _): italic += closing ? -1 : 1
+            case ("u", _): underline += closing ? -1 : 1
+            case ("a", false):
+                let href = rest.range(of: #"href="([^"]*)""#, options: .regularExpression)
+                    .map { String(rest[$0].dropFirst(6).dropLast()) }
+                links.append(href.flatMap { URL(string: decode($0)) })
+            case ("a", true): _ = links.popLast()
+            case ("br", _): append("\n")
+            case ("div", false), ("p", false): if !atLineStart() { append("\n") }
+            case ("div", true), ("p", true): if !atLineStart() { append("\n") }
+            case ("ul", false): lists.append((.bullet, 0))
+            case ("ol", false): lists.append((.number, 0))
+            case ("ul", true), ("ol", true): _ = lists.popLast()
+            case ("li", false):
+                if !atLineStart() { append("\n") }
+                if var list = lists.popLast() {
+                    list.count += 1
+                    lists.append(list)
+                    let saved = (bold, italic, underline)
+                    (bold, italic, underline) = (0, 0, 0)
+                    append(list.kind == .bullet ? bullet : "\(list.count). ")
+                    (bold, italic, underline) = saved
+                }
+            case ("li", true): if !atLineStart() { append("\n") }
+            default: break
+            }
+        }
+        if last < source.length { append(decode(source.substring(from: last))) }
+        while out.string.hasSuffix("\n") { out.deleteCharacters(in: NSRange(location: out.length - 1, length: 1)) }
+        return out
+    }
+
+    private static func decode(_ text: String) -> String {
+        var out = text
+        for (entity, character) in ["&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&"] {
+            out = out.replacingOccurrences(of: entity, with: character)
+        }
+        return out
+    }
+
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")

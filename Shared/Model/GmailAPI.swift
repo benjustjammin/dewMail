@@ -42,6 +42,73 @@ struct GmailAPI {
         return id
     }
 
+    func updateDraft(_ id: String, raw: Data, threadID: String?) async throws {
+        var message: [String: Any] = [:]
+        if let threadID { message["threadId"] = threadID }
+        if raw.count < 3_000_000 {
+            message["raw"] = raw.base64URL
+            var request = URLRequest(url: URL(string: Self.base + "drafts/\(id)")!)
+            request.httpMethod = "PUT"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["id": id, "message": message])
+            _ = try await perform(request)
+        } else {
+            _ = try await upload("drafts/\(id)", metadata: ["id": id, "message": message], raw: raw, method: "PUT")
+        }
+    }
+
+    /// Your drafts, newest first, with who they're to, the subject and a line of each.
+    func drafts() async throws -> [DraftSummary] {
+        let list = try await get("drafts", ["maxResults": "50"])["drafts"] as? [[String: Any]] ?? []
+        let ids = list.compactMap { $0["id"] as? String }
+        var found: [DraftSummary] = []
+        for chunk in stride(from: 0, to: ids.count, by: 5).map({ Array(ids[$0..<min($0 + 5, ids.count)]) }) {
+            try await withThrowingTaskGroup(of: DraftSummary?.self) { group in
+                for id in chunk {
+                    group.addTask { @MainActor in
+                        let json = try await self.get("drafts/\(id)", ["format": "metadata"],
+                                                      repeating: ["metadataHeaders": ["To", "Subject"]])
+                        let message = json["message"] as? [String: Any] ?? [:]
+                        let headers = Self.headers(message["payload"] as? [String: Any] ?? [:])
+                        return DraftSummary(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "",
+                                            subject: headers["subject"] ?? "", snippet: Self.decodeEntities(message["snippet"] as? String ?? ""),
+                                            date: Date(timeIntervalSince1970: (Double(message["internalDate"] as? String ?? "") ?? 0) / 1000))
+                    }
+                }
+                for try await item in group { if let item { found.append(item) } }
+            }
+        }
+        return found.sorted { $0.date > $1.date }
+    }
+
+    /// One draft in full, to carry on writing it.
+    func draft(_ id: String) async throws -> FetchedDraft {
+        let json = try await get("drafts/\(id)", ["format": "full"])
+        let message = json["message"] as? [String: Any] ?? [:]
+        let payload = message["payload"] as? [String: Any] ?? [:]
+        let headers = Self.headers(payload)
+        let html = Self.findPart(payload, "text/html")
+        var body: String?
+        if let html, let start = html.range(of: "<!--dew-body-->"), let end = html.range(of: "<!--/dew-body-->", range: start.upperBound..<html.endIndex) {
+            body = String(html[start.upperBound..<end.lowerBound])
+        }
+        let settings = Dictionary((headers["x-dewmail-draft"] ?? "").split(separator: ";").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }, uniquingKeysWith: { a, _ in a })
+        let messageID = message["id"] as? String ?? ""
+        return FetchedDraft(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "", subject: headers["subject"] ?? "",
+                            bodyHTML: body, text: Self.bodyText(payload) ?? "", settings: settings, from: headers["from"] ?? "",
+                            attachments: Self.attachments(in: payload, messageID: messageID).filter { $0.contentID == nil })
+    }
+
+    private static func headers(_ payload: [String: Any]) -> [String: String] {
+        Dictionary((payload["headers"] as? [[String: String]] ?? []).compactMap { header -> (String, String)? in
+            guard let name = header["name"]?.lowercased(), let value = header["value"] else { return nil }
+            return (name, value)
+        }, uniquingKeysWith: { a, _ in a })
+    }
+
     /// Sends a saved draft. Throws "not found" if it's gone (sent from another device, or deleted in Gmail).
     func sendDraft(_ id: String) async throws -> (message: String, thread: String) {
         let json = try await send("drafts/send", ["id": id])
@@ -55,10 +122,10 @@ struct GmailAPI {
     }
 
     /// Gmail's upload endpoint (up to 35 MB), for emails with big attachments.
-    private func upload(_ path: String, metadata: [String: Any], raw: Data) async throws -> [String: Any] {
+    private func upload(_ path: String, metadata: [String: Any], raw: Data, method: String = "POST") async throws -> [String: Any] {
         let boundary = "dew-" + GoogleAuth.randomString(12)
         var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/\(path)?uploadType=multipart")!)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
         body += try JSONSerialization.data(withJSONObject: metadata)

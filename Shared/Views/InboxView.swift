@@ -16,7 +16,15 @@ struct InboxView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     titleRow
-                    if store.mailbox == .sent, !store.scheduled.isEmpty { ScheduledSection() }
+                    if store.mailbox == .drafts {
+                        if !store.scheduled.isEmpty { ScheduledSection() }
+                        if !store.draftList.isEmpty { DraftsSection() }
+                        if store.scheduled.isEmpty, store.draftList.isEmpty {
+                            ContentUnavailableView("No drafts", systemImage: "doc.text",
+                                                   description: Text("What you're writing is saved here (and in Gmail) as you go."))
+                                .padding(.top, 30)
+                        }
+                    }
                     ForEach(store.sections, id: \.title) { section in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
@@ -45,7 +53,7 @@ struct InboxView: View {
                             .shadow(color: .black.opacity(0.035), radius: 6, y: 1)
                         }
                     }
-                    if store.sections.isEmpty {
+                    if store.sections.isEmpty, store.mailbox != .drafts {
                         if store.searchResults != nil {
                             ContentUnavailableView(store.isSearching ? "Searching…" : "No results", systemImage: "magnifyingglass")
                                 .padding(.top, 30)
@@ -79,7 +87,7 @@ struct InboxView: View {
                 }
                 HStack(spacing: 8) {
                     Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                    if !store.isSignedIn {
+                    if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
                             .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
                     }
@@ -98,7 +106,7 @@ struct InboxView: View {
                         Text(store.mailbox.title).font(.system(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 8) {
                             Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                            if !store.isSignedIn {
+                            if !store.isSignedIn, !MailStore.cleanShots {
                                 Button("Sign in with Google") { Task { await store.signIn() } }
                                     .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
                             }
@@ -121,7 +129,7 @@ struct InboxView: View {
                 Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
                     Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
-                    if !store.isSignedIn {
+                    if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
                             .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
                     }
@@ -151,7 +159,56 @@ struct InboxView: View {
     }
 }
 
-/// Emails waiting to go (top of Sent): who to, the subject, when; Send Now or Cancel.
+/// Your drafts (Gmail's, so they're the same everywhere): tap to carry on writing.
+struct DraftsSection: View {
+    @Environment(MailStore.self) private var store
+    @State private var opening: DraftSummary.ID?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Drafts").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(store.draftList.enumerated()), id: \.element.id) { index, item in
+                    Button {
+                        opening = item.id
+                        Task { await store.openDraft(item); opening = nil }
+                    } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Group {
+                                if opening == item.id { ProgressView().controlSize(.small) }
+                                else { Image(systemName: "doc.text").font(.system(size: 15)).foregroundStyle(.secondary) }
+                            }
+                            .frame(width: 30, height: 30)
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack {
+                                    Text(item.to.isEmpty ? "No recipient yet" : "To " + item.to)
+                                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                    Spacer(minLength: 8)
+                                    Text(item.date.listTime).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                                }
+                                (Text(item.subject.isEmpty ? "(No subject)" : item.subject).foregroundStyle(.primary)
+                                 + Text("  " + item.snippet).foregroundStyle(.secondary))
+                                    .font(.system(size: 12.5)).lineLimit(1)
+                            }
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Delete Draft", systemImage: "trash", role: .destructive) { store.deleteGmailDraft(item.id) }
+                    }
+                    if index < store.draftList.count - 1 { Divider().padding(.leading, 56) }
+                }
+            }
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.035), radius: 6, y: 1)
+        }
+    }
+}
+
+/// Emails waiting to go (top of Drafts): who to, the subject, when; Send Now or Cancel.
 struct ScheduledSection: View {
     @Environment(MailStore.self) private var store
 
@@ -599,7 +656,7 @@ struct TitleActions: View {
             Divider().frame(height: 16).padding(.horizontal, 3)
             button("checkmark.circle", "Mark all as read") { store.markAllRead() }
             button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
-                store.show(.sent)
+                store.show(.drafts)
             }
             .overlay(alignment: .topTrailing) {
                 if !store.scheduled.isEmpty {

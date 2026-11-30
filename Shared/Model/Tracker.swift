@@ -61,21 +61,23 @@ final class Tracker {
     /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
     func compose(from: Person, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
                  inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = [],
-                 richBody: NSAttributedString? = nil) -> Data {
+                 richBody: NSAttributedString? = nil, extraHeaders: [String] = []) -> Data {
         let sender = from.name.isEmpty ? from.email : "\(Self.encodeHeader(from.name)) <\(from.email)>"
         var lines = ["From: \(sender)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
         if let inReplyTo { lines += ["In-Reply-To: \(inReplyTo)", "References: \(inReplyTo)"] }
+        lines += extraHeaders
 
         var plainText = body
         if let signature { plainText += "\n\n-- \n" + GmailAPI.stripHTML(signature) }
         var htmlText: String
         if let richBody {
             // Formatted: links (added or typed) point through the server when tracked.
-            htmlText = RichText.html(richBody) { url in
+            // Marked, so a draft can be reopened as just what you wrote (without the signature and quote).
+            htmlText = "<!--dew-body-->" + RichText.html(richBody) { url in
                 guard let trackID, let index = links.firstIndex(of: url) else { return url.absoluteString }
                 return "https://\(self.host)/c/\(trackID)/\(index)"
-            }
+            } + "<!--/dew-body-->"
         } else {
             htmlText = htmlBody(body, trackID: trackID, links: links)
         }
@@ -225,6 +227,17 @@ final class Tracker {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID + "." + kind.rawValue, content: content, trigger: nil))
     }
 
+    /// A notification (new mail; grouped by conversation).
+    static func notify(id: String, title: String, subtitle: String? = nil, body: String, thread: String? = nil) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        if let subtitle { content.subtitle = subtitle }
+        content.body = String(body.prefix(180))
+        content.sound = .default
+        if let thread { content.threadIdentifier = thread; content.userInfo = ["thread": thread] }
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+
     static func requestNotifications() {
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -244,9 +257,19 @@ final class Tracker {
     }
 }
 
-/// Shows Dew Mail's notifications even while the app is in front (otherwise the system keeps them quiet).
+/// Shows Dew Mail's notifications even while the app is in front (otherwise the system keeps them quiet), and opens
+/// the conversation when you tap one about an email.
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard let thread = response.notification.request.content.userInfo["thread"] as? String else { return }
+        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: thread) }
+    }
+}
+
+extension Notification.Name {
+    static let dewMailOpenThread = Notification.Name("DewMailOpenThread")
 }

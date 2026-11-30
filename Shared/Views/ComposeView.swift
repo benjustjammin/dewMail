@@ -17,7 +17,7 @@ struct ComposeView: View {
     @State private var formatting = RichTextController()
     /// iOS: while the keyboard's up there's half the room, so the signature preview steps aside (its menu stays).
     @State private var keyboardUp = false
-    @State private var choosingTime = false
+    @State private var showingLater = false
     @State private var pickedTime = Date.now
     @FocusState private var focus: Field?
     private enum Field { case to, subject }
@@ -53,7 +53,7 @@ struct ComposeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 FormatBar(controller: formatting).padding(.bottom, 4)
                 MailTextEditor(text: draft.body, controller: formatting, focusOnAppear: reply != nil)
-                    .frame(minHeight: inline ? 90 : keyboardUp ? 60 : 150, maxHeight: inline ? 220 : .infinity)
+                    .frame(minHeight: inline ? (showingLater ? 60 : 90) : (keyboardUp || showingLater) ? 60 : 150, maxHeight: inline ? 220 : .infinity)
                 if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
                 Divider().opacity(0.6).padding(.top, 8)
                 HStack(spacing: 12) {
@@ -65,7 +65,7 @@ struct ComposeView: View {
                     }
                 }
                 .padding(.leading, 5).padding(.top, 8)
-                if let signature, !inline, !keyboardUp {
+                if let signature, !inline, !keyboardUp, !showingLater {
                     ScrollView {
                         HTMLMessage(html: signature.html, allowRemote: true)
                             .allowsHitTesting(false)
@@ -90,6 +90,7 @@ struct ComposeView: View {
                 Label(problem, systemImage: "exclamationmark.triangle").font(.system(size: 11.5)).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+            if showingLater { laterPanel }
             if !inline { Divider() }
             bottomBar
         }
@@ -123,6 +124,9 @@ struct ComposeView: View {
             return true
         }
         .modifier(LinkPrompt(controller: formatting))
+        .onAppear {   // debug: `-DewMailLater YES` opens Send Later (screenshots)
+            if UserDefaults.standard.bool(forKey: "DewMailLater") { pickedTime = Self.laterChoices()[1].1; showingLater = true }
+        }
         #if os(iOS)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             withAnimation(.snappy(duration: 0.2)) { keyboardUp = true }
@@ -151,8 +155,12 @@ struct ComposeView: View {
                 Button { store.discardDraft() } label: { Image(systemName: "trash") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Discard")
             } else {
-                Button("Cancel") { close() }.buttonStyle(.borderless).foregroundStyle(.secondary)
+                Button { store.discardDraft(); dismiss() } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary).help("Discard this draft")
+                    .accessibilityLabel("Discard draft")
+                Button("Close") { close() }.buttonStyle(.borderless).foregroundStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
+                    .help("Close; the draft is kept in Drafts")
             }
         }
         .font(.system(size: 12))
@@ -282,70 +290,94 @@ struct ComposeView: View {
                     #endif
             }
             Spacer()
-            sendLater
-            Button(action: send) {
-                HStack(spacing: 6) {
-                    Text(sending ? "Sending…" : "Send")
-                    #if os(macOS)
-                    Text("⌘↩").font(.system(size: 10.5)).opacity(0.5)
-                    #endif
+            // Send, with an arrow for Send Later (one black capsule).
+            let unsendable = sending || (store.draft?.to.trimmingCharacters(in: .whitespaces).isEmpty ?? true) || (store.draft?.text.isEmpty ?? true)
+            HStack(spacing: 0) {
+                Button(action: send) {
+                    HStack(spacing: 6) {
+                        Text(sending ? "Sending…" : "Send")
+                        #if os(macOS)
+                        Text("⌘↩").font(.system(size: 10.5)).opacity(0.5)
+                        #endif
+                    }
+                    .padding(.leading, 14).padding(.trailing, 10).frame(height: 28)
+                    .contentShape(Rectangle())
                 }
-                .font(.system(size: 12.5, weight: .semibold))
-                .foregroundStyle(Theme.composeText)
-                .padding(.horizontal, 14).frame(height: 28)
-                .background(Theme.compose, in: Capsule())
+                .buttonStyle(.plain)
+                .keyboardShortcut(.return, modifiers: .command)
+                Rectangle().fill(Theme.composeText.opacity(0.25)).frame(width: 1, height: 14)
+                Button {
+                    if !showingLater { pickedTime = Self.laterChoices()[1].1 }
+                    withAnimation(.snappy(duration: 0.2)) { showingLater.toggle() }
+                } label: {
+                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
+                        .rotationEffect(.degrees(showingLater ? 180 : 0))
+                        .frame(width: 30, height: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Send later")
+                .accessibilityLabel("Send later")
             }
-            .buttonStyle(.plain)
-            .disabled(sending || (store.draft?.to.trimmingCharacters(in: .whitespaces).isEmpty ?? true) || (store.draft?.text.isEmpty ?? true))
-            .keyboardShortcut(.return, modifiers: .command)
+            .font(.system(size: 12.5, weight: .semibold))
+            .foregroundStyle(Theme.composeText)
+            .background(Theme.compose, in: Capsule())
+            .opacity(unsendable ? 0.45 : 1)
+            .disabled(unsendable)
         }
     }
 
     // MARK: Actions
 
-    /// Send Later: quick times, or pick one. The email waits in Gmail as a draft and goes from whichever device is on.
-    private var sendLater: some View {
-        Menu {
-            Section("Send Later") {
-                ForEach(Self.laterChoices(), id: \.0) { title, date in
-                    Button("\(title) · \(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))") { schedule(at: date) }
-                }
-                Button("Choose a Time…") { pickedTime = Self.laterChoices()[1].1; choosingTime = true }
+    /// Send Later, in the compose window's own style: quick times as chips, or a date and time, then Schedule. Opened
+    /// from the arrow on the Send button. The email waits in Gmail as a draft and goes from whichever device is on.
+    private var laterPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Label("Send later", systemImage: "clock").font(.system(size: 12.5, weight: .semibold))
+                Spacer()
+                Button { withAnimation(.snappy(duration: 0.2)) { showingLater = false } } label: { Image(systemName: "xmark") }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 11, weight: .semibold))
+                    .accessibilityLabel("Close")
             }
-        } label: {
-            Image(systemName: "clock")
-                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                .frame(width: 28, height: 28)
-                .background(Theme.card, in: Circle())
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .fixedSize()
-        .disabled(sending || (store.draft?.to.trimmingCharacters(in: .whitespaces).isEmpty ?? true) || (store.draft?.text.isEmpty ?? true))
-        .help("Send later")
-        .popover(isPresented: $choosingTime) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Send Later").font(.system(size: 13, weight: .semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Self.laterChoices(), id: \.0) { title, date in
+                        Button { pickedTime = date } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(title).font(.system(size: 12, weight: .medium))
+                                Text(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 10).padding(.vertical, 6)
+                            .background(Self.sameMinute(pickedTime, date) ? Theme.opened.opacity(0.12) : Theme.card,
+                                        in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .strokeBorder(Self.sameMinute(pickedTime, date) ? Theme.opened.opacity(0.5) : Color.primary.opacity(0.08)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            HStack(spacing: 10) {
                 DatePicker("When", selection: $pickedTime, in: Date.now.addingTimeInterval(60)...)
                     .labelsHidden()
-                    #if os(macOS)
-                    .datePickerStyle(.graphical)
-                    #endif
-                HStack {
-                    Spacer()
-                    Button("Cancel") { choosingTime = false }
-                    Button("Schedule") { choosingTime = false; schedule(at: pickedTime) }.keyboardShortcut(.defaultAction)
+                    .datePickerStyle(.compact)
+                Spacer()
+                Button { schedule(at: pickedTime) } label: {
+                    Text("Schedule").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.composeText)
+                        .padding(.horizontal, 14).frame(height: 28).background(Theme.compose, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .disabled(sending || pickedTime < .now)
             }
-            .padding(16)
-            .frame(minWidth: 280)
-            #if os(iOS)
-            .presentationCompactAdaptation(.popover)
-            #endif
         }
+        .padding(12)
+        .background(Theme.background.opacity(inline ? 0.6 : 0), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
+
+    private static func sameMinute(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) < 60 }
 
     /// In an hour; tomorrow 8:00 and 13:00; Monday 8:00.
     static func laterChoices() -> [(String, Date)] {
@@ -392,8 +424,9 @@ struct ComposeView: View {
         problem = total > 25_000_000 ? "That's over Gmail's 25 MB limit; take something off before sending." : nil
     }
 
+    /// Closes the window, keeping what you wrote in Drafts (saved to Gmail).
     private func close() {
-        store.discardDraft()
+        store.closeDraft()
         dismiss()
     }
 }

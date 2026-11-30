@@ -95,6 +95,30 @@ struct ScheduledEmail: Codable, Identifiable, Hashable {
     var notify = true
 }
 
+/// A Gmail draft, as listed in Drafts.
+struct DraftSummary: Identifiable, Hashable {
+    var id: String          // the Gmail draft
+    var threadID: String?
+    var to: String
+    var subject: String
+    var snippet: String
+    var date: Date
+}
+
+/// A draft fetched to carry on writing: what Dew Mail wrote (between its markers), or the whole text if it was
+/// started elsewhere; and Dew Mail's own settings for it.
+struct FetchedDraft {
+    var id: String
+    var threadID: String?
+    var to: String
+    var subject: String
+    var bodyHTML: String?
+    var text: String
+    var settings: [String: String]
+    var from: String
+    var attachments: [MailAttachment]
+}
+
 /// A file going out with an email.
 struct Attachment: Identifiable, Hashable {
     let id = UUID()
@@ -172,7 +196,7 @@ struct MailThread: Identifiable, Hashable {
 
 /// The places in the sidebar.
 enum Mailbox: String, CaseIterable, Identifiable {
-    case inbox, starred, sent, archive
+    case inbox, starred, sent, drafts, archive
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
     var symbol: String {
@@ -180,6 +204,7 @@ enum Mailbox: String, CaseIterable, Identifiable {
         case .inbox: "tray"
         case .starred: "star"
         case .sent: "paperplane"
+        case .drafts: "doc.text"
         case .archive: "archivebox"
         }
     }
