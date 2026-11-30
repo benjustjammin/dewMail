@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (14)</title>
+      <sparkle:version>14</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Cc and Bcc when writing, including in the reply under a conversation; tap &#x27;to …&#x27; on an email for the full header (from, to, cc and the exact date).</description>
+      <pubDate>Mon, 30 Nov 2026 18:54:59 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-14/DewMail.dmg" sparkle:edSignature="M+At0Xlf2KD99k47l0IuQmZ2dKdBVQisg8HnXU9nJyWREyXnTq3LeVYN8302oIp9dv3Tq24Jc1edQaYceZnCDA==" length="2700103" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (13)</title>
       <sparkle:version>13</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
