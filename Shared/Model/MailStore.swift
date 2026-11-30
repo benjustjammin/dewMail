@@ -160,8 +160,17 @@ final class MailStore {
     /// What J/K move through: what's on screen, in order.
     var visibleThreads: [MailThread] {
         if let results = searchResults { return results }
-        return mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+        let all = mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+        return unreadOnly ? all.filter(showsUnreadOnly) : all
     }
+
+    /// Settings (Mac): the unread-only button by the title.
+    var showUnreadFilter = UserDefaults.standard.object(forKey: "showUnreadFilter") == nil || UserDefaults.standard.bool(forKey: "showUnreadFilter") {
+        didSet { UserDefaults.standard.set(showUnreadFilter, forKey: "showUnreadFilter"); if !showUnreadFilter { unreadOnly = false } }
+    }
+    /// Only unread emails in the list (the one you're reading stays, so it doesn't vanish as it's read).
+    var unreadOnly = false
+    private func showsUnreadOnly(_ thread: MailThread) -> Bool { thread.isUnread || thread.id == selectedID }
 
     // MARK: Search
 
@@ -190,10 +199,15 @@ final class MailStore {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
     var searchResults: [MailThread]? {
-        searchIDs.map { ids in ids.compactMap { id in threads.first { $0.id == id && !hiddenIDs.contains(id) } } }
+        searchIDs.map { ids in ids.compactMap { id in threads.first { $0.id == id && !hiddenIDs.contains(id) && !leftResults.contains(id) } } }
     }
+    /// Results you've archived or deleted since searching (they leave the list straight away).
+    private var leftResults: Set<MailThread.ID> = []
+    @ObservationIgnored private var lastQuery = ""
 
     private func search(_ query: String) async {
+        if query != lastQuery { leftResults = [] }   // the same search refreshed keeps what you've cleared away
+        lastQuery = query
         isSearching = true
         defer { isSearching = false }
         guard isSignedIn else {
@@ -226,7 +240,8 @@ final class MailStore {
             return results.isEmpty ? [] : [Section(title: results.count == 1 ? "1 result" : "\(results.count) results", threads: results)]
         }
         var result: [Section] = []
-        if mailbox == .inbox, starredOnTop, !starredThreads.isEmpty { result.append(Section(title: "Starred", threads: starredThreads, isStarred: true)) }
+        let starred = unreadOnly ? starredThreads.filter(showsUnreadOnly) : starredThreads
+        if mailbox == .inbox, starredOnTop, !starred.isEmpty { result.append(Section(title: "Starred", threads: starred, isStarred: true)) }
         let calendar = Calendar.current
         func group(_ date: Date) -> String {
             if calendar.isDateInToday(date) { return "Today" }
@@ -234,7 +249,7 @@ final class MailStore {
             if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 { return "This Week" }
             return "Earlier"
         }
-        for thread in threads(in: mailbox) {
+        for thread in threads(in: mailbox) where !unreadOnly || showsUnreadOnly(thread) {
             let title = group(thread.date)
             if let index = result.firstIndex(where: { $0.title == title && !$0.isStarred }) { result[index].threads.append(thread) }
             else { result.append(Section(title: title, threads: [thread])) }
@@ -343,6 +358,9 @@ final class MailStore {
             status = nil
             announceNewMail()
             updateBadge()
+            // A search on screen stays current (emails read, archived or arriving elsewhere).
+            let query = searchText.trimmingCharacters(in: .whitespaces)
+            if !query.isEmpty, !isSearching { Task { await search(query) } }
             saveCache()
             await tracker.refresh()
             applyTracking()
@@ -527,6 +545,7 @@ final class MailStore {
 
     /// Moves a conversation to Gmail's Bin and goes on to the next one.
     func delete(_ id: MailThread.ID) {
+        if searchIDs != nil { leftResults.insert(id) }
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
         // Off the screen now; into Gmail's Bin once the undo time is up.
@@ -553,10 +572,12 @@ final class MailStore {
         if box == .drafts { Task { await loadDrafts() } }
         searchText = ""
         showsSearch = false
+        unreadOnly = false
         Task { await refresh() }
     }
 
     func archive(_ id: MailThread.ID) {
+        if searchIDs != nil { leftResults.insert(id) }
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
         if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }

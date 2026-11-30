@@ -42,6 +42,7 @@ struct InboxView: View {
                                         .swipeable(thread)
                                         .id(thread.id)
                                         .onTapGesture {
+                                            leaveSearchField()   // clicking an email (a search result too) leaves the field
                                             if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
                                         }
                                     if index < section.threads.count - 1 {
@@ -81,7 +82,7 @@ struct InboxView: View {
             }
             .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
         }
-        .background(Theme.background)
+        .background(Theme.background.onTapGesture { leaveSearchField() })
     }
 
     /// "Inbox", the one-line summary, and when it last synced.
@@ -663,7 +664,11 @@ struct SearchField: View {
                 .textInputAutocapitalization(.never)
                 .submitLabel(.search)
                 #endif
-                .onKeyPress(.escape) { store.searchText = ""; return .handled }
+                // Esc clears the search; Esc again (or on an empty one) leaves the field.
+                .onKeyPress(.escape) {
+                    if store.searchText.isEmpty { leaveSearchField() } else { store.searchText = "" }
+                    return .handled
+                }
                 .onChange(of: focus?.wrappedValue ?? ownFocus) { _, focused in store.searchFocused = focused }
             if !store.searchText.isEmpty {
                 #if os(macOS)
@@ -702,6 +707,20 @@ struct TitleActions: View {
                 .rotationEffect(.degrees(store.isLoading ? 360 : 0))
                 .animation(store.isLoading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: store.isLoading)
             Divider().frame(height: 16).padding(.horizontal, 3)
+            if store.showUnreadFilter {
+                Button { withAnimation(.snappy(duration: 0.2)) { store.unreadOnly.toggle() } } label: {
+                    Image(systemName: store.unreadOnly ? "envelope.badge.fill" : "envelope.badge")
+                        .font(.dm(size: 14, weight: .medium))
+                        .foregroundStyle(store.unreadOnly ? Theme.opened : Color.secondary)
+                        .frame(width: 34, height: 34)
+                        .background(store.unreadOnly ? Theme.opened.opacity(0.12) : .clear, in: Circle())
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(store.unreadOnly ? "Showing unread only: show all" : "Show unread only")
+                .accessibilityLabel("Unread only")
+                .accessibilityAddTraits(store.unreadOnly ? .isSelected : [])
+            }
             button("checkmark.circle", "Mark all as read") { store.markAllRead() }
             button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
                 store.show(.drafts)
@@ -728,6 +747,13 @@ struct TitleActions: View {
         .help(help)
         .accessibilityLabel(help)
     }
+}
+
+/// Takes the keyboard out of the search field (Mac), so the single-key shortcuts work again.
+@MainActor func leaveSearchField() {
+    #if os(macOS)
+    NSApp.keyWindow?.makeFirstResponder(nil)
+    #endif
 }
 
 /// iPhone and Duo: the search field opened from its button, with Cancel to close it (and clear the search).
