@@ -57,28 +57,46 @@ struct GmailAPI {
         }
     }
 
-    /// Your drafts, newest first, with who they're to, the subject and a line of each.
-    func drafts() async throws -> [DraftSummary] {
-        let list = try await get("drafts", ["maxResults": "50"])["drafts"] as? [[String: Any]] ?? []
-        let ids = list.compactMap { $0["id"] as? String }
-        var found: [DraftSummary] = []
-        for chunk in stride(from: 0, to: ids.count, by: 5).map({ Array(ids[$0..<min($0 + 5, ids.count)]) }) {
-            try await withThrowingTaskGroup(of: DraftSummary?.self) { group in
+    /// Your drafts, newest first: who they're to, the subject, a line of each, and Dew Mail's settings (a scheduled
+    /// one says when it goes). Drafts unchanged since `known` (keyed by their message) aren't fetched again, so this
+    /// is one light request when nothing's changed.
+    func drafts(known: [String: DraftInfo]) async throws -> [DraftInfo] {
+        let list = try await get("drafts", ["maxResults": "100"])["drafts"] as? [[String: Any]] ?? []
+        var found: [DraftInfo] = []
+        var missing: [String] = []
+        for item in list {
+            guard let id = item["id"] as? String else { continue }
+            let messageID = (item["message"] as? [String: Any])?["id"] as? String ?? ""
+            if let cached = known[messageID], cached.summary.id == id { found.append(cached) } else { missing.append(id) }
+        }
+        for chunk in stride(from: 0, to: missing.count, by: 5).map({ Array(missing[$0..<min($0 + 5, missing.count)]) }) {
+            try await withThrowingTaskGroup(of: DraftInfo.self) { group in
                 for id in chunk {
                     group.addTask { @MainActor in
                         let json = try await self.get("drafts/\(id)", ["format": "metadata"],
-                                                      repeating: ["metadataHeaders": ["To", "Subject"]])
+                                                      repeating: ["metadataHeaders": ["To", "Subject", "X-DewMail-Draft"]])
                         let message = json["message"] as? [String: Any] ?? [:]
                         let headers = Self.headers(message["payload"] as? [String: Any] ?? [:])
-                        return DraftSummary(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "",
-                                            subject: headers["subject"] ?? "", snippet: Self.decodeEntities(message["snippet"] as? String ?? ""),
-                                            date: Date(timeIntervalSince1970: (Double(message["internalDate"] as? String ?? "") ?? 0) / 1000))
+                        let summary = DraftSummary(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "",
+                                                   subject: headers["subject"] ?? "",
+                                                   snippet: Self.decodeEntities(message["snippet"] as? String ?? ""),
+                                                   date: Date(timeIntervalSince1970: (Double(message["internalDate"] as? String ?? "") ?? 0) / 1000))
+                        return DraftInfo(summary: summary, messageID: message["id"] as? String ?? "",
+                                         settings: Self.settings(headers["x-dewmail-draft"]))
                     }
                 }
-                for try await item in group { if let item { found.append(item) } }
+                for try await info in group { found.append(info) }
             }
         }
-        return found.sorted { $0.date > $1.date }
+        return found.sorted { $0.summary.date > $1.summary.date }
+    }
+
+    /// "track=1; notify=1; sendAt=…" → a dictionary.
+    static func settings(_ header: String?) -> [String: String] {
+        Dictionary((header ?? "").split(separator: ";").compactMap { pair -> (String, String)? in
+            let parts = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            return parts.count == 2 ? (parts[0], parts[1]) : nil
+        }, uniquingKeysWith: { a, _ in a })
     }
 
     /// One draft in full, to carry on writing it.
@@ -92,10 +110,7 @@ struct GmailAPI {
         if let html, let start = html.range(of: "<!--dew-body-->"), let end = html.range(of: "<!--/dew-body-->", range: start.upperBound..<html.endIndex) {
             body = String(html[start.upperBound..<end.lowerBound])
         }
-        let settings = Dictionary((headers["x-dewmail-draft"] ?? "").split(separator: ";").compactMap { pair -> (String, String)? in
-            let parts = pair.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
-            return parts.count == 2 ? (parts[0], parts[1]) : nil
-        }, uniquingKeysWith: { a, _ in a })
+        let settings = Self.settings(headers["x-dewmail-draft"])
         let messageID = message["id"] as? String ?? ""
         return FetchedDraft(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "", subject: headers["subject"] ?? "",
                             bodyHTML: body, text: Self.bodyText(payload) ?? "", settings: settings, from: headers["from"] ?? "",

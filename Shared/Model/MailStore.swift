@@ -94,8 +94,7 @@ final class MailStore {
             }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load()
-                self?.scheduled = MailStore.loadScheduled() }
+            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load() }
         }
     }
 
@@ -299,6 +298,7 @@ final class MailStore {
     /// and then).
     func checkTracking() async {
         guard isSignedIn else { return }
+        await loadDrafts()      // picks up emails scheduled on any device (one light request if nothing's changed)
         await checkScheduled()
         if await tracker.refresh() { applyTracking() }
     }
@@ -650,15 +650,24 @@ final class MailStore {
         }
     }
 
+    /// Reads Gmail's drafts: the scheduled ones (their header says when) and the rest.
     func loadDrafts() async {
         guard isSignedIn else { return }
         do {
-            let waiting = Set(scheduled.map(\.id))
-            draftList = try await gmail.drafts().filter { !waiting.contains($0.id) }
+            let infos = try await gmail.drafts(known: draftCache)
+            draftCache = Dictionary(infos.map { ($0.messageID, $0) }, uniquingKeysWith: { a, _ in a })
+            scheduled = infos.compactMap { info -> ScheduledEmail? in
+                guard let at = info.settings["sendAt"].flatMap(Double.init) else { return nil }
+                return ScheduledEmail(id: info.summary.id, sendAt: Date(timeIntervalSince1970: at), to: info.summary.to,
+                                      subject: info.summary.subject, threadID: info.summary.threadID,
+                                      trackID: info.settings["trackID"], notify: info.settings["notify"] != "0")
+            }.sorted { $0.sendAt < $1.sendAt }
+            draftList = infos.filter { $0.settings["sendAt"] == nil }.map(\.summary)
         } catch {
             status = "Couldn't load drafts: \(error.localizedDescription)"
         }
     }
+    @ObservationIgnored private var draftCache: [String: DraftInfo] = [:]
 
     /// Opens a draft to carry on writing: what you wrote with its formatting, attachments and settings.
     func openDraft(_ summary: DraftSummary) async {
@@ -753,7 +762,7 @@ final class MailStore {
     }
 
     /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
-    private func prepare(_ draft: Draft, forDraft: Bool = false) async throws -> (raw: Data, trackID: String?) {
+    private func prepare(_ draft: Draft, forDraft: Bool = false, sendAt: Date? = nil) async throws -> (raw: Data, trackID: String?) {
         let reply = draft.replyTo
         let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
@@ -771,7 +780,7 @@ final class MailStore {
         let raw = tracker.compose(from: from, to: to, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
                                   quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
                                   attachments: draft.attachments, richBody: draft.body,
-                                  extraHeaders: forDraft ? [draftSettingsHeader(draft)] : [])
+                                  extraHeaders: forDraft || sendAt != nil ? [draftSettingsHeader(draft, sendAt: sendAt, trackID: trackID)] : [])
         guard raw.count < 34_000_000 else { throw DraftError.tooBig }
         return (raw, trackID)
     }
@@ -783,8 +792,10 @@ final class MailStore {
     }
 
     /// Dew Mail's settings for a draft, kept with it in Gmail (so any device reopens it the same way).
-    private func draftSettingsHeader(_ draft: Draft) -> String {
+    private func draftSettingsHeader(_ draft: Draft, sendAt: Date? = nil, trackID: String? = nil) -> String {
         var parts = ["track=\(draft.track ? 1 : 0)", "notify=\(draft.notify ? 1 : 0)"]
+        if let sendAt { parts.append("sendAt=\(Int(sendAt.timeIntervalSince1970))") }   // a scheduled email: when it goes
+        if let trackID { parts.append("trackID=\(trackID)") }
         if let signature = draft.signatureID { parts.append("signature=\(signature.uuidString)") }
         if let from = draft.from { parts.append("from=\(from)") }
         if let reply = draft.replyTo?.id { parts.append("reply=\(reply)") }
@@ -879,32 +890,22 @@ final class MailStore {
 
     // MARK: Scheduled
 
-    /// Emails waiting to go, soonest first (synced through iCloud).
-    private(set) var scheduled: [ScheduledEmail] = MailStore.loadScheduled()
+    /// Emails waiting to go, soonest first. Each is a Gmail draft whose header says when it goes, so every device knows
+    /// straight away (no iCloud involved), and whichever has Dew Mail open sends it when it's due.
+    private(set) var scheduled: [ScheduledEmail] = []
 
-    private static func loadScheduled() -> [ScheduledEmail] {
-        guard !sampleOnly, let data = NSUbiquitousKeyValueStore.default.data(forKey: "scheduled") else { return [] }
-        return ((try? JSONDecoder().decode([ScheduledEmail].self, from: data)) ?? []).sorted { $0.sendAt < $1.sendAt }
-    }
-
-    private func saveScheduled() {
-        scheduled.sort { $0.sendAt < $1.sendAt }
-        guard !Self.sampleOnly else { return }
-        NSUbiquitousKeyValueStore.default.set(try? JSONEncoder().encode(scheduled), forKey: "scheduled")
-    }
-
-    /// Saves the draft to Gmail and sets it to go at `date`. Returns an error to show, or nil.
+    /// Saves the draft to Gmail, tracked and marked with when it goes. Returns an error to show, or nil.
     func schedule(_ draft: Draft, at date: Date) async -> String? {
         let item: ScheduledEmail
         if isSignedIn {
             do {
                 saveTask?.cancel()
                 await saveTask?.value
-                let email = try await prepare(draft)
+                let email = try await prepare(draft, sendAt: date)
                 let existing = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
                 let id: String
                 if let existing {
-                    try await gmail.updateDraft(existing, raw: email.raw, threadID: draft.replyTo?.id)   // the same draft, now tracked
+                    try await gmail.updateDraft(existing, raw: email.raw, threadID: draft.replyTo?.id)   // the same draft, now scheduled
                     id = existing
                 } else {
                     id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
@@ -919,44 +920,44 @@ final class MailStore {
         } else {
             item = ScheduledEmail(id: UUID().uuidString, sendAt: date, to: draft.to, subject: draft.subject)   // sample mode
         }
+        scheduled.removeAll { $0.id == item.id }
         scheduled.append(item)
-        saveScheduled()
+        scheduled.sort { $0.sendAt < $1.sendAt }
         finishCompose()
         return nil
     }
 
     func sendScheduledNow(_ id: ScheduledEmail.ID) {
-        guard let index = scheduled.firstIndex(where: { $0.id == id }) else { return }
-        scheduled[index].sendAt = .now
-        saveScheduled()
-        Task { await checkScheduled() }
+        guard let item = scheduled.first(where: { $0.id == id }) else { return }
+        Task { await sendScheduled(item) }
     }
 
     func cancelScheduled(_ id: ScheduledEmail.ID) {
         scheduled.removeAll { $0.id == id }
-        saveScheduled()
         remote { try await $0.deleteDraft(id) }
     }
 
-    /// Sends whatever's due. If another device got there first, Gmail no longer has the draft, and it's just dropped.
+    /// Sends whatever's due (the drafts are looked at first, so ones scheduled on another device count too).
     func checkScheduled() async {
-        for item in scheduled where item.sendAt <= .now {
-            guard isSignedIn else { scheduled.removeAll { $0.id == item.id }; continue }
-            do {
-                let sent = try await gmail.sendDraft(item.id)
-                if let trackID = item.trackID {
-                    tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify, subject: item.subject,
-                                     to: Self.names(item.to))
-                }
-                scheduled.removeAll { $0.id == item.id }
-                saveScheduled()
-                await arrived(sent.thread)
-            } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
-                scheduled.removeAll { $0.id == item.id }
-                saveScheduled()
-            } catch {
-                status = "A scheduled email couldn't be sent yet; trying again shortly"
+        for item in scheduled where item.sendAt <= .now { await sendScheduled(item) }
+    }
+
+    /// Sends a scheduled draft. Gmail only sends a draft once: if another device got there first it's gone, and it's
+    /// just dropped here.
+    private func sendScheduled(_ item: ScheduledEmail) async {
+        guard isSignedIn else { scheduled.removeAll { $0.id == item.id }; return }
+        do {
+            let sent = try await gmail.sendDraft(item.id)
+            if let trackID = item.trackID {
+                tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify, subject: item.subject,
+                                 to: Self.names(item.to))
             }
+            scheduled.removeAll { $0.id == item.id }
+            await arrived(sent.thread)
+        } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
+            scheduled.removeAll { $0.id == item.id }
+        } catch {
+            status = "A scheduled email couldn't be sent yet (\(error.localizedDescription)); trying again shortly"
         }
     }
 

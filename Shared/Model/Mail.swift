@@ -105,6 +105,13 @@ struct DraftSummary: Identifiable, Hashable {
     var date: Date
 }
 
+/// A draft as listed, with Dew Mail's settings from its header (including, for scheduled ones, when it goes).
+struct DraftInfo {
+    var summary: DraftSummary
+    var messageID: String
+    var settings: [String: String]
+}
+
 /// A draft fetched to carry on writing: what Dew Mail wrote (between its markers), or the whole text if it was
 /// started elsewhere; and Dew Mail's own settings for it.
 struct FetchedDraft {
