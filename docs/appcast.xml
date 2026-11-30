@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (3)</title>
+      <sparkle:version>3</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Drafts that sync through Gmail, with a Drafts tab; a cleaner Send Later (split Send button, day and time pills); notifications for new emails; search centred in the top bar (⌘K) with the title toolbar; keyboard shortcuts under the ⌨ button; tidier Compose.</description>
+      <pubDate>Mon, 30 Nov 2026 15:34:22 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-3/DewMail.dmg" sparkle:edSignature="Szlo1VjqOj/UWu5nhPjbR75POQi9YvK/2ISxfIBnHahptiLF5Eal0RXRZD1+w6LW4GokC4yltZ/8qasajbfuDA==" length="2419047" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (2)</title>
       <sparkle:version>2</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
