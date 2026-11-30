@@ -42,6 +42,35 @@ struct TrackEvent: Hashable, Codable {
     var at: Date
     /// For clicks, the link.
     var detail: String?
+    /// The kind of device the tracking server saw (iphone, ipad, android, mac, pc, gmail, apple-private, unknown).
+    var device: String?
+
+    /// Its icon and name. Gmail and Apple Mail fetch images through their own servers, so those hide the device.
+    var deviceSymbol: String? {
+        switch device {
+        case "iphone": "iphone"
+        case "ipad": "ipad"
+        case "android": "candybarphone"
+        case "mac": "laptopcomputer"
+        case "pc": "pc"
+        case "gmail": "envelope"
+        case "apple-private": "lock.shield"
+        case "unknown": "questionmark.circle"
+        default: nil
+        }
+    }
+    var deviceName: String {
+        switch device {
+        case "iphone": "iPhone"
+        case "ipad": "iPad"
+        case "android": "Android phone"
+        case "mac": "Mac"
+        case "pc": "Windows or Linux computer"
+        case "gmail": "Gmail (it hides which device)"
+        case "apple-private": "Apple Mail with Privacy Protection (it hides which device)"
+        default: "Unknown device"
+        }
+    }
 }
 
 /// An address you can send from: your Gmail account and its "Send mail as" aliases, each with its own signature.

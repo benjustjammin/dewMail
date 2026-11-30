@@ -11,6 +11,10 @@ Opens are graded, so the app can say how sure it is: Gmail fetches the image thr
 opens the email (real open); Apple Mail's privacy protection pre-loads every image with a bare "Mozilla/5.0" (only
 "delivered"); anything within 10 s of sending is the sender's own client (ignored). Clicks are always real.
 Only links registered by the app redirect, so this can't be used as an open redirect.
+
+Each open and click also records the kind of device (iphone, ipad, android, mac, pc, gmail, apple-private, unknown),
+worked out from the User-Agent, which itself is never stored. Gmail and Apple Mail fetch images through their own
+servers, so for those the device stays hidden ("gmail", "apple-private"); clicks come from the reader's own browser.
 """
 from __future__ import annotations
 import json, os, re, sqlite3, time, hmac, base64
@@ -22,6 +26,8 @@ DB = sqlite3.connect(os.environ.get("DEWMAIL_DB", "/data/track.sqlite"), check_s
 DB.execute("PRAGMA journal_mode=WAL")
 DB.execute("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sent REAL, links TEXT)")
 DB.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, id TEXT, kind TEXT, at REAL, detail TEXT)")
+if "device" not in [row[1] for row in DB.execute("PRAGMA table_info(events)")]:
+    DB.execute("ALTER TABLE events ADD COLUMN device TEXT")
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 
@@ -34,6 +40,26 @@ def grade(agent: str, since_send: float) -> str | None:
     if agent.strip() == "Mozilla/5.0":
         return "delivered"               # Apple Mail Privacy Protection pre-loading
     return "opened"
+
+
+def device(agent: str) -> str:
+    """The kind of device behind a User-Agent (only this word is kept, never the User-Agent)."""
+    a = agent.lower()
+    if "googleimageproxy" in a or "ggpht.com" in a:
+        return "gmail"                   # Google's image proxy: the reader's device is hidden
+    if agent.strip() == "Mozilla/5.0":
+        return "apple-private"           # Apple Mail Privacy Protection: hidden too
+    if "ipad" in a:
+        return "ipad"
+    if "iphone" in a or "ipod" in a:
+        return "iphone"
+    if "android" in a:
+        return "android"
+    if "macintosh" in a or "mac os x" in a:
+        return "mac"
+    if "windows" in a or "linux" in a or "cros" in a or "outlook" in a or "ms-office" in a:
+        return "pc"
+    return "unknown"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -57,7 +83,8 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(given, KEY)
 
     def event(self, message, kind, detail=""):
-        DB.execute("INSERT INTO events (id, kind, at, detail) VALUES (?, ?, ?, ?)", (message, kind, time.time(), detail))
+        DB.execute("INSERT INTO events (id, kind, at, detail, device) VALUES (?, ?, ?, ?, ?)",
+                   (message, kind, time.time(), detail, device(self.headers.get("User-Agent", ""))))
 
     def do_GET(self):
         url = urlparse(self.path)
@@ -84,8 +111,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorised():
                 return self.send(401, b'{"error":"key"}')
             since = float(parse_qs(url.query).get("since", ["0"])[0])
-            rows = DB.execute("SELECT id, kind, at, detail FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
-            events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3]} for r in rows]
+            rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
+            events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3], "device": r[4]} for r in rows]
             return self.send(200, json.dumps({"events": events, "now": time.time()}).encode())
         self.send(404, b"Not found", "text/plain")
 

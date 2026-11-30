@@ -206,6 +206,7 @@ struct ConversationActions: View {
 /// blue with an arrow = a link was clicked. Hover (Mac) or tap shows the details: every open and click, and when.
 struct ReadDrop: View {
     let tracking: Tracking
+    @MainActor private static var shownDebug = false
     @State private var showing = false
     @State private var pinned = false
     @State private var hoverTask: Task<Void, Never>?
@@ -226,6 +227,13 @@ struct ReadDrop: View {
         }
         .popover(isPresented: $showing, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
         .onChange(of: showing) { if !showing { pinned = false } }
+        .task(id: tracking.events?.count) {   // debug: `-DewMailShowTracking YES` opens one popup for screenshots
+            guard UserDefaults.standard.bool(forKey: "DewMailShowTracking"), (tracking.events?.count ?? 0) > 3, !Self.shownDebug else { return }
+            Self.shownDebug = true
+            try? await Task.sleep(for: .seconds(1.5))
+            pinned = true
+            showing = true
+        }
         .accessibilityLabel(description)
     }
 
@@ -289,6 +297,12 @@ struct TrackingDetails: View {
                                 }
                             }
                             Spacer(minLength: 12)
+                            if let symbol = event.deviceSymbol {
+                                Image(systemName: symbol)
+                                    .font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
+                                    .help(event.deviceName)
+                                    .accessibilityLabel(event.deviceName)
+                            }
                             Text(event.at.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
                                 .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                         }

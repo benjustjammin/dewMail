@@ -171,7 +171,7 @@ final class Tracker {
                   let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") else { continue }
             let at = Date(timeIntervalSince1970: event["at"] as? Double ?? 0)
             let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let entry = TrackEvent(kind: kind, at: at, detail: detail)
+            let entry = TrackEvent(kind: kind, at: at, detail: detail, device: event["device"] as? String)
             // Another device may already have recorded it.
             if !(record.tracking.events ?? []).contains(where: { $0.kind == kind && abs($0.at.timeIntervalSince(at)) < 0.01 }) {
                 // Emails tracked before the history existed already have their counts: only fill in the history.
