@@ -663,8 +663,12 @@ struct SearchField: View {
                 .onKeyPress(.escape) { store.searchText = ""; return .handled }
                 .onChange(of: focus?.wrappedValue ?? ownFocus) { _, focused in store.searchFocused = focused }
             if !store.searchText.isEmpty {
+                #if os(macOS)
+                if store.showKeyHints { KeyHint(key: "esc") }   // Esc clears it
+                #endif
                 Button { store.searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
+                    .help("Clear search (Esc)")
                     .accessibilityLabel("Clear search")
             } else if let hint {
                 Text(hint).font(.dm(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
