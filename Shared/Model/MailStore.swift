@@ -36,6 +36,10 @@ final class MailStore {
             if sentInInbox { Task { await refresh() } }   // lists Sent if it hasn't been yet
         }
     }
+    /// Settings: a conversation's emails newest first (on) or oldest first, like a chat (off).
+    var newestFirst = UserDefaults.standard.bool(forKey: "newestFirst") {
+        didSet { UserDefaults.standard.set(newestFirst, forKey: "newestFirst") }
+    }
     /// Your signatures (synced through iCloud); Gmail's is imported as the default.
     let signatures = SignatureBook()
     /// Where downloaded attachments go (Settings → Downloads).

@@ -109,6 +109,17 @@ private struct GeneralSettings: View {
                 Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its read status until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Section {
+                Picker("Conversation order", selection: Bindable(store).newestFirst) {
+                    Text("Oldest first").tag(false)
+                    Text("Newest first").tag(true)
+                }
+            } header: {
+                Text("Reading")
+            } footer: {
+                Text("The order of the emails in a conversation. The newest is always open; the others fold to a line.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }

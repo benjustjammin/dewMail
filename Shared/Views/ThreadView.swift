@@ -38,7 +38,7 @@ struct ThreadView: View {
                         if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange).font(.system(size: 13)) }
                     }
                     .padding(.bottom, 2)
-                    ForEach(thread.messages) { message in
+                    ForEach(store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
                         MessageCard(message: message, open: open)
                             .onTapGesture {
