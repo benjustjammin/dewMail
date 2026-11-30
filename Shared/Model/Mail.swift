@@ -255,7 +255,8 @@ struct MailThread: Identifiable, Hashable, Codable {
     /// Who to show in the list: the other people in the conversation.
     var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
     /// The best tracking news on anything you sent in this thread.
-    var tracking: Tracking? { messages.compactMap(\.tracking).max { $0.status < $1.status } }
+    /// The newest email you sent with tracking on (the inbox shows how that one's doing, as Newton does).
+    var tracking: Tracking? { messages.last { $0.tracking != nil }?.tracking }
     /// A paperclip in the list.
     var hasAttachments: Bool { messages.contains { $0.hasAttachments || $0.attachments.contains { $0.contentID == nil } } }
 }
