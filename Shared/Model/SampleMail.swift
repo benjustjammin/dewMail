@@ -41,7 +41,7 @@ enum SampleMail {
             MailThread(id: "t6", subject: "Proposal for the new build, plots 4–7", messages: [
                 Message(id: "m8", from: me, to: [anna], date: ago(28), body: "Hi Anna, as promised here's the proposal for plots 4–7. Let me know if you'd like any changes. Ben", isFromMe: true,
                         tracking: Tracking(status: .delivered)),
-            ]),
+            ], isArchived: true, labels: ["SENT"]),   // sent and not replied to: only in the inbox when Sent is shown there
             MailThread(id: "t7", subject: "This week: price rises on copper cable", messages: [
                 Message(id: "m9", from: news, to: [me], date: ago(40), body: "Copper prices jumped again this month. Here's what it means for your quotes, plus five tools worth a look.",
                         html: "<h2 style='margin:0 0 8px;font:600 18px -apple-system'>Copper's up again</h2><img src='https://example.com/tracker.png' width='1' height='1'><p>Copper prices jumped <b>8%</b> this month. Here's what it means for your quotes, plus <a href='https://example.com/tools'>five tools worth a look</a>.</p><table style='border-collapse:collapse'><tr><td style='padding:4px 10px;border:1px solid #ddd'>2.5mm T&amp;E</td><td style='padding:4px 10px;border:1px solid #ddd'>£74.10</td></tr><tr><td style='padding:4px 10px;border:1px solid #ddd'>6mm T&amp;E</td><td style='padding:4px 10px;border:1px solid #ddd'>£162.00</td></tr></table>"),

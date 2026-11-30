@@ -18,8 +18,13 @@ struct SettingsView: View {
                     Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
-            Section("Inbox") {
+            Section {
                 Toggle("Show starred at the top of the inbox", isOn: Bindable(store).starredOnTop)
+                Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
+            } header: {
+                Text("Inbox")
+            } footer: {
+                Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its tracking until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
             }
             Section {
                 LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }

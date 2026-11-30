@@ -11,8 +11,16 @@ final class MailStore {
     var isComposing = false
     var replyingTo: MailThread?
     /// Settings: starred conversations pinned above the rest of the inbox (on), or in date order with everything else.
-    var starredOnTop = UserDefaults.standard.object(forKey: "starredOnTop") as? Bool ?? true {
+    var starredOnTop = UserDefaults.standard.object(forKey: "starredOnTop") == nil || UserDefaults.standard.bool(forKey: "starredOnTop") {
         didSet { UserDefaults.standard.set(starredOnTop, forKey: "starredOnTop") }
+    }
+    /// Settings: what you've sent shows in the inbox alongside what you've received, like Newton, so the last email you
+    /// sent (and its tracking) is right there (on); or the inbox is just the inbox and Sent is just Sent (off).
+    var sentInInbox = UserDefaults.standard.object(forKey: "sentInInbox") == nil || UserDefaults.standard.bool(forKey: "sentInInbox") {
+        didSet {
+            UserDefaults.standard.set(sentInInbox, forKey: "sentInInbox")
+            if sentInInbox { Task { await refresh() } }   // lists Sent if it hasn't been yet
+        }
     }
     /// Your Gmail signature (HTML), added to what you send.
     var signature: String?
@@ -41,7 +49,7 @@ final class MailStore {
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking() }
+            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone() }
         }
     }
 
@@ -51,16 +59,40 @@ final class MailStore {
 
     /// Starred first (they never scroll away), then the rest, newest first.
     var starredThreads: [MailThread] {
-        threads.filter { $0.isStarred && !$0.isArchived }.sorted { $0.date > $1.date }
+        threads.filter { $0.isStarred && isInInbox($0) }.sorted { $0.date > $1.date }
+    }
+
+    /// In Gmail's inbox, or (with Sent in the inbox) a conversation where you sent the last email and haven't marked
+    /// it done. A reply puts it back in Gmail's inbox; sending again on one you'd marked done brings it back too.
+    func isInInbox(_ thread: MailThread) -> Bool {
+        if !thread.isArchived { return true }
+        guard sentInInbox, thread.latest.isFromMe, thread.labels.contains("SENT"),
+              !thread.labels.contains("TRASH"), !thread.labels.contains("SPAM") else { return false }
+        return done[thread.id] != thread.latest.id
+    }
+
+    /// Sent conversations you've archived from the inbox (conversation → its last message then). Synced through iCloud
+    /// so they're gone on your other devices too; kept to the most recent few hundred.
+    @ObservationIgnored private let cloud = NSUbiquitousKeyValueStore.default
+    private var done: [String: String] = NSUbiquitousKeyValueStore.default.dictionary(forKey: "done") as? [String: String] ?? [:]
+
+    private func loadDone() { done = cloud.dictionary(forKey: "done") as? [String: String] ?? [:] }
+
+    private func markDone(_ thread: MailThread) {
+        done[thread.id] = thread.latest.id
+        if done.count > 400 {   // forget the oldest (Gmail IDs grow over time)
+            for id in done.keys.sorted().prefix(done.count - 400) { done[id] = nil }
+        }
+        cloud.set(done, forKey: "done")
     }
 
     func threads(in mailbox: Mailbox) -> [MailThread] {
         let list: [MailThread]
         switch mailbox {
-        case .inbox: list = threads.filter { !$0.isArchived && (!$0.isStarred || !starredOnTop) }
+        case .inbox: list = threads.filter { isInInbox($0) && (!$0.isStarred || !starredOnTop) }
         case .starred: list = threads.filter(\.isStarred)
         case .sent: list = threads.filter { $0.messages.contains(where: \.isFromMe) }
-        case .archive: list = threads.filter(\.isArchived)
+        case .archive: list = threads.filter { $0.isArchived && !isInInbox($0) }
         }
         return list.sorted { $0.date > $1.date }
     }
@@ -163,6 +195,7 @@ final class MailStore {
                 try await fullLoad()
             }
             if !loadedMailboxes.contains(mailbox) { try await list(mailbox) }
+            if sentInInbox, !loadedMailboxes.contains(.sent) { try await list(.sent) }
             lastSynced = .now
             error = nil
             status = nil
@@ -193,6 +226,7 @@ final class MailStore {
         loadedMailboxes = []
         try await list(.inbox)
         try await list(.starred)
+        if sentInInbox { try await list(.sent) }
         historyID = marker
         signature = try? await gmail.signature()
         status = nil
@@ -233,6 +267,7 @@ final class MailStore {
                         threads[index].isStarred = fresh.isStarred
                         threads[index].isUnread = fresh.isUnread
                         threads[index].isArchived = fresh.isArchived
+                        threads[index].labels = fresh.labels
                     } else {
                         threads[index] = fresh
                     }
@@ -288,6 +323,7 @@ final class MailStore {
     func archive(_ id: MailThread.ID) {
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
+        if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }
         update(id) { $0.isArchived = true; $0.isStarred = false }
         remote { try await $0.modify(id, remove: ["INBOX", "STARRED"]) }
         // Straight on to the next one, like Newton.

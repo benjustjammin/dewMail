@@ -22,7 +22,7 @@ struct GmailAPI {
         let labels = Set((json["messages"] as? [[String: Any]] ?? []).flatMap { $0["labelIds"] as? [String] ?? [] })
         return MailThread(id: id, subject: messages.first?.subject ?? "(No subject)", messages: messages,
                           isStarred: labels.contains("STARRED"), isUnread: labels.contains("UNREAD"),
-                          isArchived: !labels.contains("INBOX"), isLoaded: full)
+                          isArchived: !labels.contains("INBOX"), labels: labels, isLoaded: full)
     }
 
     /// Adds and removes labels on every message in a conversation (STARRED, UNREAD, INBOX…).
