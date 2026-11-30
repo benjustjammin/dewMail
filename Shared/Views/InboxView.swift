@@ -557,7 +557,7 @@ struct TrackingDetails: View {
         if let people = tracking.recipients, people.count > 1 {
             return tracking.openedCount == 0 ? "Not opened yet" : "Opened by \(tracking.openedCount) of \(people.count)"
         }
-        switch tracking.status {
+        return switch tracking.status {
         case .sent: "Not opened yet"
         case .delivered: "Delivered"
         case .opened: tracking.opens > 1 ? "Opened \(tracking.opens) times" : "Opened"
