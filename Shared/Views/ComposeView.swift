@@ -89,7 +89,15 @@ struct ComposeView: View {
             if !inline { Divider() }
             bottomBar
         }
+        #if os(iOS)
+        // The sheet's corners are round and deep: more room at the top and sides. At the bottom, the safe area is
+        // the gap (no extra padding on top of it), so the Send bar sits just above the home indicator.
+        .padding(.horizontal, 24)
+        .padding(.top, 22)
+        .padding(.bottom, 2)
+        #else
         .padding(inline ? 12 : 16)
+        #endif
         .background((inline ? Theme.card : Theme.background).ignoresSafeArea())
         .clipShape(RoundedRectangle(cornerRadius: inline ? 14 : 0, style: .continuous))
         .shadow(color: .black.opacity(inline ? 0.12 : 0), radius: 14, y: 4)
