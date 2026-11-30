@@ -184,7 +184,10 @@ private struct DuoColumn: View {
     var body: some View {
         VStack(spacing: 12) {
             if let thread {
-                capsule { control("Back", "chevron.backward", action: back) }
+                // On its own, Back is a circle the width of the capsules (a one-button capsule is an oval).
+                control("Back", "chevron.backward", action: back)
+                    .frame(width: 52, height: 52)
+                    .modifier(GlassCapsule())
                 capsule {
                     control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
                     control("Archive", "archivebox") { store.archive(thread.id) }
