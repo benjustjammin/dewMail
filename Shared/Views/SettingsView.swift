@@ -104,11 +104,30 @@ private struct GeneralSettings: View {
                 Toggle("Notify me of new emails", isOn: Bindable(store).notifyNewMail)
                 Toggle("Show starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
+                Toggle("Mark as read when archiving", isOn: Bindable(store).markReadOnArchive)
             } header: {
                 Text("Inbox")
             } footer: {
                 Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its read status until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Picker("Swipe left", selection: Bindable(store).swipeLeft) {
+                    ForEach(SwipeAction.allCases) { Text($0.title).tag($0) }
+                }
+                Picker("Swipe right", selection: Bindable(store).swipeRight) {
+                    ForEach(SwipeAction.allCases) { Text($0.title).tag($0) }
+                }
+            } header: {
+                Text("Swipes")
+            } footer: {
+                #if os(macOS)
+                Text("Swipe an email sideways with two fingers on the trackpad; let go once the colour shows to do it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #else
+                Text("Swipe an email sideways; let go once the colour shows to do it.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #endif
             }
             Section {
                 Picker("Undo send and delete", selection: Bindable(store).undoSeconds) {

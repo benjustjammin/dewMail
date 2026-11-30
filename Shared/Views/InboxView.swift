@@ -37,6 +37,7 @@ struct InboxView: View {
                             VStack(spacing: 0) {
                                 ForEach(Array(section.threads.enumerated()), id: \.element.id) { index, thread in
                                     InboxRow(thread: thread, isOpen: onOpen == nil && store.selectedID == thread.id)
+                                        .swipeable(thread)
                                         .id(thread.id)
                                         .onTapGesture {
                                             if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
@@ -780,4 +781,58 @@ extension View {
         }
         #endif
     }
+}
+
+// MARK: - Swiping an email
+
+/// Swipe a row (finger on iPhone; two-finger swipe on a Mac trackpad, handled by the window) to do what Settings says:
+/// the row slides over a coloured action, and past a point the action happens when you let go.
+private struct Swipeable: ViewModifier {
+    @Environment(MailStore.self) private var store
+    let thread: MailThread
+    @State private var horizontal: Bool?
+
+    func body(content: Content) -> some View {
+        let offset = store.swipingID == thread.id ? store.swipeOffset : 0
+        let action = offset > 0 ? store.swipeRight : store.swipeLeft
+        let armed = abs(offset) >= MailStore.swipeThreshold
+        content
+            .background(Theme.card)
+            .offset(x: offset)
+            .background {
+                if offset != 0, action != .none {
+                    HStack {
+                        if offset < 0 { Spacer() }
+                        Image(systemName: action.symbol(for: thread))
+                            .font(.system(size: armed ? 19 : 16, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .scaleEffect(armed ? 1.1 : 0.9)
+                            .padding(.horizontal, 26)
+                        if offset > 0 { Spacer() }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(action.color.opacity(armed ? 1 : 0.65))
+                    .animation(.snappy(duration: 0.15), value: armed)
+                }
+            }
+            .clipped()
+            #if os(iOS)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 18)
+                    .onChanged { value in
+                        // Only sideways drags swipe; up and down still scrolls.
+                        if horizontal == nil { horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3 }
+                        if horizontal == true { store.swipe(thread.id, by: value.translation.width) }
+                    }
+                    .onEnded { _ in
+                        if horizontal == true { store.endSwipe() }
+                        horizontal = nil
+                    }
+            )
+            #endif
+    }
+}
+
+extension View {
+    func swipeable(_ thread: MailThread) -> some View { modifier(Swipeable(thread: thread)) }
 }

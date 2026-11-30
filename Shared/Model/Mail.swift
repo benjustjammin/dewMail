@@ -95,6 +95,39 @@ struct ScheduledEmail: Codable, Identifiable, Hashable {
     var notify = true
 }
 
+/// What swiping an email does (Settings → General).
+enum SwipeAction: String, CaseIterable, Identifiable {
+    case archive, delete, star, read, none
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .archive: "Archive"
+        case .delete: "Delete"
+        case .star: "Star / Unstar"
+        case .read: "Read / Unread"
+        case .none: "Nothing"
+        }
+    }
+    func symbol(for thread: MailThread) -> String {
+        switch self {
+        case .archive: "archivebox.fill"
+        case .delete: "trash.fill"
+        case .star: thread.isStarred ? "star.slash.fill" : "star.fill"
+        case .read: thread.isUnread ? "envelope.open.fill" : "envelope.badge.fill"
+        case .none: ""
+        }
+    }
+    var color: Color {
+        switch self {
+        case .archive: Color(red: 0.2, green: 0.62, blue: 0.4)
+        case .delete: .red
+        case .star: .orange
+        case .read: Color(red: 0.16, green: 0.45, blue: 0.95)
+        case .none: .clear
+        }
+    }
+}
+
 /// A Gmail draft, as listed in Drafts.
 struct DraftSummary: Identifiable, Hashable {
     var id: String          // the Gmail draft

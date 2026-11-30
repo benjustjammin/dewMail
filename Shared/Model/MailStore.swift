@@ -82,6 +82,8 @@ final class MailStore {
                 Task { try? await Task.sleep(for: .seconds(1.5)); self.delete(id) }
             }
             if let query = UserDefaults.standard.string(forKey: "DewMailSearch") { searchText = query }   // debug: screenshots
+            if let pose = UserDefaults.standard.string(forKey: "DewMailSwipe"), let colon = pose.firstIndex(of: ":"),   // debug: `t4:-120`
+               let offset = Double(pose[pose.index(after: colon)...]) { swipe(String(pose[..<colon]), by: offset) }
             if UserDefaults.standard.bool(forKey: "DewMailScheduled") {
                 scheduled = [ScheduledEmail(id: "s1", sendAt: Self.nextMorning(), to: "tom@hughes-electrical.example",
                                             subject: "Materials list for Monday")]
@@ -526,8 +528,9 @@ final class MailStore {
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
         if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }
-        update(id) { $0.isArchived = true; $0.isStarred = false }
-        remote { try await $0.modify(id, remove: ["INBOX", "STARRED"]) }
+        let alsoRead = markReadOnArchive
+        update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
+        remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
         // Straight on to the next one, like Newton.
         if selectedID == id, let index {
             let remaining = visibleThreads
@@ -539,6 +542,64 @@ final class MailStore {
     func markUnread(_ id: MailThread.ID) {
         update(id) { $0.isUnread = true }
         remote { try await $0.modify(id, add: ["UNREAD"]) }
+    }
+
+    func toggleRead(_ id: MailThread.ID) {
+        guard let thread = threads.first(where: { $0.id == id }) else { return }
+        if thread.isUnread {
+            update(id) { $0.isUnread = false }
+            remote { try await $0.modify(id, remove: ["UNREAD"]) }
+        } else {
+            markUnread(id)
+        }
+    }
+
+    // MARK: Swipes
+
+    /// Settings: archiving also marks the conversation as read.
+    var markReadOnArchive = UserDefaults.standard.object(forKey: "markReadOnArchive") == nil || UserDefaults.standard.bool(forKey: "markReadOnArchive") {
+        didSet { UserDefaults.standard.set(markReadOnArchive, forKey: "markReadOnArchive") }
+    }
+    /// Settings: what swiping left and right on an email does.
+    var swipeLeft = SwipeAction(rawValue: UserDefaults.standard.string(forKey: "swipeLeft") ?? "") ?? .archive {
+        didSet { UserDefaults.standard.set(swipeLeft.rawValue, forKey: "swipeLeft") }
+    }
+    var swipeRight = SwipeAction(rawValue: UserDefaults.standard.string(forKey: "swipeRight") ?? "") ?? .read {
+        didSet { UserDefaults.standard.set(swipeRight.rawValue, forKey: "swipeRight") }
+    }
+
+    /// The row being swiped and how far (positive is to the right).
+    private(set) var swipingID: MailThread.ID?
+    private(set) var swipeOffset: CGFloat = 0
+    static let swipeThreshold: CGFloat = 90
+
+    func swipe(_ id: MailThread.ID, by offset: CGFloat) {
+        let action = offset > 0 ? swipeRight : swipeLeft
+        swipingID = id
+        // Past the point of doing it, it gets harder to pull; with nothing set, it barely moves.
+        let limit: CGFloat = action == .none ? 24 : 220
+        swipeOffset = max(-limit, min(limit, offset))
+    }
+
+    /// Lets go: does the action if it was pulled far enough, and puts the row back.
+    func endSwipe() {
+        guard let id = swipingID else { return }
+        let offset = swipeOffset
+        withAnimation(.snappy(duration: 0.22)) { swipeOffset = 0; swipingID = nil }
+        guard abs(offset) >= Self.swipeThreshold else { return }
+        perform(offset > 0 ? swipeRight : swipeLeft, on: id)
+    }
+
+    func perform(_ action: SwipeAction, on id: MailThread.ID) {
+        withAnimation(.snappy(duration: 0.22)) {
+            switch action {
+            case .archive: archive(id)
+            case .delete: delete(id)
+            case .star: toggleStar(id)
+            case .read: toggleRead(id)
+            case .none: break
+            }
+        }
     }
 
     func move(_ step: Int) {

@@ -79,6 +79,7 @@ struct MailWindow: View {
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
+        .onAppear { installEventMonitors() }
         .onAppear {
             // The window shouldn't open typing into search (it's the first text field); ⌘K or a click puts you there.
             DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
@@ -91,6 +92,64 @@ struct MailWindow: View {
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
+    }
+}
+
+extension MailWindow {
+    /// Two-finger swipes over an email (the trackpad's sideways scroll) swipe it; Esc closes the open email and goes
+    /// back to the list (a menu shortcut alone misses Esc when the email's web view has the keyboard).
+    func installEventMonitors() {
+        guard !EventMonitors.installed else { return }
+        EventMonitors.installed = true
+        let store = self.store
+        NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
+            MainActor.assumeIsolated { EventMonitors.scroll(event, store: store) }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            MainActor.assumeIsolated {
+                guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
+                      store.draft == nil, store.selectedID != nil,
+                      let window = event.window, window.attachedSheet == nil, window.sheetParent == nil,
+                      !(window.firstResponder is NSTextView) else { return event }   // typing: Esc is the field's
+                withAnimation(.snappy(duration: 0.2)) { store.selectedID = nil }
+                return nil
+            }
+        }
+    }
+}
+
+@MainActor
+private enum EventMonitors {
+    static var installed = false
+    /// The row a trackpad swipe started on, and whether this gesture turned out sideways.
+    static var row: MailThread.ID?
+    static var sideways: Bool?
+    static var total: CGFloat = 0
+
+    static func scroll(_ event: NSEvent, store: MailStore) -> NSEvent? {
+        guard event.hasPreciseScrollingDeltas else { return event }   // a mouse wheel just scrolls
+        if event.phase == .began {
+            row = store.hoveredID
+            sideways = nil
+            total = 0
+        }
+        if !event.momentumPhase.isEmpty { return sideways == true ? nil : event }   // the coast after a swipe
+        guard let row else { return event }
+        if sideways == nil, event.phase == .changed || event.phase == .began {
+            if abs(event.scrollingDeltaX) + abs(event.scrollingDeltaY) > 2 {
+                sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.3
+            }
+        }
+        guard sideways == true else { return event }
+        // Natural scrolling: the row follows your fingers.
+        total += event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1)
+        if event.phase == .ended || event.phase == .cancelled {
+            store.endSwipe()
+            self.row = nil
+        } else {
+            store.swipe(row, by: total)
+        }
+        return nil
     }
 }
 
