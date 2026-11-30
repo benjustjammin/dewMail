@@ -5,10 +5,15 @@ options:
   deploymentTarget:
     iOS: "18.0"
     macOS: "15.4"
+packages:
+  # Updates the Mac download from GitHub (the appcast in docs/, published by GitHub Pages).
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.10.1
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1"
+    MARKETING_VERSION: "1.0"
     CURRENT_PROJECT_VERSION: "1"
     DEAD_CODE_STRIPPING: YES
     DEVELOPMENT_TEAM: UTJ8CD785K
@@ -37,7 +42,16 @@ targets:
         LSApplicationCategoryType: public.app-category.productivity
         # Keeps the chosen app icon in the Dock while Dew Mail is closed (macOSDockTile/).
         NSDockTilePlugIn: DewMailDock.docktileplugin
+        ITSAppUsesNonExemptEncryption: false
+        # Sparkle: the feed every installed copy checks daily, and the key its updates must be signed with
+        # (the private half is in the login Keychain, account "dewmail").
+        SUFeedURL: https://benjustjammin.github.io/dewMail/appcast.xml
+        SUPublicEDKey: U+Ra2vPpvuwymUb5Rs0nOZCoWdwZdxkIo4w406CeXhI=
+        SUEnableInstallerLauncherService: true
+        SUEnableAutomaticChecks: true
+        SUAutomaticallyUpdate: true
     dependencies:
+      - package: Sparkle
       - target: DewMail-macOS-DockTile
         embed: true
         copy:
@@ -52,6 +66,10 @@ targets:
         # Downloaded attachments: your Downloads folder, or a folder you choose (remembered as a bookmark).
         com.apple.security.files.downloads.read-write: true
         com.apple.security.files.bookmarks.app-scope: true
+        # Sparkle's installer runs outside the sandbox and talks to Dew Mail through these two services.
+        com.apple.security.temporary-exception.mach-lookup.global-name:
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
+          - $(PRODUCT_BUNDLE_IDENTIFIER)-spki
         # Tracked emails and the tracking key, shared between your devices.
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     settings:

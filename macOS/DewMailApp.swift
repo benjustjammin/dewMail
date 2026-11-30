@@ -1,8 +1,13 @@
 import SwiftUI
+import Sparkle
 
 @main
 struct DewMailApp: App {
     @State private var store = MailStore()
+    /// The download updates itself (Sparkle): it checks the feed in Info.plist daily and installs new versions in the
+    /// background, ready the next time Dew Mail opens. Off in sample-mode runs (screenshots and testing).
+    private let updater = SPUStandardUpdaterController(startingUpdater: !MailStore.sampleOnly, updaterDelegate: nil,
+                                                       userDriverDelegate: nil)
 
     var body: some Scene {
         Window("Dew Mail", id: "main") {
@@ -11,7 +16,12 @@ struct DewMailApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1280, height: 800)
-        .commands { MailCommands(store: store) }
+        .commands {
+            MailCommands(store: store)
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") { updater.checkForUpdates(nil) }
+            }
+        }
 
         Settings { SettingsView().environment(store) }
     }

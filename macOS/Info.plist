@@ -20,9 +20,21 @@
 	<string>$(MARKETING_VERSION)</string>
 	<key>CFBundleVersion</key>
 	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
 	<key>NSDockTilePlugIn</key>
 	<string>DewMailDock.docktileplugin</string>
+	<key>SUAutomaticallyUpdate</key>
+	<true/>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUEnableInstallerLauncherService</key>
+	<true/>
+	<key>SUFeedURL</key>
+	<string>https://benjustjammin.github.io/dewMail/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string>U+Ra2vPpvuwymUb5Rs0nOZCoWdwZdxkIo4w406CeXhI=</string>
 </dict>
 </plist>
