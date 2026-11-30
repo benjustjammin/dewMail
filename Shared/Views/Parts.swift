@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// Newton-style avatar: initials on a soft circle of the person's colour.
+/// Newton-style avatar: the initial in the person's colour, inside a thin ring of it.
 struct Avatar: View {
     let person: Person
-    var size: CGFloat = 34
+    var size: CGFloat = 30
 
     var body: some View {
-        Text(person.initials)
-            .font(.system(size: size * 0.38, weight: .semibold, design: .rounded))
+        Text(String(person.initials.prefix(1)))
+            .font(.system(size: size * 0.44, weight: .medium))
             .foregroundStyle(person.color)
             .frame(width: size, height: size)
-            .background(person.color.opacity(0.16), in: Circle())
+            .overlay(Circle().strokeBorder(person.color.opacity(0.7), lineWidth: max(1.2, size * 0.045)))
             .accessibilityHidden(true)
     }
 }

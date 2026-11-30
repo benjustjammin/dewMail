@@ -11,7 +11,7 @@ struct DewMailApp: App {
     }
 }
 
-/// iPhone and iPad: the same overview; tapping a conversation opens it.
+/// iPhone and iPad: the same inbox with the tabs on top; a conversation opens full screen, as in Newton.
 struct PhoneMail: View {
     @Environment(MailStore.self) private var store
     @State private var path: [MailThread.ID] = []
@@ -23,17 +23,24 @@ struct PhoneMail: View {
                 store.open(thread)
                 path = [thread.id]
             }
+            .safeAreaInset(edge: .top) {
+                ScrollView(.horizontal, showsIndicators: false) { MailboxTabs().padding(.horizontal, 18) }
+                    .padding(.vertical, 6)
+                    .background(Theme.background)
+            }
+            .overlay(alignment: .bottomTrailing) { ComposeButton(compact: true).padding(22).shadow(radius: 8, y: 3) }
             .refreshable { await store.refresh() }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { store.showsSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                 }
             }
+            .toolbarBackground(Theme.background, for: .navigationBar)
             .navigationDestination(for: MailThread.ID.self) { id in
                 if let thread = store.threads.first(where: { $0.id == id }) { ThreadView(thread: thread) }
             }
         }
-        .sheet(isPresented: $store.isComposing) { NavigationStack { ComposeView() } }
+        .sheet(isPresented: $store.isComposing) { ComposeView() }
         .sheet(isPresented: $store.showsSettings) {
             NavigationStack {
                 SettingsView().navigationTitle("Settings")

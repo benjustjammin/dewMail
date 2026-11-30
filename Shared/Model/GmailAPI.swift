@@ -38,6 +38,14 @@ struct GmailAPI {
         return (json["id"] as? String ?? "", json["threadId"] as? String ?? threadID ?? "")
     }
 
+    /// Your Gmail signature (HTML) for the address you send from, if you've set one.
+    func signature() async throws -> String? {
+        let list = try await get("settings/sendAs", [:])["sendAs"] as? [[String: Any]] ?? []
+        let mine = list.first { $0["isDefault"] as? Bool == true } ?? list.first { $0["isPrimary"] as? Bool == true }
+        let html = mine?["signature"] as? String
+        return html?.isEmpty == false ? html : nil
+    }
+
     /// Where Gmail's change history is now (a cheap marker to ask "what changed since?" from).
     func historyID() async throws -> String {
         try await get("profile", [:])["historyId"] as? String ?? ""
@@ -116,12 +124,13 @@ struct GmailAPI {
         let from = person(headers["from"] ?? "")
         let millis = Double(json["internalDate"] as? String ?? "") ?? 0
         let snippet = decodeEntities(json["snippet"] as? String ?? "")
+        let html = full ? findPart(payload, "text/html") : nil
         return Message(id: json["id"] as? String ?? UUID().uuidString, from: from,
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
                        date: Date(timeIntervalSince1970: millis / 1000),
                        body: full ? (bodyText(payload) ?? snippet) : snippet,
                        isFromMe: labels.contains("SENT") || from.email.caseInsensitiveCompare(me) == .orderedSame,
-                       subject: headers["subject"], messageID: headers["message-id"])
+                       subject: headers["subject"], html: html, messageID: headers["message-id"])
     }
 
     /// "Name <address>" or a bare address.
@@ -134,17 +143,18 @@ struct GmailAPI {
         return Person(name: "", email: trimmed)
     }
 
+    private static func findPart(_ part: [String: Any], _ type: String) -> String? {
+        if (part["mimeType"] as? String) == type, let data = (part["body"] as? [String: Any])?["data"] as? String {
+            return decode(data)
+        }
+        for child in part["parts"] as? [[String: Any]] ?? [] { if let text = findPart(child, type) { return text } }
+        return nil
+    }
+
     /// The readable text of a message: its plain-text part, else its HTML part with the markup taken out.
     private static func bodyText(_ part: [String: Any]) -> String? {
-        func find(_ part: [String: Any], _ type: String) -> String? {
-            if (part["mimeType"] as? String) == type, let data = (part["body"] as? [String: Any])?["data"] as? String {
-                return decode(data)
-            }
-            for child in part["parts"] as? [[String: Any]] ?? [] { if let text = find(child, type) { return text } }
-            return nil
-        }
-        if let plain = find(part, "text/plain"), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return plain }
-        return find(part, "text/html").map(stripHTML)
+        if let plain = findPart(part, "text/plain"), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return plain }
+        return findPart(part, "text/html").map(stripHTML)
     }
 
     private static func decode(_ base64URL: String) -> String? {

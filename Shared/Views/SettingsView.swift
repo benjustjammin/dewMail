@@ -18,6 +18,9 @@ struct SettingsView: View {
                     Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary)
                 }
             }
+            Section("Inbox") {
+                Toggle("Show starred at the top of the inbox", isOn: Bindable(store).starredOnTop)
+            }
             Section {
                 LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }
                 LabeledContent("Key") { SecureField("Paste the key", text: $key).multilineTextAlignment(.trailing).labelsHidden() }
@@ -33,7 +36,7 @@ struct SettingsView: View {
         .onChange(of: key) { store.tracker.key = key }
         .onChange(of: host) { store.tracker.host = host.trimmingCharacters(in: .whitespaces) }
         #if os(macOS)
-        .frame(width: 460, height: 380)
+        .frame(width: 460, height: 440)
         #endif
     }
 }

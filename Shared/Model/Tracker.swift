@@ -49,18 +49,40 @@ final class Tracker {
 
     // MARK: Sending
 
-    /// The email to send, as RFC 822. With `trackID`, an HTML part carries the image and the tracked links.
-    func compose(from: String, to: [Person], subject: String, body: String, inReplyTo: String?, trackID: String?, links: [URL]) -> Data {
+    /// What a reply quotes, Gmail-style ("On … wrote:").
+    struct Quote {
+        var date: Date
+        var from: Person
+        var html: String?
+        var text: String
+    }
+
+    /// The email to send, as RFC 822: always HTML (your text as paragraphs, your Gmail signature, the quoted email on
+    /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
+    func compose(from: String, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
+                 inReplyTo: String?, trackID: String?, links: [URL]) -> Data {
         var lines = ["From: \(from)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
         if let inReplyTo { lines += ["In-Reply-To: \(inReplyTo)", "References: \(inReplyTo)"] }
-        let plain = Data(body.utf8).base64EncodedString(options: .lineLength76Characters)
-        guard let trackID else {
-            lines += ["Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", plain]
-            return Data(lines.joined(separator: "\r\n").utf8)
+
+        var plainText = body
+        if let signature { plainText += "\n\n-- \n" + GmailAPI.stripHTML(signature) }
+        var htmlText = htmlBody(body, trackID: trackID, links: links)
+        if let signature { htmlText += "<div class=\"gmail_signature\" style=\"margin-top:14px\">\(signature)</div>" }
+        if let quote {
+            let when = quote.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute())
+            let who = "\(quote.from.displayName) &lt;\(quote.from.email)&gt;"
+            plainText += "\n\nOn \(when), \(quote.from.displayName) <\(quote.from.email)> wrote:\n"
+                + quote.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")
+            htmlText += "<br><div class=\"gmail_quote\"><div>On \(when), \(who) wrote:</div><blockquote class=\"gmail_quote\" "
+                + "style=\"margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex\">"
+                + (quote.html ?? Self.escape(quote.text).replacingOccurrences(of: "\n", with: "<br>")) + "</blockquote></div>"
         }
+        if let trackID { htmlText += "<img src=\"https://\(host)/o/\(trackID).gif\" width=\"1\" height=\"1\" alt=\"\" style=\"border:0\">" }
+
         let boundary = "dew-" + GoogleAuth.randomString(12)
-        let html = Data(htmlBody(body, trackID: trackID, links: links).utf8).base64EncodedString(options: .lineLength76Characters)
+        let plain = Data(plainText.utf8).base64EncodedString(options: .lineLength76Characters)
+        let html = Data(("<div dir=\"ltr\">" + htmlText + "</div>").utf8).base64EncodedString(options: .lineLength76Characters)
         lines += ["Content-Type: multipart/alternative; boundary=\"\(boundary)\"", "",
                   "--\(boundary)", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", plain,
                   "--\(boundary)", "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", html,
@@ -68,17 +90,20 @@ final class Tracker {
         return Data(lines.joined(separator: "\r\n").utf8)
     }
 
-    /// Plain paragraphs as simple HTML, links routed through /c/<id>/<n>, and the 1×1 image last.
-    private func htmlBody(_ text: String, trackID: String, links: [URL]) -> String {
-        var escaped = text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+    private static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    /// Your text as paragraphs; links clickable, and routed through /c/<id>/<n> when tracked.
+    private func htmlBody(_ text: String, trackID: String?, links: [URL]) -> String {
+        var escaped = Self.escape(text)
         for (index, link) in links.enumerated() {
             let shown = link.absoluteString.replacingOccurrences(of: "&", with: "&amp;")
-            escaped = escaped.replacingOccurrences(of: shown, with: "<a href=\"https://\(host)/c/\(trackID)/\(index)\">\(shown)</a>")
+            let target = trackID.map { "https://\(host)/c/\($0)/\(index)" } ?? shown
+            escaped = escaped.replacingOccurrences(of: shown, with: "<a href=\"\(target)\">\(shown)</a>")
         }
-        let paragraphs = escaped.components(separatedBy: "\n\n").map { "<p>" + $0.replacingOccurrences(of: "\n", with: "<br>") + "</p>" }
-        return "<div style=\"font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:14px\">" + paragraphs.joined()
-            + "<img src=\"https://\(host)/o/\(trackID).gif\" width=\"1\" height=\"1\" alt=\"\" style=\"border:0\"></div>"
+        return escaped.components(separatedBy: "\n\n").map { "<p style=\"margin:0 0 12px\">" + $0.replacingOccurrences(of: "\n", with: "<br>") + "</p>" }
+            .joined()
     }
 
     /// Tells the server about a tracked email before it goes, so only its own links will redirect.

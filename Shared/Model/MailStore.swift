@@ -10,8 +10,12 @@ final class MailStore {
     var selectedID: MailThread.ID?
     var isComposing = false
     var replyingTo: MailThread?
-    /// The inbox's Starred section, folded away or not.
-    var starredExpanded = true
+    /// Settings: starred conversations pinned above the rest of the inbox (on), or in date order with everything else.
+    var starredOnTop = UserDefaults.standard.object(forKey: "starredOnTop") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(starredOnTop, forKey: "starredOnTop") }
+    }
+    /// Your Gmail signature (HTML), added to what you send.
+    var signature: String?
     var isLoading = false
     var lastSynced: Date?
     var error: String?
@@ -22,11 +26,13 @@ final class MailStore {
     @ObservationIgnored private var refreshLoop: Task<Void, Never>?
     private var gmail: GmailAPI { GmailAPI(auth: auth) }
 
-    var isSignedIn: Bool { auth.isSignedIn }
+    /// Debug: `-DewMailSample YES` shows sample mail only and never touches Gmail (screenshots).
+    static let sampleOnly = UserDefaults.standard.bool(forKey: "DewMailSample")
+    var isSignedIn: Bool { auth.isSignedIn && !Self.sampleOnly }
     var account: String? { auth.email }
 
     init() {
-        if auth.isSignedIn {
+        if isSignedIn {
             startRefreshing()
         } else {
             threads = SampleMail.threads()
@@ -51,7 +57,7 @@ final class MailStore {
     func threads(in mailbox: Mailbox) -> [MailThread] {
         let list: [MailThread]
         switch mailbox {
-        case .inbox: list = threads.filter { !$0.isArchived && !$0.isStarred }
+        case .inbox: list = threads.filter { !$0.isArchived && (!$0.isStarred || !starredOnTop) }
         case .starred: list = threads.filter(\.isStarred)
         case .sent: list = threads.filter { $0.messages.contains(where: \.isFromMe) }
         case .archive: list = threads.filter(\.isArchived)
@@ -61,17 +67,17 @@ final class MailStore {
 
     /// What J/K move through: what's on screen, in order.
     var visibleThreads: [MailThread] {
-        mailbox == .inbox ? (starredExpanded ? starredThreads : []) + threads(in: .inbox) : threads(in: mailbox)
+        mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
     }
 
-    var unreadCount: Int { threads(in: .inbox).filter(\.isUnread).count + starredThreads.filter(\.isUnread).count }
+    var unreadCount: Int { Set((threads(in: .inbox) + starredThreads).filter(\.isUnread).map(\.id)).count }
 
     struct Section { var title: String; var threads: [MailThread]; var isStarred = false }
 
     /// The list, as shown: in the inbox Starred comes first, then everything else grouped by day.
     var sections: [Section] {
         var result: [Section] = []
-        if mailbox == .inbox, !starredThreads.isEmpty { result.append(Section(title: "Starred", threads: starredThreads, isStarred: true)) }
+        if mailbox == .inbox, starredOnTop, !starredThreads.isEmpty { result.append(Section(title: "Starred", threads: starredThreads, isStarred: true)) }
         let calendar = Calendar.current
         func group(_ date: Date) -> String {
             if calendar.isDateInToday(date) { return "Today" }
@@ -89,7 +95,7 @@ final class MailStore {
 
     /// "Today · 11 messages · 6 unread", under the title.
     var summary: String {
-        let list = mailbox == .inbox ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+        let list = visibleThreads
         let today = list.filter { Calendar.current.isDateInToday($0.date) }.count
         let unread = list.filter(\.isUnread).count
         var parts = ["\(today) today"]
@@ -141,7 +147,7 @@ final class MailStore {
     /// the open mailbox; after that it only asks Gmail what changed since last time and fetches just those
     /// conversations, which keeps well inside Gmail's per-minute limits. Never two at once; backs off when Gmail asks.
     func refresh() async {
-        guard auth.isSignedIn, !isLoading, Date() >= backoffUntil else { return }
+        guard isSignedIn, !isLoading, Date() >= backoffUntil else { return }
         isLoading = true
         defer { isLoading = false }
         do {
@@ -188,6 +194,7 @@ final class MailStore {
         try await list(.inbox)
         try await list(.starred)
         historyID = marker
+        signature = try? await gmail.signature()
         status = nil
     }
 
@@ -250,7 +257,7 @@ final class MailStore {
 
     /// Fetches a conversation's full text.
     private func load(_ id: MailThread.ID) async {
-        guard auth.isSignedIn, let thread = try? await gmail.thread(id, full: true, me: auth.email ?? ""),
+        guard isSignedIn, let thread = try? await gmail.thread(id, full: true, me: auth.email ?? ""),
               let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads[index] = thread
         applyTracking()
@@ -265,6 +272,11 @@ final class MailStore {
             remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
         }
         if !thread.isLoaded { Task { await load(thread.id) } }
+    }
+
+    /// Mac: a conversation opens underneath its row; clicking it again folds it away.
+    func toggleOpen(_ thread: MailThread) {
+        if selectedID == thread.id { selectedID = nil } else { open(thread) }
     }
 
     func toggleStar(_ id: MailThread.ID) {
@@ -306,7 +318,7 @@ final class MailStore {
     /// Sends, with tracking if Track was on. Returns an error to show, or nil when it went.
     func send(to: [Person], subject: String, body: String, track: Bool, notify: Bool) async -> String? {
         let reply = replyingTo
-        guard auth.isSignedIn else {
+        guard isSignedIn else {
             // Sample mode: just add it.
             let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: body, isFromMe: true,
                                   tracking: track ? Tracking(notify: notify) : nil)
@@ -324,8 +336,12 @@ final class MailStore {
                 trackID = GoogleAuth.randomString(16)
                 try await tracker.register(trackID!, links: links)
             }
-            let raw = tracker.compose(from: auth.email ?? "", to: to, subject: subject, body: body,
-                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links)
+            if signature == nil { signature = try? await gmail.signature() }
+            let quote = reply.map { thread in
+                Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
+            }
+            let raw = tracker.compose(from: auth.email ?? "", to: to, subject: subject, body: body, signature: signature,
+                                      quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links)
             let sent = try await gmail.send(raw: raw, threadID: reply?.id)
             if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
             finishCompose()
@@ -348,7 +364,7 @@ final class MailStore {
     /// Runs a Gmail change in the background (the screen has already changed); a failure shows and the next refresh
     /// puts things right.
     private func remote(_ change: @escaping @MainActor (GmailAPI) async throws -> Void) {
-        guard auth.isSignedIn else { return }
+        guard isSignedIn else { return }
         let gmail = gmail
         Task { do { try await change(gmail) } catch { self.error = error.localizedDescription } }
     }

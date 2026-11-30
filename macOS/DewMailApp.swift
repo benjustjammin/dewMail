@@ -7,43 +7,54 @@ struct DewMailApp: App {
     var body: some Scene {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
-                .frame(minWidth: 760, minHeight: 560)
+                .frame(minWidth: 720, minHeight: 520)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1320, height: 820)
+        .defaultSize(width: 1100, height: 780)
         .commands { MailCommands(store: store) }
 
         Settings { SettingsView().environment(store) }
     }
 }
 
-/// The overview (Orvia-style), with the open conversation beside it.
+/// One column, like Newton: a slim top bar (window buttons, the mailbox tabs centred, actions on the right) and the
+/// inbox, where conversations open underneath their row.
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
         @Bindable var store = store
-        HSplitView {
-            InboxView()
-                .safeAreaPadding(.top, 26)   // clear of the window buttons
-                .frame(minWidth: 520, idealWidth: 760)
-            if let thread = store.selected {
-                ThreadView(thread: thread)
-                    .safeAreaPadding(.top, 20)
-                    .frame(minWidth: 420, idealWidth: 560)
+        VStack(spacing: 0) {
+            ZStack {
+                MailboxTabs()
+                HStack(spacing: 4) {
+                    Spacer()
+                    Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise").frame(width: 28, height: 28) }
+                        .help("Refresh (⇧⌘R)")
+                    Button { store.markAllRead() } label: { Image(systemName: "checkmark.circle").frame(width: 28, height: 28) }
+                        .help("Mark all as read")
+                    SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28) }.help("Settings (⌘,)")
+                    ComposeButton().padding(.leading, 4)
+                }
+                .buttonStyle(.plain)
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
             }
+            .padding(.leading, 80)   // clear of the window buttons
+            .padding(.trailing, 14)
+            .frame(height: 46)
+            InboxView()
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
-        .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
-        .sheet(isPresented: $store.isComposing) { NavigationStack { ComposeView() } }
+        .sheet(isPresented: $store.isComposing) { ComposeView() }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
     }
 }
 
-/// Orvia-style keys: J/K next/previous, E archive, S star, R reply, C or ⌘N compose.
+/// Keys: J/K next/previous (opening each underneath), E archive, S star, R reply, C compose, Esc closes.
 struct MailCommands: Commands {
     let store: MailStore
 

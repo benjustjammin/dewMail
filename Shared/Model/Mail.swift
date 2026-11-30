@@ -41,6 +41,8 @@ struct Message: Identifiable, Hashable {
     var isFromMe = false
     var tracking: Tracking?
     var subject: String?
+    /// The HTML version, when the email has one (shown as designed; `body` is its readable text).
+    var html: String?
     /// The Message-ID header, for threading replies.
     var messageID: String?
 }

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// The reading view: the conversation, expanded. Like Orvia, older messages in a long thread fold away (one tap to
-/// open); the latest is always open. Sent messages show how their tracking is doing.
+/// iPhone: a conversation full screen, Newton-style (older messages fold to a line; the newest is open).
 struct ThreadView: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
@@ -9,111 +8,96 @@ struct ThreadView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                #if os(macOS)
-                HStack(spacing: 6) {
-                    action("Archive", "archivebox", key: "E") { store.archive(thread.id) }
-                    action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S") { store.toggleStar(thread.id) }
-                    action("Reply", "arrowshape.turn.up.left", key: "R") { store.compose(replyingTo: thread) }
-                    Spacer()
-                    Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Close")
-                }
-                #endif
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(thread.subject).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
+                    Text(thread.subject).font(.system(size: 19, weight: .semibold)).textSelection(.enabled)
                     Spacer()
                     if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange) }
                 }
-                ForEach(thread.messages) { message in
-                    let open = message.id == thread.latest.id || expanded.contains(message.id)
-                    MessageCard(message: message, open: open)
-                        .onTapGesture { if message.id != thread.latest.id { toggle(message.id) } }
+                VStack(spacing: 0) {
+                    ForEach(thread.messages) { message in
+                        let open = message.id == thread.latest.id || expanded.contains(message.id)
+                        MessageView(message: message, open: open)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                guard message.id != thread.latest.id else { return }
+                                withAnimation(.snappy(duration: 0.18)) { if open { expanded.remove(message.id) } else { expanded.insert(message.id) } }
+                            }
+                        if message.id != thread.latest.id { Divider().opacity(0.5) }
+                    }
+                    if !thread.isLoaded { ProgressView().padding(10) }
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 6)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .padding(.horizontal, 28)
-            .padding(.vertical, 22)
-            .frame(maxWidth: 760, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .padding(16)
         }
         .background(Theme.background)
         #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup {
+            ToolbarItemGroup(placement: .bottomBar) {
                 Button { store.archive(thread.id) } label: { Label("Archive", systemImage: "archivebox") }
-                    .help("Archive (E)")
-                Button { store.toggleStar(thread.id) } label: {
-                    Label(thread.isStarred ? "Unstar" : "Star", systemImage: thread.isStarred ? "star.fill" : "star")
-                }
-                .help("Star (S)")
+                Spacer()
+                Button { store.toggleStar(thread.id) } label: { Label("Star", systemImage: thread.isStarred ? "star.fill" : "star") }
+                Spacer()
                 Button { store.compose(replyingTo: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    .help("Reply (R)")
             }
         }
         #endif
-        .onChange(of: thread.id) { expanded = [] }
-    }
-
-    #if os(macOS)
-    /// Orvia-style: each action shows its key.
-    private func action(_ title: String, _ symbol: String, key: String, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                Text(title)
-                KeyHint(key: key)
-            }
-            .font(.system(size: 12.5, weight: .medium))
-            .padding(.horizontal, 11)
-            .frame(height: 30)
-            .background(Theme.card, in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-    #endif
-
-    private func toggle(_ id: Message.ID) {
-        if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
     }
 }
 
-private struct MessageCard: View {
+/// One message in a conversation. Folded: a single line (who, a line of it, when). Open: who it's to, the email as
+/// designed (remote images held back until you allow them), and, on what you sent, how its tracking is doing.
+struct MessageView: View {
     let message: Message
     let open: Bool
+    @State private var allowImages = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
-                Avatar(person: message.from, size: 30)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(message.isFromMe ? "You" : message.from.displayName).font(.system(size: 13, weight: .semibold))
-                    if open {
-                        Text("to " + message.to.map(\.displayName).joined(separator: ", "))
-                            .font(.system(size: 11.5)).foregroundStyle(.secondary)
-                    } else {
-                        Text(message.body.replacingOccurrences(of: "\n", with: " "))
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .center, spacing: 9) {
+                Avatar(person: message.from, size: 24)
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(spacing: 6) {
+                        Text(message.isFromMe ? "You" : message.from.displayName).font(.system(size: 12.5, weight: .semibold))
+                        if let tracking = message.tracking { ReadDrop(tracking: tracking) }
                     }
+                    Text(open ? "to " + message.to.map(\.displayName).joined(separator: ", ")
+                              : message.body.replacingOccurrences(of: "\n", with: " "))
+                        .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(message.date.formatted(date: .abbreviated, time: .shortened))
-                    .font(.system(size: 11.5)).foregroundStyle(.secondary)
+                Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
             }
             if open {
-                Text(message.body)
-                    .font(.system(size: 14))
-                    .lineSpacing(3)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if let tracking = message.tracking {
-                    TrackingBadge(tracking: tracking, long: true)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .background(.quaternary.opacity(0.5), in: Capsule())
+                if let html = message.html {
+                    if !allowImages, html.range(of: "<img[^>]+src=[\"']?https?:", options: [.regularExpression, .caseInsensitive]) != nil {
+                        Button { allowImages = true } label: {
+                            Label("Images are hidden so the sender can't tell you've opened it. Load images", systemImage: "photo")
+                                .font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    HTMLMessage(html: html, allowRemote: allowImages)
+                        .padding(.leading, 33)
+                } else {
+                    Text(message.body)
+                        .font(.system(size: 13.5))
+                        .lineSpacing(2.5)
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 33)
+                }
+                if let tracking = message.tracking, tracking.status >= .delivered {
+                    Text(ReadDrop(tracking: tracking).description)
+                        .font(.system(size: 11)).foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
+                        .padding(.leading, 33)
                 }
             }
         }
-        .padding(16)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .contentShape(Rectangle())
+        .padding(.vertical, 9)
     }
 }

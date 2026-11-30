@@ -43,7 +43,8 @@ enum SampleMail {
                         tracking: Tracking(status: .delivered)),
             ]),
             MailThread(id: "t7", subject: "This week: price rises on copper cable", messages: [
-                Message(id: "m9", from: news, to: [me], date: ago(40), body: "Copper prices jumped again this month. Here's what it means for your quotes, plus five tools worth a look."),
+                Message(id: "m9", from: news, to: [me], date: ago(40), body: "Copper prices jumped again this month. Here's what it means for your quotes, plus five tools worth a look.",
+                        html: "<h2 style='margin:0 0 8px;font:600 18px -apple-system'>Copper's up again</h2><img src='https://example.com/tracker.png' width='1' height='1'><p>Copper prices jumped <b>8%</b> this month. Here's what it means for your quotes, plus <a href='https://example.com/tools'>five tools worth a look</a>.</p><table style='border-collapse:collapse'><tr><td style='padding:4px 10px;border:1px solid #ddd'>2.5mm T&amp;E</td><td style='padding:4px 10px;border:1px solid #ddd'>£74.10</td></tr><tr><td style='padding:4px 10px;border:1px solid #ddd'>6mm T&amp;E</td><td style='padding:4px 10px;border:1px solid #ddd'>£162.00</td></tr></table>"),
             ]),
         ]
     }
