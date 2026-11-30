@@ -12,6 +12,8 @@ struct ComposeView: View {
     @State private var text = ""
     @State private var track = false
     @State private var notify = true
+    @State private var sending = false
+    @State private var problem: String?
     @FocusState private var bodyFocused: Bool
 
     var body: some View {
@@ -35,6 +37,10 @@ struct ComposeView: View {
             .padding(.horizontal, 18)
             .background(.background.secondary)
 
+            if let problem {
+                Label(problem, systemImage: "exclamationmark.triangle").font(.system(size: 12)).foregroundStyle(.orange)
+                    .padding(.horizontal, 18).padding(.top, 8).frame(maxWidth: .infinity, alignment: .leading)
+            }
             TextEditor(text: $text)
                 .font(.system(size: 15))
                 .lineSpacing(4)
@@ -47,12 +53,17 @@ struct ComposeView: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { close() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Send") {
-                    let people = to.split(separator: ",").map { Person(name: "", email: $0.trimmingCharacters(in: .whitespaces)) }
-                    store.send(to: people, subject: subject, body: text, track: track, notify: notify)
-                    dismiss()
+                Button(sending ? "Sending…" : "Send") {
+                    let people = to.split(separator: ",").map { GmailAPI.person(String($0)) }
+                    sending = true
+                    problem = nil
+                    Task {
+                        problem = await store.send(to: people, subject: subject, body: text, track: track, notify: notify)
+                        sending = false
+                        if problem == nil { dismiss() }
+                    }
                 }
-                .disabled(to.trimmingCharacters(in: .whitespaces).isEmpty || text.isEmpty)
+                .disabled(sending || to.trimmingCharacters(in: .whitespaces).isEmpty || text.isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }

@@ -1,8 +1,8 @@
 import SwiftUI
 import Observation
 
-/// Everything the app shows: threads, the selected mailbox and thread, and the actions on them. Gmail plugs in behind
-/// this later; for now it starts with sample mail so the design can be judged.
+/// Everything the app shows: conversations, the selected mailbox and conversation, and the actions on them. Signed in,
+/// it's your Gmail; signed out, sample mail (so the design can be judged without an account).
 @MainActor @Observable
 final class MailStore {
     var threads: [MailThread] = []
@@ -12,14 +12,34 @@ final class MailStore {
     var replyingTo: MailThread?
     /// The inbox's Starred section, folded away or not.
     var starredExpanded = true
+    var isLoading = false
+    var error: String?
+    var showsSettings = false
+
+    @ObservationIgnored let auth = GoogleAuth()
+    @ObservationIgnored let tracker = Tracker()
+    @ObservationIgnored private var refreshLoop: Task<Void, Never>?
+    private var gmail: GmailAPI { GmailAPI(auth: auth) }
+
+    var isSignedIn: Bool { auth.isSignedIn }
+    var account: String? { auth.email }
 
     init() {
-        threads = SampleMail.threads()
-        // Debug: `-DewMailOpen t1` opens a thread at launch (screenshots).
-        if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
+        if auth.isSignedIn {
+            startRefreshing()
+        } else {
+            threads = SampleMail.threads()
+            // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
+            if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
+        }
+        NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking() }
+        }
     }
 
     var selected: MailThread? { threads.first { $0.id == selectedID } }
+
+    // MARK: What's shown
 
     /// Starred first (they never scroll away), then the rest, newest first.
     var starredThreads: [MailThread] {
@@ -29,7 +49,7 @@ final class MailStore {
     func threads(in mailbox: Mailbox) -> [MailThread] {
         let list: [MailThread]
         switch mailbox {
-        case .inbox: list = threads.filter { !$0.isArchived && !$0.isStarred && $0.messages.contains { !$0.isFromMe } }
+        case .inbox: list = threads.filter { !$0.isArchived && !$0.isStarred }
         case .starred: list = threads.filter(\.isStarred)
         case .sent: list = threads.filter { $0.messages.contains(where: \.isFromMe) }
         case .archive: list = threads.filter(\.isArchived)
@@ -44,27 +64,137 @@ final class MailStore {
 
     var unreadCount: Int { threads(in: .inbox).filter(\.isUnread).count + starredThreads.filter(\.isUnread).count }
 
+    // MARK: Account
+
+    func signIn() async {
+        do {
+            try await auth.signIn()
+            threads = []
+            selectedID = nil
+            Tracker.requestNotifications()
+            startRefreshing()
+        } catch {
+            if (error as? GoogleAuth.AuthError) != .cancelled { self.error = error.localizedDescription }
+        }
+    }
+
+    func signOut() {
+        refreshLoop?.cancel()
+        auth.signOut()
+        threads = SampleMail.threads()
+        selectedID = nil
+    }
+
+    private func startRefreshing() {
+        refreshLoop?.cancel()
+        refreshLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                await self?.refresh()
+                try? await Task.sleep(for: .seconds(120))
+            }
+        }
+    }
+
+    /// Fetches the inbox, starred and the open mailbox from Gmail, and tracking news.
+    func refresh() async {
+        guard auth.isSignedIn else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            let me = auth.email ?? ""
+            var queries = ["in:inbox", "is:starred"]
+            switch mailbox {
+            case .sent: queries.append("in:sent")
+            case .archive: queries.append("-in:inbox -in:sent -in:spam -in:trash")
+            default: break
+            }
+            var ids: [String] = []
+            for query in queries { ids += try await gmail.threadIDs(query, max: query == "in:inbox" ? 60 : 40) }
+            let unique = Array(NSOrderedSet(array: ids)) as? [String] ?? ids
+            var fetched: [MailThread] = []
+            // Ten at a time: quick without hammering Gmail.
+            for chunk in stride(from: 0, to: unique.count, by: 10).map({ Array(unique[$0..<min($0 + 10, unique.count)]) }) {
+                fetched += try await withThrowingTaskGroup(of: MailThread.self) { group in
+                    for id in chunk {
+                        let known = threads.first { $0.id == id }
+                        group.addTask { @MainActor in
+                            let thread = try await self.gmail.thread(id, full: false, me: me)
+                            // Keep text already fetched if nothing new arrived.
+                            if let known, known.isLoaded, known.messages.count == thread.messages.count {
+                                var merged = known
+                                merged.isStarred = thread.isStarred; merged.isUnread = thread.isUnread; merged.isArchived = thread.isArchived
+                                return merged
+                            }
+                            return thread
+                        }
+                    }
+                    return try await group.reduce(into: []) { $0.append($1) }
+                }
+            }
+            threads = fetched
+            error = nil
+            await tracker.refresh()
+            applyTracking()
+            if let selected, !selected.isLoaded { await load(selected.id) }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    /// Puts each tracked sent message's news on it.
+    private func applyTracking() {
+        for t in threads.indices {
+            for m in threads[t].messages.indices where threads[t].messages[m].isFromMe {
+                if let record = tracker.records[threads[t].messages[m].id] {
+                    threads[t].messages[m].tracking = record.tracking
+                    tracker.subjects[threads[t].messages[m].id] = threads[t].subject
+                }
+            }
+        }
+    }
+
+    /// Fetches a conversation's full text.
+    private func load(_ id: MailThread.ID) async {
+        guard auth.isSignedIn, let thread = try? await gmail.thread(id, full: true, me: auth.email ?? ""),
+              let index = threads.firstIndex(where: { $0.id == id }) else { return }
+        threads[index] = thread
+        applyTracking()
+    }
+
     // MARK: Actions
 
     func open(_ thread: MailThread) {
         selectedID = thread.id
-        update(thread.id) { $0.isUnread = false }
+        if thread.isUnread {
+            update(thread.id) { $0.isUnread = false }
+            remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
+        }
+        if !thread.isLoaded { Task { await load(thread.id) } }
     }
 
-    func toggleStar(_ id: MailThread.ID) { update(id) { $0.isStarred.toggle() } }
+    func toggleStar(_ id: MailThread.ID) {
+        guard let thread = threads.first(where: { $0.id == id }) else { return }
+        update(id) { $0.isStarred.toggle() }
+        remote { thread.isStarred ? try await $0.modify(id, remove: ["STARRED"]) : try await $0.modify(id, add: ["STARRED"]) }
+    }
 
     func archive(_ id: MailThread.ID) {
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
         update(id) { $0.isArchived = true; $0.isStarred = false }
+        remote { try await $0.modify(id, remove: ["INBOX", "STARRED"]) }
         // Straight on to the next one, like Newton.
         if selectedID == id, let index {
             let remaining = visibleThreads
             selectedID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
+            if let next = selected { open(next) }
         }
     }
 
-    func markUnread(_ id: MailThread.ID) { update(id) { $0.isUnread = true } }
+    func markUnread(_ id: MailThread.ID) {
+        update(id) { $0.isUnread = true }
+        remote { try await $0.modify(id, add: ["UNREAD"]) }
+    }
 
     func move(_ step: Int) {
         let list = visibleThreads
@@ -78,21 +208,60 @@ final class MailStore {
         isComposing = true
     }
 
-    /// Sends (sample mode: adds it to the thread, with tracking if it was on).
-    func send(to: [Person], subject: String, body: String, track: Bool, notify: Bool) {
-        let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: body, isFromMe: true,
-                              tracking: track ? Tracking(notify: notify) : nil)
-        if let thread = replyingTo {
-            update(thread.id) { $0.messages.append(message) }
-        } else {
-            threads.append(MailThread(id: UUID().uuidString, subject: subject.isEmpty ? "(No subject)" : subject, messages: [message]))
+    /// Sends, with tracking if Track was on. Returns an error to show, or nil when it went.
+    func send(to: [Person], subject: String, body: String, track: Bool, notify: Bool) async -> String? {
+        let reply = replyingTo
+        guard auth.isSignedIn else {
+            // Sample mode: just add it.
+            let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: body, isFromMe: true,
+                                  tracking: track ? Tracking(notify: notify) : nil)
+            if let reply { update(reply.id) { $0.messages.append(message) } } else {
+                threads.append(MailThread(id: UUID().uuidString, subject: subject.isEmpty ? "(No subject)" : subject, messages: [message]))
+            }
+            finishCompose()
+            return nil
         }
+        do {
+            var trackID: String?
+            let links = Tracker.links(in: body)
+            if track {
+                guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
+                trackID = GoogleAuth.randomString(16)
+                try await tracker.register(trackID!, links: links)
+            }
+            let raw = tracker.compose(from: auth.email ?? "", to: to, subject: subject, body: body,
+                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links)
+            let messageID = try await gmail.send(raw: raw, threadID: reply?.id)
+            if let trackID { tracker.remember(messageID: messageID, trackID: trackID, notify: notify) }
+            finishCompose()
+            await refresh()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func finishCompose() {
         isComposing = false
         replyingTo = nil
+    }
+
+    // MARK: Plumbing
+
+    /// Runs a Gmail change in the background (the screen has already changed); a failure shows and the next refresh
+    /// puts things right.
+    private func remote(_ change: @escaping @MainActor (GmailAPI) async throws -> Void) {
+        guard auth.isSignedIn else { return }
+        let gmail = gmail
+        Task { do { try await change(gmail) } catch { self.error = error.localizedDescription } }
     }
 
     private func update(_ id: MailThread.ID, _ change: (inout MailThread) -> Void) {
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         change(&threads[index])
     }
+}
+
+extension GoogleAuth.AuthError: Equatable {
+    static func == (a: Self, b: Self) -> Bool { a.localizedDescription == b.localizedDescription }
 }

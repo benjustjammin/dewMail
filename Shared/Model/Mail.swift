@@ -40,6 +40,9 @@ struct Message: Identifiable, Hashable {
     var body: String
     var isFromMe = false
     var tracking: Tracking?
+    var subject: String?
+    /// The Message-ID header, for threading replies.
+    var messageID: String?
 }
 
 /// A conversation: what the inbox lists and the reading view shows.
@@ -51,6 +54,8 @@ struct MailThread: Identifiable, Hashable {
     var isUnread = false
     var isArchived = false
     var labels: Set<String> = []
+    /// Whether the messages' full text has been fetched (lists only fetch headers and snippets).
+    var isLoaded = true
 
     var latest: Message { messages.last! }
     var date: Date { latest.date }

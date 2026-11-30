@@ -25,6 +25,8 @@ struct PhoneMail: View {
                             Picker("Mailbox", selection: $store.mailbox) {
                                 ForEach(Mailbox.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                             }
+                            Divider()
+                            Button("Settings", systemImage: "gearshape") { store.showsSettings = true }
                         } label: {
                             Image(systemName: "line.3.horizontal")
                         }
@@ -45,5 +47,15 @@ struct PhoneMail: View {
             }
         }
         .sheet(isPresented: $store.isComposing) { NavigationStack { ComposeView() } }
+        .sheet(isPresented: $store.showsSettings) {
+            NavigationStack {
+                SettingsView().navigationTitle("Settings")
+                    .toolbar { Button("Done") { store.showsSettings = false } }
+            }
+        }
+        .refreshable { await store.refresh() }
+        .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+            Button("OK") { store.error = nil }
+        } message: { Text(store.error ?? "") }
     }
 }

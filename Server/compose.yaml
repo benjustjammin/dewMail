@@ -1,0 +1,18 @@
+# Dew Mail read tracking, behind the server's Traefik (Let's Encrypt). Set TRACK_HOSTNAME and DEWMAIL_KEY in .env.
+services:
+  track:
+    build: .
+    image: dewmail-track
+    container_name: dewmail-track
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - data:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.dewmail.rule=Host(`${TRACK_HOSTNAME}`)
+      - traefik.http.routers.dewmail.entrypoints=websecure
+      - traefik.http.routers.dewmail.tls.certresolver=letsencrypt
+      - traefik.http.services.dewmail.loadbalancer.server.port=8080
+volumes:
+  data:

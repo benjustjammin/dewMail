@@ -1,0 +1,136 @@
+import Foundation
+
+/// The bits of the Gmail API Dew Mail uses: list conversations, read one, change its labels (star, read, archive) and
+/// send. Lists are fetched light (headers and Gmail's snippet); a conversation's full text comes when it's opened.
+@MainActor
+struct GmailAPI {
+    let auth: GoogleAuth
+    private static let base = "https://gmail.googleapis.com/gmail/v1/users/me/"
+
+    /// Conversation IDs matching a Gmail search (e.g. "in:inbox").
+    func threadIDs(_ query: String, max: Int = 50) async throws -> [String] {
+        let json = try await get("threads", ["q": query, "maxResults": String(max)])
+        return (json["threads"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+    }
+
+    /// A conversation: headers and snippets only, or every message's full text.
+    func thread(_ id: String, full: Bool, me: String) async throws -> MailThread {
+        let query = ["format": full ? "full" : "metadata"]
+        let headers: [String: [String]] = full ? [:] : ["metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"]]
+        let json = try await get("threads/\(id)", query, repeating: headers)
+        let messages = (json["messages"] as? [[String: Any]] ?? []).map { Self.message($0, full: full, me: me) }
+        let labels = Set((json["messages"] as? [[String: Any]] ?? []).flatMap { $0["labelIds"] as? [String] ?? [] })
+        return MailThread(id: id, subject: messages.first?.subject ?? "(No subject)", messages: messages,
+                          isStarred: labels.contains("STARRED"), isUnread: labels.contains("UNREAD"),
+                          isArchived: !labels.contains("INBOX"), isLoaded: full)
+    }
+
+    /// Adds and removes labels on every message in a conversation (STARRED, UNREAD, INBOX…).
+    func modify(_ threadID: String, add: [String] = [], remove: [String] = []) async throws {
+        _ = try await send("threads/\(threadID)/modify", ["addLabelIds": add, "removeLabelIds": remove])
+    }
+
+    /// Sends an RFC 822 message, in its conversation if it's a reply. Returns the new message's ID.
+    func send(raw: Data, threadID: String?) async throws -> String {
+        var body: [String: Any] = ["raw": raw.base64URL]
+        if let threadID { body["threadId"] = threadID }
+        return (try await send("messages/send", body))["id"] as? String ?? ""
+    }
+
+    // MARK: Requests
+
+    private func get(_ path: String, _ query: [String: String], repeating: [String: [String]] = [:]) async throws -> [String: Any] {
+        var parts = URLComponents(string: Self.base + path)!
+        parts.queryItems = query.filter { repeating[$0.key] == nil }.map { URLQueryItem(name: $0.key, value: $0.value) }
+            + repeating.flatMap { key, values in values.map { URLQueryItem(name: key, value: $0) } }
+        return try await perform(URLRequest(url: parts.url!))
+    }
+
+    private func send(_ path: String, _ body: [String: Any]) async throws -> [String: Any] {
+        var request = URLRequest(url: URL(string: Self.base + path)!)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return try await perform(request)
+    }
+
+    private func perform(_ request: URLRequest) async throws -> [String: Any] {
+        var request = request
+        request.setValue("Bearer " + (try await auth.token()), forHTTPHeaderField: "Authorization")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        guard (200..<300).contains(status) else {
+            let message = ((json["error"] as? [String: Any])?["message"] as? String) ?? "Gmail error \(status)"
+            throw GoogleAuth.AuthError.google(message)
+        }
+        return json
+    }
+
+    // MARK: Parsing
+
+    private static func message(_ json: [String: Any], full: Bool, me: String) -> Message {
+        let payload = json["payload"] as? [String: Any] ?? [:]
+        let headers = Dictionary((payload["headers"] as? [[String: String]] ?? []).compactMap { header -> (String, String)? in
+            guard let name = header["name"]?.lowercased(), let value = header["value"] else { return nil }
+            return (name, value)
+        }, uniquingKeysWith: { a, _ in a })
+        let labels = json["labelIds"] as? [String] ?? []
+        let from = person(headers["from"] ?? "")
+        let millis = Double(json["internalDate"] as? String ?? "") ?? 0
+        let snippet = decodeEntities(json["snippet"] as? String ?? "")
+        return Message(id: json["id"] as? String ?? UUID().uuidString, from: from,
+                       to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
+                       date: Date(timeIntervalSince1970: millis / 1000),
+                       body: full ? (bodyText(payload) ?? snippet) : snippet,
+                       isFromMe: labels.contains("SENT") || from.email.caseInsensitiveCompare(me) == .orderedSame,
+                       subject: headers["subject"], messageID: headers["message-id"])
+    }
+
+    /// "Name <address>" or a bare address.
+    static func person(_ text: String) -> Person {
+        let trimmed = text.trimmingCharacters(in: .whitespaces)
+        if let open = trimmed.lastIndex(of: "<"), let close = trimmed.lastIndex(of: ">"), open < close {
+            let name = trimmed[..<open].trimmingCharacters(in: CharacterSet(charactersIn: " \""))
+            return Person(name: name, email: String(trimmed[trimmed.index(after: open)..<close]))
+        }
+        return Person(name: "", email: trimmed)
+    }
+
+    /// The readable text of a message: its plain-text part, else its HTML part with the markup taken out.
+    private static func bodyText(_ part: [String: Any]) -> String? {
+        func find(_ part: [String: Any], _ type: String) -> String? {
+            if (part["mimeType"] as? String) == type, let data = (part["body"] as? [String: Any])?["data"] as? String {
+                return decode(data)
+            }
+            for child in part["parts"] as? [[String: Any]] ?? [] { if let text = find(child, type) { return text } }
+            return nil
+        }
+        if let plain = find(part, "text/plain"), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return plain }
+        return find(part, "text/html").map(stripHTML)
+    }
+
+    private static func decode(_ base64URL: String) -> String? {
+        var text = base64URL.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        return Data(base64Encoded: text).flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .isoLatin1) }
+    }
+
+    static func stripHTML(_ html: String) -> String {
+        var text = html.replacingOccurrences(of: "(?is)<(style|script|head)[^>]*>.*?</\\1>", with: "", options: .regularExpression)
+        text = text.replacingOccurrences(of: "(?i)<br\\s*/?>|</p>|</div>|</tr>|</h[1-6]>|</li>", with: "\n", options: .regularExpression)
+        text = text.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+        text = decodeEntities(text)
+        text = text.replacingOccurrences(of: "[ \\t]+", with: " ", options: .regularExpression)
+        return text.replacingOccurrences(of: "\\n\\s*\\n\\s*\\n+", with: "\n\n", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func decodeEntities(_ text: String) -> String {
+        var out = text
+        for (entity, character) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#x27;": "'", "&rsquo;": "’", "&lsquo;": "‘", "&ldquo;": "“", "&rdquo;": "”", "&ndash;": "–", "&mdash;": "—", "&pound;": "£"] {
+            out = out.replacingOccurrences(of: entity, with: character)
+        }
+        return out
+    }
+}
