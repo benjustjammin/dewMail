@@ -111,8 +111,8 @@ struct MailboxTabs: View {
     }
 }
 
-/// One conversation: unread dot, ring avatar, sender with message count and time; then the read-status drop, the
-/// subject and a line of the latest message.
+/// One conversation: ring avatar, sender with message count and time; then the read-status drop, the subject and a
+/// line of the latest message. Unread ones are bold and full strength (with a blue time); read ones are lighter.
 struct InboxRow: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
@@ -120,20 +120,24 @@ struct InboxRow: View {
     @State private var hovering = false
 
     var body: some View {
+        let unread = thread.isUnread
         HStack(alignment: .top, spacing: 10) {
-            Circle().fill(thread.isUnread ? Theme.unread : .clear).frame(width: 6, height: 6).padding(.top, 12)
             Avatar(person: thread.correspondent, size: 30)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(thread.correspondent.displayName)
-                        .font(.system(size: 13, weight: thread.isUnread ? .semibold : .medium))
+                        .font(.system(size: 13, weight: unread ? .bold : .regular))
+                        .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.72))
                         .lineLimit(1)
                     if thread.messages.count > 1 {
                         Text("\(thread.messages.count)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 5).frame(minHeight: 16).background(.quaternary.opacity(0.7), in: Capsule())
                     }
                     Spacer(minLength: 8)
-                    Text(thread.date.listTime).font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+                    Text(thread.date.listTime)
+                        .font(.system(size: 11.5, weight: unread ? .semibold : .regular))
+                        .foregroundStyle(unread ? Theme.unread : Color.secondary)
+                        .monospacedDigit()
                     // Always the same slot at the end of the row, so stars line up whatever the time says.
                     Button { store.toggleStar(thread.id) } label: {
                         Image(systemName: thread.isStarred ? "star.fill" : "star")
@@ -147,7 +151,10 @@ struct InboxRow: View {
                 }
                 HStack(spacing: 5) {
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }
-                    (Text(thread.subject).foregroundStyle(.primary) + Text("  " + thread.snippet).foregroundStyle(.secondary))
+                    (Text(thread.subject)
+                        .fontWeight(unread ? .semibold : .regular)
+                        .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.62))
+                     + Text("  " + thread.snippet).foregroundStyle(unread ? Color.secondary : Color.secondary.opacity(0.8)))
                         .font(.system(size: 12.5))
                         .lineLimit(1)
                 }
@@ -157,6 +164,7 @@ struct InboxRow: View {
         .padding(.vertical, 10)
         .background(isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
         .contentShape(Rectangle())
+        .accessibilityValue(thread.isUnread ? "Unread" : "")   // the dot used to say this
         .onHover { hovering = $0 }
         .contextMenu {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }

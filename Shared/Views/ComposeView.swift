@@ -15,6 +15,8 @@ struct ComposeView: View {
     @State private var attaching = false
     @State private var dropping = false
     @State private var formatting = RichTextController()
+    /// iOS: while the keyboard's up there's half the room, so the signature preview steps aside (its menu stays).
+    @State private var keyboardUp = false
     @FocusState private var focus: Field?
     private enum Field { case to, subject }
 
@@ -49,7 +51,7 @@ struct ComposeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 FormatBar(controller: formatting).padding(.bottom, 4)
                 MailTextEditor(text: draft.body, controller: formatting, focusOnAppear: reply != nil)
-                    .frame(minHeight: inline ? 90 : 150, maxHeight: inline ? 220 : .infinity)
+                    .frame(minHeight: inline ? 90 : keyboardUp ? 60 : 150, maxHeight: inline ? 220 : .infinity)
                 if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
                 Divider().opacity(0.6).padding(.top, 8)
                 HStack(spacing: 12) {
@@ -61,7 +63,7 @@ struct ComposeView: View {
                     }
                 }
                 .padding(.leading, 5).padding(.top, 8)
-                if let signature, !inline {
+                if let signature, !inline, !keyboardUp {
                     ScrollView {
                         HTMLMessage(html: signature.html, allowRemote: true)
                             .allowsHitTesting(false)
@@ -119,6 +121,14 @@ struct ComposeView: View {
             return true
         }
         .modifier(LinkPrompt(controller: formatting))
+        #if os(iOS)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.snappy(duration: 0.2)) { keyboardUp = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.snappy(duration: 0.2)) { keyboardUp = false }
+        }
+        #endif
         .onAppear { if reply == nil, store.draft?.to.isEmpty ?? true { focus = .to } }
     }
 

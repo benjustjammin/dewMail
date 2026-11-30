@@ -107,6 +107,10 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
         UILaunchScreen: {}
+        # dewmail://setup links (the QR code in the Mac's Settings) open Dew Mail to copy the Mac's settings.
+        CFBundleURLTypes:
+          - CFBundleURLName: com.automate.dewmail.setup
+            CFBundleURLSchemes: [dewmail]
         # Downloaded attachments show in Files, under On My iPhone › Dew Mail.
         UIFileSharingEnabled: true
         # Checks for opens and clicks now and then while Dew Mail is closed.

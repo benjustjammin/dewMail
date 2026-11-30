@@ -291,6 +291,7 @@ private struct PrivacySettings: View {
 private struct TrackingSettings: View {
     @Environment(MailStore.self) private var store
     @AppStorage("trackByDefault") private var trackByDefault = false
+    @State private var showingCode = false
     @State private var key = ""
     @State private var host = ""
 
@@ -310,6 +311,28 @@ private struct TrackingSettings: View {
             } footer: {
                 Text("Entered once and synced to your other devices through iCloud.").font(.footnote).foregroundStyle(.secondary)
             }
+            #if os(macOS)
+            Section {
+                if showingCode {
+                    HStack {
+                        Spacer()
+                        SetupQRCode(url: SetupLink(store: store).url)
+                            .frame(width: 190, height: 190)
+                            .padding(10)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 10))
+                        Spacer()
+                    }
+                    Button("Hide QR Code") { showingCode = false }
+                } else {
+                    Button("Show QR Code") { showingCode = true }
+                }
+            } header: {
+                Text("Set up your iPhone")
+            } footer: {
+                Text("Point your iPhone's Camera at the code and tap the Dew Mail link: it copies the tracking server and key, and your inbox, reading and privacy choices. The code includes your tracking key, so only show it to your own phone. Sign in to Gmail on the iPhone itself.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
         }
         .formStyle(.grouped)
         .onAppear { key = store.tracker.key; host = store.tracker.host }

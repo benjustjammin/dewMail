@@ -54,6 +54,7 @@ struct MailWindow: View {
             .padding(.leading, 80)   // clear of the window buttons
             .padding(.trailing, 14)
             .frame(height: 46)
+            .background(TitleBarArea())   // drag to move the window; double-click to zoom (as System Settings says)
             GeometryReader { window in
                 HStack(spacing: 0) {
                     InboxView()
@@ -106,6 +107,30 @@ struct MailCommands: Commands {
             Button("Mark as Unread") { if let id = store.selectedID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [.shift, .command])
             Button("Delete") { if let id = store.selectedID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: []).disabled(store.draft != nil)
             Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: []).disabled(store.draft != nil)
+        }
+    }
+}
+
+/// Behind the top bar: works like a real title bar. Dragging moves the window; double-clicking does what System
+/// Settings › Desktop & Dock › "Double-click a window's title bar to" says (zoom by default, or minimise, or nothing).
+struct TitleBarArea: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Area() }
+    func updateNSView(_ view: NSView, context: Context) {}
+
+    final class Area: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func mouseDown(with event: NSEvent) {
+            guard let window else { return }
+            if event.clickCount == 2 {
+                switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+                case "Minimize": window.performMiniaturize(nil)
+                case "None": break
+                default: window.performZoom(nil)   // "Maximize"/"Fill", and the default
+                }
+            } else {
+                window.performDrag(with: event)
+            }
         }
     }
 }

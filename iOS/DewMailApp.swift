@@ -34,6 +34,8 @@ struct PhoneMail: View {
     @Environment(MailStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var path: [MailThread.ID] = []
+    /// A setup link from the Mac's QR code, waiting for you to say yes.
+    @State private var setup: SetupLink?
 
     var body: some View {
         @Bindable var store = store
@@ -73,6 +75,13 @@ struct PhoneMail: View {
                 SettingsView().navigationTitle("Settings")
                     .toolbar { Button("Done") { store.showsSettings = false } }
             }
+        }
+        .onOpenURL { url in setup = SetupLink(url: url) }
+        .alert("Use your Mac's settings?", isPresented: Binding(get: { setup != nil }, set: { if !$0 { setup = nil } })) {
+            Button("Use Them") { setup?.apply(to: store); setup = nil }
+            Button("Cancel", role: .cancel) { setup = nil }
+        } message: {
+            Text("Read tracking (\(setup?.host ?? "")) and your inbox, reading and privacy choices will be set to match the Mac.")
         }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
