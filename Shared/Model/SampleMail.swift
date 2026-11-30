@@ -2,6 +2,10 @@ import Foundation
 
 /// Made-up mail for judging the design before Gmail is connected (no real people or addresses).
 enum SampleMail {
+    /// A reply started in the "Cable for Thursday" conversation (sample mode's draft card).
+    static let sampleDrafts = [DraftSummary(id: "d1", threadID: "t3", to: "tom@hughes-electrical.example", subject: "Re: Cable for Thursday",
+                                            snippet: "Yes please, grab the RCBOs too. I'll settle up with you on", date: .now.addingTimeInterval(-600))]
+
     static let me = Person(name: "Ben", email: "ben@example.com")
 
     static func threads() -> [MailThread] {

@@ -10,6 +10,8 @@ struct InboxView: View {
     /// iPhone: a button level with the title (settings), with the summary moving to a line beneath.
     var titleAccessory: AnyView?
     @Environment(\.duoLayout) private var duo
+    /// Mac: the header's width, which decides how much of the toolbar shows.
+    @State private var headerWidth: CGFloat = 900
 
     var body: some View {
         ScrollViewReader { scroller in
@@ -115,17 +117,19 @@ struct InboxView: View {
                     }
                     .layoutPriority(1)
                     Spacer(minLength: 8)
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { syncStatus.fixedSize(); TitleActions(); ComposeButton(large: true) }
-                        HStack(spacing: 10) { TitleActions(); ComposeButton(large: true) }
-                        HStack(spacing: 10) { TitleActions(); ComposeButton(iconOnly: true) }
-                        ComposeButton(iconOnly: true)
+                    // Chosen from the list's width (fixed steps, so it never flickers between sizes as it's resized).
+                    HStack(spacing: 10) {
+                        if headerWidth >= 760 { syncStatus.fixedSize() }
+                        if headerWidth >= 430 { TitleActions() }
+                        ComposeButton(large: headerWidth >= 560, iconOnly: headerWidth < 560)
                     }
+                    .fixedSize()
                 }
                 MailboxTabs()
             }
             .padding(.horizontal, 4)
             .padding(.top, 6)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = ($0 / 10).rounded() * 10 }
             #else
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
@@ -325,6 +329,9 @@ struct InboxRow: View {
                     .help(thread.isStarred ? "Unstar (S)" : "Star (S)")
                 }
                 HStack(spacing: 5) {
+                    if store.showDraftsInList, !store.drafts(in: thread.id).isEmpty {
+                        Text("Draft").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
+                    }
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }
                     (Text(thread.subject)
                         .fontWeight(unread ? .semibold : .regular)
@@ -819,17 +826,25 @@ private struct Swipeable: ViewModifier {
             .clipped()
             #if os(iOS)
             .simultaneousGesture(
-                DragGesture(minimumDistance: 18)
+                DragGesture(minimumDistance: 24)
                     .onChanged { value in
-                        // Only sideways drags swipe; up and down still scrolls.
-                        if horizontal == nil { horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.3 }
-                        if horizontal == true { store.swipe(thread.id, by: value.translation.width) }
+                        // Only clearly sideways drags swipe; up and down still scrolls.
+                        if horizontal == nil { horizontal = abs(value.translation.width) > abs(value.translation.height) * 1.6 }
+                        // The row moves a bit slower than your finger, so it feels deliberate.
+                        if horizontal == true { store.swipe(thread.id, by: value.translation.width * 0.75) }
                     }
                     .onEnded { _ in
                         if horizontal == true { store.endSwipe() }
                         horizontal = nil
                     }
             )
+            // A tap of feedback as it arms (and as it disarms), so you feel the point where letting go does it.
+            .sensoryFeedback(.impact(weight: .light), trigger: armed) { _, now in store.swipingID == thread.id || !now }
+            #else
+            // A Force Touch trackpad gives a little click as the swipe arms (and as it disarms).
+            .onChange(of: armed) { if store.swipingID == thread.id || !armed {
+                NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+            } }
             #endif
     }
 }

@@ -86,6 +86,8 @@ struct MailWindow: View {
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
         }
+        .onChange(of: store.unreadCount) { store.updateBadge() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.lookedAtInbox() }
         .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 18) }
         .animation(.snappy(duration: 0.2), value: store.pending.count)
         .sheet(isPresented: $store.isComposing) { ComposeView() }

@@ -56,6 +56,10 @@ struct ThreadView: View {
                             }
                     }
                     if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
+                    // A reply you started (here or in Gmail): carry on writing it right here.
+                    if store.draft?.replyTo?.id != thread.id {
+                        ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
+                    }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 22)
@@ -376,4 +380,48 @@ struct FlowRow: Layout {
 extension EnvironmentValues {
     /// Set on the iPhone Duo, whose buttons go in the side column (see iOS/DewMailApp.swift).
     @Entry var duoLayout = false
+}
+
+/// A draft in the conversation: what it says so far, and a pencil to carry on (in place on the Mac).
+struct DraftCard: View {
+    @Environment(MailStore.self) private var store
+    let draft: DraftSummary
+    @State private var opening = false
+
+    var body: some View {
+        Button {
+            opening = true
+            Task { await store.openDraft(draft); opening = false }
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "doc.text").font(.system(size: 14)).foregroundStyle(.red.opacity(0.8))
+                    .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text("Draft").font(.system(size: 13, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
+                        Text(draft.date.listTime).font(.system(size: 11)).foregroundStyle(.secondary)
+                    }
+                    Text(draft.snippet.isEmpty ? "(Nothing written yet)" : draft.snippet)
+                        .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer(minLength: 8)
+                Group {
+                    if opening { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)) }
+                }
+                .frame(width: 30, height: 30)
+                .background(Theme.background, in: Circle())
+                .help("Carry on writing")
+            }
+            .padding(14)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.red.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Delete Draft", systemImage: "trash", role: .destructive) { store.deleteGmailDraft(draft.id) }
+        }
+    }
 }

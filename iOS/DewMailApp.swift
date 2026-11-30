@@ -12,6 +12,7 @@ struct DewMailApp: App {
             PhoneMail().environment(store)
         }
         .onChange(of: phase) {
+            if phase == .active { store.lookedAtInbox() }
             guard phase == .background else { return }
             Self.scheduleRefresh()
             // A send or delete still in its undo time goes now (iOS gives a little time to finish).
@@ -89,6 +90,7 @@ struct PhoneMail: View {
                     .toolbar { Button("Done") { store.showsSettings = false } }
             }
         }
+        .onChange(of: store.unreadCount) { store.updateBadge() }
         .onOpenURL { url in setup = SetupLink(url: url) }
         .alert("Use your Mac's settings?", isPresented: Binding(get: { setup != nil }, set: { if !$0 { setup = nil } })) {
             Button("Use Them") { setup?.apply(to: store); setup = nil }
@@ -311,7 +313,7 @@ private struct MailboxBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(Mailbox.allCases) { box in
+            ForEach(store.barMailboxes) { box in
                 let selected = store.mailbox == box
                 Button { store.show(box) } label: {
                     Image(systemName: selected ? box.symbol + ".fill" : box.symbol)

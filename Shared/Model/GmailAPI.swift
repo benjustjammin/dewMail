@@ -18,8 +18,13 @@ struct GmailAPI {
         let query = ["format": full ? "full" : "metadata"]
         let headers: [String: [String]] = full ? [:] : ["metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"]]
         let json = try await get("threads/\(id)", query, repeating: headers)
-        let messages = (json["messages"] as? [[String: Any]] ?? []).map { Self.message($0, full: full, me: me) }
-        let labels = Set((json["messages"] as? [[String: Any]] ?? []).flatMap { $0["labelIds"] as? [String] ?? [] })
+        // A draft reply is one of the conversation's messages in Gmail; it's shown as a draft card instead, so leave it
+        // out (unless the conversation is nothing but a draft).
+        let all = json["messages"] as? [[String: Any]] ?? []
+        let sent = all.filter { !(($0["labelIds"] as? [String]) ?? []).contains("DRAFT") }
+        let kept = sent.isEmpty ? all : sent
+        let messages = kept.map { Self.message($0, full: full, me: me) }
+        let labels = Set(kept.flatMap { $0["labelIds"] as? [String] ?? [] })
         return MailThread(id: id, subject: messages.first?.subject ?? "(No subject)", messages: messages,
                           isStarred: labels.contains("STARRED"), isUnread: labels.contains("UNREAD"),
                           isArchived: !labels.contains("INBOX"), labels: labels, isLoaded: full)

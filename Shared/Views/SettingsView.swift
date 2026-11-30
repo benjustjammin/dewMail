@@ -102,6 +102,10 @@ private struct GeneralSettings: View {
             }
             Section {
                 Toggle("Notify me of new emails", isOn: Bindable(store).notifyNewMail)
+                Picker("App icon number", selection: Bindable(store).badgeCount) {
+                    ForEach(MailStore.BadgeCount.allCases) { Text($0.title).tag($0) }
+                }
+                Toggle("Show drafts in the inbox", isOn: Bindable(store).showDraftsInList)
                 Toggle("Show starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
                 Toggle("Mark as read when archiving", isOn: Bindable(store).markReadOnArchive)
@@ -157,10 +161,26 @@ private struct GeneralSettings: View {
 }
 
 private struct AppearanceSettings: View {
+    @Environment(MailStore.self) private var store
     @State private var icon = AppIconChoice.current
 
     var body: some View {
         Form {
+            #if os(iOS)
+            Section {
+                ForEach(Mailbox.allCases.filter { $0 != .inbox }) { box in
+                    Toggle(isOn: Binding(get: { !store.hiddenMailboxes.contains(box) },
+                                         set: { show in if show { store.hiddenMailboxes.remove(box) } else { store.hiddenMailboxes.insert(box) } })) {
+                        Label(box.title, systemImage: box.symbol)
+                    }
+                }
+            } header: {
+                Text("Bottom bar")
+            } footer: {
+                Text("Which mailboxes are in the bar at the bottom of the inbox. Inbox is always there.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
             Section {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 12) {
                     ForEach(AppIconChoice.allCases) { choice in

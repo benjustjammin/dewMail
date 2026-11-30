@@ -15,6 +15,11 @@ REPO=benjustjammin/dewMail
 SPARKLE=2.10.1
 TOOLS=~/Library/Caches/dew-sparkle-$SPARKLE
 WORK=$(mktemp -d /tmp/dewmail-release.XXXX)
+# Tidy up afterwards: the temporary copies would otherwise stay registered with macOS, and notifications can pick up
+# a stale one's icon.
+LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+cleanup() { find $WORK -name "*.app" -maxdepth 6 -type d -exec $LSREGISTER -u {} \; 2>/dev/null; rm -rf $WORK; }
+trap cleanup EXIT
 
 if [[ ! -x $TOOLS/bin/sign_update ]]; then
   mkdir -p $TOOLS && gh release download $SPARKLE --repo sparkle-project/Sparkle --pattern "Sparkle-$SPARKLE.tar.xz" --dir $TOOLS

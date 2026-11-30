@@ -1,5 +1,6 @@
 import SwiftUI
 import Observation
+import UserNotifications
 
 /// Everything the app shows: conversations, the selected mailbox and conversation, and the actions on them. Signed in,
 /// it's your Gmail; signed out, sample mail (so the design can be judged without an account).
@@ -74,6 +75,7 @@ final class MailStore {
             startRefreshing()
         } else {
             threads = SampleMail.threads()
+            draftList = SampleMail.sampleDrafts
             lastSynced = .now
             if UserDefaults.standard.bool(forKey: "DewMailCompose") { compose() }   // debug: screenshots
             // Debug (sample mode, screenshots): `-DewMailDelete t4` deletes one at launch (the Undo bar);
@@ -330,6 +332,7 @@ final class MailStore {
             error = nil
             status = nil
             announceNewMail()
+            updateBadge()
             await tracker.refresh()
             applyTracking()
             if let selected, !selected.isLoaded { await load(selected.id) }
@@ -571,7 +574,14 @@ final class MailStore {
     /// The row being swiped and how far (positive is to the right).
     private(set) var swipingID: MailThread.ID?
     private(set) var swipeOffset: CGFloat = 0
-    static let swipeThreshold: CGFloat = 90
+    /// How far a row has to be pulled before letting go does the action (further on iPhone, so it isn't hair-trigger).
+    static let swipeThreshold: CGFloat = {
+        #if os(iOS)
+        130
+        #else
+        90
+        #endif
+    }()
 
     func swipe(_ id: MailThread.ID, by offset: CGFloat) {
         let action = offset > 0 ? swipeRight : swipeLeft
@@ -663,7 +673,7 @@ final class MailStore {
         saveTask?.cancel()
         finishCompose()
         guard !draft.isEmpty, isSignedIn else { return }
-        Task { await saveDraftNow(draft) }
+        Task { await saveDraftNow(draft); await loadDrafts() }   // shows up in Drafts and its conversation
     }
 
     // MARK: Drafts (Gmail's, so they sync everywhere)
@@ -746,9 +756,13 @@ final class MailStore {
             draft.signatureID = settings["signature"].flatMap(UUID.init(uuidString:))
             let fromEmail = (settings["from"] ?? GmailAPI.person(fetched.from).email).lowercased()
             draft.from = aliases.first { $0.id == fromEmail }?.id ?? defaultAlias?.id
-            if let threadID = fetched.threadID, settings["reply"] == threadID {
+            // A reply (Dew Mail says so, or it's a draft in a conversation that has emails of its own).
+            if let threadID = fetched.threadID {
                 if !threads.contains(where: { $0.id == threadID }) { try? await fetch([threadID]) }
-                draft.replyTo = threads.first { $0.id == threadID }
+                if let thread = threads.first(where: { $0.id == threadID }),
+                   settings["reply"] == threadID || thread.messages.contains(where: { !$0.isFromMe || $0.date < summary.date.addingTimeInterval(-1) }) {
+                    draft.replyTo = thread
+                }
             }
             for file in fetched.attachments {
                 if let data = try? await gmail.attachment(file) {
@@ -761,6 +775,11 @@ final class MailStore {
         } catch {
             self.error = "Couldn't open the draft: \(error.localizedDescription)"
         }
+    }
+
+    /// Drafts waiting in a conversation (shown at its end, with a pencil to carry on writing).
+    func drafts(in threadID: MailThread.ID) -> [DraftSummary] {
+        draftList.filter { $0.threadID == threadID }
     }
 
     func deleteGmailDraft(_ id: DraftSummary.ID) {
@@ -905,6 +924,56 @@ final class MailStore {
     /// Settings (Mac): the little key caps on buttons (R on Reply, C on Compose…).
     var showKeyHints = UserDefaults.standard.object(forKey: "showKeyHints") == nil || UserDefaults.standard.bool(forKey: "showKeyHints") {
         didSet { UserDefaults.standard.set(showKeyHints, forKey: "showKeyHints") }
+    }
+
+    /// Settings: a "Draft" marker on inbox emails that have a draft reply waiting.
+    var showDraftsInList = UserDefaults.standard.object(forKey: "showDraftsInList") == nil || UserDefaults.standard.bool(forKey: "showDraftsInList") {
+        didSet { UserDefaults.standard.set(showDraftsInList, forKey: "showDraftsInList") }
+    }
+
+    /// Settings (iPhone): the mailboxes left out of the bottom bar (Inbox is always there).
+    var hiddenMailboxes: Set<Mailbox> = Set((UserDefaults.standard.stringArray(forKey: "hiddenMailboxes") ?? []).compactMap(Mailbox.init(rawValue:))) {
+        didSet {
+            UserDefaults.standard.set(hiddenMailboxes.map(\.rawValue), forKey: "hiddenMailboxes")
+            if hiddenMailboxes.contains(mailbox) { show(.inbox) }
+        }
+    }
+    var barMailboxes: [Mailbox] { Mailbox.allCases.filter { $0 == .inbox || !hiddenMailboxes.contains($0) } }
+
+    /// Settings: what the number on the app icon counts (iPhone Home Screen, Mac Dock).
+    enum BadgeCount: String, CaseIterable, Identifiable {
+        case allUnread, newOnly
+        var id: String { rawValue }
+        var title: String { self == .allUnread ? "All unread in the inbox" : "New emails only" }
+    }
+    var badgeCount = BadgeCount(rawValue: UserDefaults.standard.string(forKey: "badgeCount") ?? "") ?? .allUnread {
+        didSet { UserDefaults.standard.set(badgeCount.rawValue, forKey: "badgeCount"); updateBadge() }
+    }
+    /// When you last had Dew Mail open: "new" means unread emails that arrived after this.
+    @ObservationIgnored private var lastLooked: Date = {
+        let saved = UserDefaults.standard.double(forKey: "lastLooked")
+        return saved > 0 ? Date(timeIntervalSince1970: saved) : .now
+    }()
+
+    /// You're looking at the app: everything here so far is no longer new.
+    func lookedAtInbox() {
+        lastLooked = .now
+        UserDefaults.standard.set(lastLooked.timeIntervalSince1970, forKey: "lastLooked")
+        updateBadge()
+    }
+
+    /// Puts the count on the app icon (all unread, or just the ones that arrived since you last looked).
+    func updateBadge() {
+        guard isSignedIn else { return }
+        let count = switch badgeCount {
+        case .allUnread: unreadCount
+        case .newOnly: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && $0.date > lastLooked }.map(\.id)).count
+        }
+        #if os(macOS)
+        NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
+        #else
+        UNUserNotificationCenter.current().setBadgeCount(count)
+        #endif
     }
 
     /// Settings: a notification for each new email (sender, subject, a line of it).
