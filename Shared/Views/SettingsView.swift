@@ -177,9 +177,7 @@ private struct InboxSettings: View {
                 Toggle("Starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Sent emails in the inbox", isOn: Bindable(store).sentInInbox)
                 Toggle("Draft and scheduled markers", isOn: Bindable(store).showDraftsInList)
-                #if os(macOS)
-                Toggle("Unread filter button", isOn: Bindable(store).showUnreadFilter)
-                #endif
+                Toggle("Filters on search results", isOn: Bindable(store).showUnreadFilter)
             } header: {
                 Text("The list")
             } footer: {

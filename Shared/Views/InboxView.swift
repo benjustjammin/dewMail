@@ -18,6 +18,7 @@ struct InboxView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     titleRow
+                    if store.searchResults != nil, store.showUnreadFilter { SearchFilters() }
                     if store.mailbox == .drafts {
                         if !store.scheduled.isEmpty { ScheduledSection() }
                         if !store.draftList.isEmpty { DraftsSection() }
@@ -359,10 +360,7 @@ struct InboxRow: View {
         .accessibilityValue(thread.isUnread ? "Unread" : "")   // the dot used to say this
         .onHover { inside in
             hovering = inside
-            if inside {
-                store.hoveredID = thread.id
-                store.pointedAtResult()
-            } else if store.hoveredID == thread.id { store.hoveredID = nil }
+            if inside { store.hoveredID = thread.id } else if store.hoveredID == thread.id { store.hoveredID = nil }
         }
         .contextMenu {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
@@ -673,6 +671,12 @@ struct SearchField: View {
                     return .handled
                 }
                 .onChange(of: focus?.wrappedValue ?? ownFocus) { _, focused in store.searchFocused = focused }
+                // Leaving the field from elsewhere (Return, pointing at a result, clicking the list): let go here too,
+                // or SwiftUI would hand the keyboard straight back to the field.
+                .onChange(of: store.searchFocused) { _, focused in
+                    guard !focused else { return }
+                    if let focus { focus.wrappedValue = false } else { ownFocus = false }
+                }
                 .onSubmit { store.leaveSearchField() }   // Return: done typing, shortcuts are for the results
             if !store.searchText.isEmpty {
                 #if os(macOS)
@@ -711,20 +715,6 @@ struct TitleActions: View {
                 .rotationEffect(.degrees(store.isLoading ? 360 : 0))
                 .animation(store.isLoading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: store.isLoading)
             Divider().frame(height: 16).padding(.horizontal, 3)
-            if store.showUnreadFilter {
-                Button { withAnimation(.snappy(duration: 0.2)) { store.unreadOnly.toggle() } } label: {
-                    Image(systemName: store.unreadOnly ? "envelope.badge.fill" : "envelope.badge")
-                        .font(.dm(size: 14, weight: .medium))
-                        .foregroundStyle(store.unreadOnly ? Theme.opened : Color.secondary)
-                        .frame(width: 34, height: 34)
-                        .background(store.unreadOnly ? Theme.opened.opacity(0.12) : .clear, in: Circle())
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(store.unreadOnly ? "Showing unread only: show all" : "Show unread only")
-                .accessibilityLabel("Unread only")
-                .accessibilityAddTraits(store.unreadOnly ? .isSelected : [])
-            }
             button("checkmark.circle", "Mark all as read") { store.markAllRead() }
             button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
                 store.show(.drafts)
@@ -889,4 +879,42 @@ private struct Swipeable: ViewModifier {
 
 extension View {
     func swipeable(_ thread: MailThread) -> some View { modifier(Swipeable(thread: thread)) }
+}
+
+/// Filters for search results: unread, with attachments, and received or sent, as chips above the results.
+struct SearchFilters: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        @Bindable var store = store
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                chip("Unread", "envelope.badge", on: store.unreadOnly) { store.unreadOnly.toggle() }
+                chip("Attachments", "paperclip", on: store.attachmentsOnly) { store.attachmentsOnly.toggle() }
+                chip("Received", "tray.and.arrow.down", on: store.direction == .received) {
+                    store.direction = store.direction == .received ? .all : .received
+                }
+                chip("Sent", "paperplane", on: store.direction == .sent) {
+                    store.direction = store.direction == .sent ? .all : .sent
+                }
+                if store.isFiltering {
+                    Button("Clear") { store.clearFilters() }.buttonStyle(.borderless).font(.dm(size: 12))
+                }
+            }
+            .padding(.horizontal, 4)
+        }
+    }
+
+    private func chip(_ title: String, _ symbol: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy(duration: 0.15)) { action() } } label: {
+            Label(title, systemImage: symbol)
+                .font(.dm(size: 12, weight: .medium))
+                .foregroundStyle(on ? Theme.opened : Color.primary.opacity(0.75))
+                .padding(.horizontal, 10).frame(height: 26)
+                .background(on ? Theme.opened.opacity(0.12) : Theme.card, in: Capsule())
+                .overlay(Capsule().strokeBorder(on ? Theme.opened.opacity(0.4) : Color.primary.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
 }

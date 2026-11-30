@@ -159,18 +159,45 @@ final class MailStore {
 
     /// What J/K move through: what's on screen, in order.
     var visibleThreads: [MailThread] {
-        if let results = searchResults { return results }
-        let all = mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
-        return unreadOnly ? all.filter(showsUnreadOnly) : all
+        if let results = searchResults { return results.filter(passesFilters) }
+        return mailbox == .inbox && starredOnTop ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
     }
 
     /// Settings (Mac): the unread-only button by the title.
     var showUnreadFilter = UserDefaults.standard.object(forKey: "showUnreadFilter") == nil || UserDefaults.standard.bool(forKey: "showUnreadFilter") {
-        didSet { UserDefaults.standard.set(showUnreadFilter, forKey: "showUnreadFilter"); if !showUnreadFilter { unreadOnly = false } }
+        didSet { UserDefaults.standard.set(showUnreadFilter, forKey: "showUnreadFilter"); if !showUnreadFilter { clearFilters() } }
     }
-    /// Only unread emails in the list (the one you're reading stays, so it doesn't vanish as it's read).
+
+    // MARK: Search filters
+
+    /// Who sent the last email in a conversation.
+    enum Direction: String, CaseIterable, Identifiable {
+        case all, received, sent
+        var id: String { rawValue }
+        var title: String { switch self { case .all: "All"; case .received: "Received"; case .sent: "Sent" } }
+    }
     var unreadOnly = false
-    private func showsUnreadOnly(_ thread: MailThread) -> Bool { thread.isUnread || thread.id == selectedID }
+    var attachmentsOnly = false
+    var direction = Direction.all
+    var isFiltering: Bool { unreadOnly || attachmentsOnly || direction != .all }
+
+    func clearFilters() {
+        unreadOnly = false
+        attachmentsOnly = false
+        direction = .all
+    }
+
+    /// Whether a conversation is shown with the filters on (the one you're reading always is, so it doesn't vanish).
+    private func passesFilters(_ thread: MailThread) -> Bool {
+        if thread.id == selectedID { return true }
+        if unreadOnly, !thread.isUnread { return false }
+        if attachmentsOnly, !thread.hasAttachments { return false }
+        switch direction {
+        case .all: return true
+        case .received: return !thread.latest.isFromMe
+        case .sent: return thread.latest.isFromMe
+        }
+    }
 
     // MARK: Search
 
@@ -181,7 +208,7 @@ final class MailStore {
             searchTypedAt = .now
             searchTask?.cancel()
             let query = searchText.trimmingCharacters(in: .whitespaces)
-            guard !query.isEmpty else { searchIDs = nil; isSearching = false; return }
+            guard !query.isEmpty else { searchIDs = nil; isSearching = false; clearFilters(); return }
             searchTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(350))   // wait for a pause in typing
                 guard !Task.isCancelled else { return }
@@ -255,11 +282,12 @@ final class MailStore {
 
     /// The list, as shown: in the inbox Starred comes first, then everything else grouped by day.
     var sections: [Section] {
-        if let results = searchResults {
+        if let all = searchResults {
+            let results = all.filter(passesFilters)
             return results.isEmpty ? [] : [Section(title: results.count == 1 ? "1 result" : "\(results.count) results", threads: results)]
         }
         var result: [Section] = []
-        let starred = unreadOnly ? starredThreads.filter(showsUnreadOnly) : starredThreads
+        let starred = starredThreads
         if mailbox == .inbox, starredOnTop, !starred.isEmpty { result.append(Section(title: "Starred", threads: starred, isStarred: true)) }
         let calendar = Calendar.current
         func group(_ date: Date) -> String {
@@ -268,7 +296,7 @@ final class MailStore {
             if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 { return "This Week" }
             return "Earlier"
         }
-        for thread in threads(in: mailbox) where !unreadOnly || showsUnreadOnly(thread) {
+        for thread in threads(in: mailbox) {
             let title = group(thread.date)
             if let index = result.firstIndex(where: { $0.title == title && !$0.isStarred }) { result[index].threads.append(thread) }
             else { result.append(Section(title: title, threads: [thread])) }
@@ -601,7 +629,7 @@ final class MailStore {
         if box == .drafts { Task { await loadDrafts() } }
         searchText = ""
         showsSearch = false
-        unreadOnly = false
+        clearFilters()
         Task { await refresh() }
     }
 
