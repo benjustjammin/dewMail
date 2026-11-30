@@ -6,20 +6,30 @@ import QuickLook
 struct ThreadView: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
+    /// Beside the list (Mac, open iPhone Duo, iPad): the actions sit above the subject, with a close button.
+    var inPane = false
     @State private var expanded: Set<Message.ID> = []
+
+    private var showsPaneActions: Bool {
+        #if os(macOS)
+        true
+        #else
+        inPane
+        #endif
+    }
 
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    #if os(macOS)
-                    HStack(spacing: 6) {
-                        ConversationActions(thread: thread)
-                        Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
-                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                    if showsPaneActions {
+                        HStack(spacing: 6) {
+                            ConversationActions(thread: thread)
+                            Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                        }
+                        .padding(.bottom, 4)
                     }
-                    .padding(.bottom, 4)
-                    #endif
                     HStack(alignment: .firstTextBaseline) {
                         Text(thread.subject).font(.system(size: 19, weight: .semibold)).tracking(-0.2).textSelection(.enabled)
                         Spacer()
@@ -58,13 +68,13 @@ struct ThreadView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            ToolbarItemGroup(placement: .bottomBar) {
+            if !inPane { ToolbarItemGroup(placement: .bottomBar) {
                 Button { store.archive(thread.id) } label: { Label("Archive", systemImage: "archivebox") }
                 Spacer()
                 Button { store.toggleStar(thread.id) } label: { Label("Star", systemImage: thread.isStarred ? "star.fill" : "star") }
                 Spacer()
                 Button { store.compose(replyingTo: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-            }
+            } }
         }
         #endif
     }
@@ -198,66 +208,106 @@ struct AttachmentChips: View {
     @Environment(MailStore.self) private var store
     let attachments: [MailAttachment]
     @State private var preview: URL?
-    @State private var loading: MailAttachment.ID?
+    @State private var loading: Set<MailAttachment.ID> = []
     @State private var problem: String?
+    @State private var saved: [URL] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             FlowRow(spacing: 6) {
                 ForEach(attachments) { file in
-                    Button { run(file) { preview = $0 } } label: { chip(file) }
-                        .buttonStyle(.plain)
+                    chip(file)
                         .contextMenu {
                             Button("Quick Look", systemImage: "eye") { run(file) { preview = $0 } }
+                            Button("Download to \(store.downloads.name)", systemImage: "arrow.down.circle") { download([file]) }
                             #if os(macOS)
                             Button("Open", systemImage: "arrow.up.forward.app") { run(file) { NSWorkspace.shared.open($0) } }
-                            Button("Save…", systemImage: "square.and.arrow.down") { run(file, then: save) }
+                            Button("Save As…", systemImage: "square.and.arrow.down") { run(file, then: saveAs) }
                             #endif
                         }
                         .help("\(file.name) · \(file.sizeText)")
                 }
             }
-            if let problem { Text(problem).font(.system(size: 11)).foregroundStyle(.orange) }
+            HStack(spacing: 12) {
+                if attachments.count > 1 {
+                    Button { download(attachments) } label: { Label("Download all", systemImage: "arrow.down.circle") }
+                        .buttonStyle(.borderless)
+                }
+                if !saved.isEmpty {
+                    Label("Saved to \(store.downloads.name)", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    #if os(macOS)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(saved) }.buttonStyle(.borderless)
+                    #endif
+                }
+                if let problem { Text(problem).foregroundStyle(.orange).lineLimit(2) }
+            }
+            .font(.system(size: 11))
         }
         .quickLookPreview($preview)
     }
 
+    /// Tap the file to look at it; the arrow downloads it.
     private func chip(_ file: MailAttachment) -> some View {
         HStack(spacing: 7) {
-            if loading == file.id { ProgressView().controlSize(.mini).frame(width: 16) }
-            else { Image(systemName: file.symbol).foregroundStyle(Theme.opened).frame(width: 16) }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(file.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                Text(file.sizeText).font(.system(size: 10)).foregroundStyle(.secondary)
+            Button { run(file) { preview = $0 } } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: file.symbol).foregroundStyle(Theme.opened).frame(width: 16)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(file.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Text(file.sizeText).font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: 170, alignment: .leading)
+                }
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: 170, alignment: .leading)
+            .buttonStyle(.plain)
+            Button { download([file]) } label: {
+                Group {
+                    if loading.contains(file.id) { ProgressView().controlSize(.mini) }
+                    else { Image(systemName: "arrow.down.circle").font(.system(size: 14)).foregroundStyle(.secondary) }
+                }
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Download to \(store.downloads.name)")
         }
-        .padding(.horizontal, 9).padding(.vertical, 6)
+        .padding(.leading, 9).padding(.trailing, 6).padding(.vertical, 6)
         .background(Theme.background, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.primary.opacity(0.07)))
-        .contentShape(Rectangle())
     }
 
     private func run(_ file: MailAttachment, then action: @escaping (URL) -> Void) {
-        loading = file.id
+        loading.insert(file.id)
         problem = nil
         Task {
             do { action(try await store.file(for: file)) } catch { problem = error.localizedDescription }
-            loading = nil
+            loading.remove(file.id)
+        }
+    }
+
+    private func download(_ files: [MailAttachment]) {
+        loading.formUnion(files.map(\.id))
+        problem = nil
+        Task {
+            do { saved = try await store.download(files) } catch {
+                problem = "Couldn't save to \(store.downloads.name): \(error.localizedDescription) Choose another folder in Settings → Downloads."
+            }
+            loading.subtract(files.map(\.id))
         }
     }
 
     #if os(macOS)
-    private func save(_ url: URL) {
+    private func saveAs(_ url: URL) {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = url.lastPathComponent
-        panel.directoryURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        panel.directoryURL = store.downloads.folder
         guard panel.runModal() == .OK, let target = panel.url else { return }
         try? FileManager.default.removeItem(at: target)
-        do { try FileManager.default.copyItem(at: url, to: target) } catch { problem = error.localizedDescription }
+        do { try FileManager.default.copyItem(at: url, to: target); saved = [target] } catch { problem = error.localizedDescription }
     }
     #else
-    private func save(_ url: URL) {}
+    private func saveAs(_ url: URL) {}
     #endif
 }
 

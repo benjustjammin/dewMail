@@ -38,6 +38,8 @@ final class MailStore {
     }
     /// Your signatures (synced through iCloud); Gmail's is imported as the default.
     let signatures = SignatureBook()
+    /// Where downloaded attachments go (Settings → Downloads).
+    let downloads = DownloadLocation()
     var isLoading = false
     var lastSynced: Date?
     var error: String?
@@ -55,6 +57,7 @@ final class MailStore {
 
     init() {
         if isSignedIn {
+            Tracker.requestNotifications()   // asks once; after that it just sets up showing them
             startRefreshing()
         } else {
             threads = SampleMail.threads()
@@ -191,6 +194,22 @@ final class MailStore {
                 try? await Task.sleep(for: .seconds(120))
             }
         }
+        // Opens and clicks come from our own server, so check it more often than Gmail.
+        trackLoop?.cancel()
+        trackLoop = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                await self?.checkTracking()
+            }
+        }
+    }
+
+    @ObservationIgnored private var trackLoop: Task<Void, Never>?
+
+    /// News from the tracking server (also run by iOS in the background now and then).
+    func checkTracking() async {
+        guard isSignedIn else { return }
+        if await tracker.refresh() { applyTracking() }
     }
 
     /// Brings the lists up to date. The first time (or if Gmail's history has expired) it lists the inbox, starred and
@@ -323,6 +342,13 @@ final class MailStore {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
         return url
+    }
+
+    /// Downloads attachments to your download folder. Returns where they were saved.
+    func download(_ attachments: [MailAttachment]) async throws -> [URL] {
+        var files: [URL] = []
+        for attachment in attachments { files.append(try await file(for: attachment)) }
+        return try downloads.save(files)
     }
 
     /// The pictures shown inside an email (`cid:` images), as data: URLs to put in its HTML. Only small ones.

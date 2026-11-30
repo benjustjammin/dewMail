@@ -145,60 +145,79 @@ final class Tracker {
 
     // MARK: News
 
-    /// Fetches opens and clicks since last time, updates the records and notifies where asked. Returns whether
-    /// anything changed.
+    /// Fetches opens and clicks since this device last asked, updates the (shared) records and notifies where asked.
+    /// Each device keeps its own place and its own "already told you" list, so the iPhone notifies even when the Mac
+    /// saw the open first; the records themselves are shared, and the same event is never counted twice.
     @discardableResult
     func refresh() async -> Bool {
         guard !key.isEmpty, !records.isEmpty else { return false }
-        let since = cloud.double(forKey: "trackSince")
+        let local = UserDefaults.standard
+        let firstTime = local.object(forKey: "trackSince") == nil
+        // First check on this device: catch up on history quietly rather than notifying about old opens.
+        let since = firstTime ? 0 : local.double(forKey: "trackSince")
         var request = URLRequest(url: URL(string: "https://\(host)/v1/events?since=\(since)")!)
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let events = json["events"] as? [[String: Any]], !events.isEmpty else { return false }
+              let events = json["events"] as? [[String: Any]] else { return false }
+        local.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")
+        guard !events.isEmpty else { return false }
+        var notified = Set(local.stringArray(forKey: "trackNotified") ?? [])
         let byTrackID = Dictionary(records.map { ($0.value.trackID, $0.key) }, uniquingKeysWith: { a, _ in a })
+        var changed = false
+        let legacy = Set(records.filter { $0.value.tracking.events == nil && $0.value.tracking.status > .sent }.map(\.key))
         for event in events {
-            guard let trackID = event["id"] as? String, let messageID = byTrackID[trackID], var record = records[messageID] else { continue }
+            guard let trackID = event["id"] as? String, let messageID = byTrackID[trackID], var record = records[messageID],
+                  let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") else { continue }
             let at = Date(timeIntervalSince1970: event["at"] as? Double ?? 0)
-            let before = record.tracking.status
-            if let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") {
-                let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                record.tracking.events = Array(((record.tracking.events ?? []) + [TrackEvent(kind: kind, at: at, detail: detail)]).suffix(30))
+            let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            let entry = TrackEvent(kind: kind, at: at, detail: detail)
+            // Another device may already have recorded it.
+            if !(record.tracking.events ?? []).contains(where: { $0.kind == kind && abs($0.at.timeIntervalSince(at)) < 0.01 }) {
+                // Emails tracked before the history existed already have their counts: only fill in the history.
+                let countedAlready = firstTime && legacy.contains(messageID)
+                record.tracking.events = Array(((record.tracking.events ?? []) + [entry]).suffix(30))
+                if !countedAlready { switch kind {
+                case .delivered: record.tracking.status = max(record.tracking.status, .delivered)
+                case .opened:
+                    record.tracking.status = max(record.tracking.status, .opened)
+                    record.tracking.opens += 1
+                    record.tracking.openedAt = min(record.tracking.openedAt ?? at, at)
+                case .clicked:
+                    record.tracking.status = .clicked
+                    record.tracking.clicked = URL(string: detail ?? "")?.lastPathComponent
+                    record.tracking.openedAt = min(record.tracking.openedAt ?? at, at)
+                } }
+                records[messageID] = record
+                changed = true
             }
-            switch event["kind"] as? String {
-            case "delivered": record.tracking.status = max(record.tracking.status, .delivered)
-            case "opened":
-                record.tracking.status = max(record.tracking.status, .opened)
-                record.tracking.opens += 1
-                if record.tracking.openedAt == nil { record.tracking.openedAt = at }
-            case "clicked":
-                record.tracking.status = .clicked
-                record.tracking.clicked = URL(string: event["detail"] as? String ?? "")?.lastPathComponent
-                if record.tracking.openedAt == nil { record.tracking.openedAt = at }
-            default: break
+            // Tell this device once per email for its first open and its first click (recent ones only).
+            let tag = trackID + "." + kind.rawValue
+            if record.notify, kind != .delivered, !firstTime, at > Date().addingTimeInterval(-3600), !notified.contains(tag) {
+                notified.insert(tag)
+                notify(record, kind: kind)
             }
-            if record.notify, before < .opened, record.tracking.status >= .opened { notify(record) }
-            records[messageID] = record
         }
-        cloud.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")
-        save()
-        return true
+        local.set(Array(notified.suffix(2000)), forKey: "trackNotified")
+        if changed { save() }
+        return changed
     }
 
     /// Subjects of tracked emails, for notifications (set by the store as it learns them).
     var subjects: [String: String] = [:]
 
-    private func notify(_ record: Record) {
+    private func notify(_ record: Record, kind: TrackEvent.Kind) {
         let content = UNMutableNotificationContent()
         let subject = records.first { $0.value.trackID == record.trackID }.flatMap { subjects[$0.key] } ?? "your email"
-        content.title = record.tracking.status == .clicked ? "Link clicked" : "Email opened"
-        content.body = "“\(subject)” was just \(record.tracking.status == .clicked ? "clicked" : "opened")."
+        content.title = kind == .clicked ? "Link clicked" : "Email opened"
+        content.body = kind == .clicked ? "Someone clicked a link in “\(subject)”." : "“\(subject)” was just opened."
         content.sound = .default
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID, content: content, trigger: nil))
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID + "." + kind.rawValue, content: content, trigger: nil))
     }
 
     static func requestNotifications() {
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     /// Non-ASCII subjects encoded for the header (RFC 2047).
@@ -213,4 +232,11 @@ final class Tracker {
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)
             .filter { ($0.scheme == "http" || $0.scheme == "https") && seen.insert($0).inserted }
     }
+}
+
+/// Shows Dew Mail's notifications even while the app is in front (otherwise the system keeps them quiet).
+final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = NotificationPresenter()
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
 }

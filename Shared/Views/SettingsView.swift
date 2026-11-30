@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Settings, laid out like Dew's: a sidebar of sections on the Mac (General, Signatures, Privacy, Read Tracking,
 /// Shortcuts), a list of the same pages on iPhone.
@@ -15,6 +16,7 @@ struct SettingsView: View {
         Page(id: "general", title: "General", symbol: "gearshape"),
         Page(id: "appearance", title: "Appearance", symbol: "paintbrush"),
         Page(id: "signatures", title: "Signatures", symbol: "signature"),
+        Page(id: "downloads", title: "Downloads", symbol: "arrow.down.circle"),
         Page(id: "privacy", title: "Privacy", symbol: "hand.raised"),
         Page(id: "tracking", title: "Tracking", symbol: "drop"),
         Page(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
@@ -55,6 +57,7 @@ struct SettingsView: View {
         switch id {
         case "appearance": AppearanceSettings()
         case "signatures": SignaturesSettings()
+        case "downloads": DownloadSettings()
         case "privacy": PrivacySettings()
         case "tracking": TrackingSettings()
         case "shortcuts": ShortcutsSettings()
@@ -198,6 +201,58 @@ private struct SignaturesSettings: View {
       <a href="https://example.com" style="color:#2a6fe8;text-decoration:none">example.com</a>
     </div>
     """
+}
+
+private struct DownloadSettings: View {
+    @Environment(MailStore.self) private var store
+    @State private var picking = false
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Save attachments to") {
+                    HStack(spacing: 6) {
+                        Image(systemName: "folder.fill").foregroundStyle(.secondary)
+                        Text(store.downloads.name)
+                    }
+                }
+                Button("Choose Folder…") { choose() }
+                if !store.downloads.isStandard {
+                    #if os(macOS)
+                    Button("Use Downloads") { store.downloads.reset() }
+                    #else
+                    Button("Use Dew Mail's Folder in Files") { store.downloads.reset() }
+                    #endif
+                }
+            } footer: {
+                #if os(macOS)
+                Text("Where the download arrow on an attachment saves it. Right-click an attachment for Save As… to put one somewhere else.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #else
+                Text("Where the download arrow on an attachment saves it. Dew Mail's folder is in the Files app under On My iPhone › Dew Mail; you can choose an iCloud Drive folder instead.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #endif
+            }
+        }
+        .formStyle(.grouped)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { store.downloads.choose(url) }
+        }
+    }
+
+    private func choose() {
+        #if os(macOS)
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use Folder"
+        panel.directoryURL = store.downloads.folder
+        if panel.runModal() == .OK, let url = panel.url { store.downloads.choose(url) }
+        #else
+        picking = true
+        #endif
+    }
 }
 
 private struct PrivacySettings: View {

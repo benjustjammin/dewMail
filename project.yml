@@ -49,6 +49,9 @@ targets:
         com.apple.security.network.client: true
         # Attachments: files you choose or drop in, and saving ones you receive.
         com.apple.security.files.user-selected.read-write: true
+        # Downloaded attachments: your Downloads folder, or a folder you choose (remembered as a bookmark).
+        com.apple.security.files.downloads.read-write: true
+        com.apple.security.files.bookmarks.app-scope: true
         # Tracked emails and the tracking key, shared between your devices.
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     settings:
@@ -86,6 +89,12 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
         UILaunchScreen: {}
+        # Downloaded attachments show in Files, under On My iPhone › Dew Mail.
+        UIFileSharingEnabled: true
+        # Checks for opens and clicks now and then while Dew Mail is closed.
+        UIBackgroundModes: [fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.automate.dewmail.refresh]
+        LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
     entitlements:
