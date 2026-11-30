@@ -102,18 +102,21 @@ extension MailWindow {
         guard !EventMonitors.installed else { return }
         EventMonitors.installed = true
         let store = self.store
+        // Monitors run on the main thread; only a yes/no ("handled it, swallow the event") crosses back, not the event.
         NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            MainActor.assumeIsolated { EventMonitors.scroll(event, store: store) }
+            let handled = MainActor.assumeIsolated { EventMonitors.scroll(event, store: store) }
+            return handled ? nil : event
         }
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            MainActor.assumeIsolated {
+            let handled = MainActor.assumeIsolated { () -> Bool in
                 guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
                       store.draft == nil, store.selectedID != nil,
                       let window = event.window, window.attachedSheet == nil, window.sheetParent == nil,
-                      !(window.firstResponder is NSTextView) else { return event }   // typing: Esc is the field's
+                      !(window.firstResponder is NSTextView) else { return false }   // typing: Esc is the field's
                 withAnimation(.snappy(duration: 0.2)) { store.selectedID = nil }
-                return nil
+                return true
             }
+            return handled ? nil : event
         }
     }
 }
@@ -126,21 +129,22 @@ private enum EventMonitors {
     static var sideways: Bool?
     static var total: CGFloat = 0
 
-    static func scroll(_ event: NSEvent, store: MailStore) -> NSEvent? {
-        guard event.hasPreciseScrollingDeltas else { return event }   // a mouse wheel just scrolls
+    /// Whether the event was a swipe on an email (and is used up).
+    static func scroll(_ event: NSEvent, store: MailStore) -> Bool {
+        guard event.hasPreciseScrollingDeltas else { return false }   // a mouse wheel just scrolls
         if event.phase == .began {
             row = store.hoveredID
             sideways = nil
             total = 0
         }
-        if !event.momentumPhase.isEmpty { return sideways == true ? nil : event }   // the coast after a swipe
-        guard let row else { return event }
+        if !event.momentumPhase.isEmpty { return sideways == true }   // the coast after a swipe
+        guard let row else { return false }
         if sideways == nil, event.phase == .changed || event.phase == .began {
             if abs(event.scrollingDeltaX) + abs(event.scrollingDeltaY) > 2 {
                 sideways = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) * 1.3
             }
         }
-        guard sideways == true else { return event }
+        guard sideways == true else { return false }
         // Natural scrolling: the row follows your fingers.
         total += event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1)
         if event.phase == .ended || event.phase == .cancelled {
@@ -149,7 +153,7 @@ private enum EventMonitors {
         } else {
             store.swipe(row, by: total)
         }
-        return nil
+        return true
     }
 }
 
