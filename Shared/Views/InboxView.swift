@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// The inbox: a blend of Newton (centred tabs, ring avatars, slim rows, conversations opening underneath) and Orvia
+/// The inbox: a blend of Newton (centred tabs, ring avatars, slim rows) and Orvia
 /// (the title with a one-line summary, soft cards on a warm background, a black Compose). Grouped by day, with
 /// Starred first if you like (Settings). Sent mail shows Dew's read status, a drop.
 struct InboxView: View {
     @Environment(MailStore.self) private var store
-    /// iPhone: tapping a row opens the conversation full screen instead of expanding it underneath.
+    /// iPhone: tapping a row opens the conversation full screen. Mac: it opens in the pane beside the list.
     var onOpen: ((MailThread) -> Void)?
 
     var body: some View {
@@ -24,14 +24,11 @@ struct InboxView: View {
                             .padding(.leading, 4)
                             VStack(spacing: 0) {
                                 ForEach(Array(section.threads.enumerated()), id: \.element.id) { index, thread in
-                                    let open = onOpen == nil && store.selectedID == thread.id
-                                    InboxRow(thread: thread, isOpen: open)
+                                    InboxRow(thread: thread, isOpen: onOpen == nil && store.selectedID == thread.id)
                                         .id(thread.id)
                                         .onTapGesture {
-                                            if let onOpen { onOpen(thread) }
-                                            else { withAnimation(.snappy(duration: 0.22)) { store.toggleOpen(thread) } }
+                                            if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
                                         }
-                                    if open { ConversationInline(thread: thread).transition(.opacity) }
                                     if index < section.threads.count - 1 { Divider().padding(.leading, 56) }
                                 }
                             }
@@ -52,7 +49,7 @@ struct InboxView: View {
                 .frame(maxWidth: 980)
                 .frame(maxWidth: .infinity)
             }
-            .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id, anchor: .top) } } }
+            .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
         }
         .background(Theme.background)
     }
@@ -136,22 +133,22 @@ struct InboxRow: View {
                             .padding(.horizontal, 5).frame(minHeight: 16).background(.quaternary.opacity(0.7), in: Capsule())
                     }
                     Spacer(minLength: 8)
-                    if hovering || thread.isStarred {
-                        Button { store.toggleStar(thread.id) } label: {
-                            Image(systemName: thread.isStarred ? "star.fill" : "star")
-                                .foregroundStyle(thread.isStarred ? Color.orange : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 11.5))
-                        .help(thread.isStarred ? "Unstar (S)" : "Star (S)")
-                    }
                     Text(thread.date.listTime).font(.system(size: 11.5)).foregroundStyle(.secondary).monospacedDigit()
+                    // Always the same slot at the end of the row, so stars line up whatever the time says.
+                    Button { store.toggleStar(thread.id) } label: {
+                        Image(systemName: thread.isStarred ? "star.fill" : "star")
+                            .foregroundStyle(thread.isStarred ? Color.orange : Color.secondary)
+                            .opacity(hovering || thread.isStarred ? 1 : 0)
+                            .frame(width: 14)
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11.5))
+                    .help(thread.isStarred ? "Unstar (S)" : "Star (S)")
                 }
                 HStack(spacing: 5) {
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }
-                    (Text(thread.subject).foregroundStyle(.primary)
-                        + Text(isOpen ? "" : "  " + thread.snippet).foregroundStyle(.secondary))
-                        .font(.system(size: 12.5, weight: isOpen ? .medium : .regular))
+                    (Text(thread.subject).foregroundStyle(.primary) + Text("  " + thread.snippet).foregroundStyle(.secondary))
+                        .font(.system(size: 12.5))
                         .lineLimit(1)
                 }
             }
@@ -168,36 +165,6 @@ struct InboxRow: View {
             Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
             Button("Archive", systemImage: "archivebox") { store.archive(thread.id) }
         }
-    }
-}
-
-/// Newton's conversation, opened underneath its row: older messages as one-line headers (click to expand), the
-/// newest open, and the actions with their keys.
-struct ConversationInline: View {
-    @Environment(MailStore.self) private var store
-    let thread: MailThread
-    @State private var expanded: Set<Message.ID> = []
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(thread.messages) { message in
-                let open = message.id == thread.latest.id || expanded.contains(message.id)
-                MessageView(message: message, open: open)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        guard message.id != thread.latest.id else { return }
-                        withAnimation(.snappy(duration: 0.18)) { if open { expanded.remove(message.id) } else { expanded.insert(message.id) } }
-                    }
-                if message.id != thread.latest.id { Divider().opacity(0.5) }
-            }
-            if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
-            ConversationActions(thread: thread).padding(.top, 6)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Theme.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .padding(.horizontal, 10)
-        .padding(.bottom, 8)
     }
 }
 

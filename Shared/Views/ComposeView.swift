@@ -15,6 +15,7 @@ struct ComposeView: View {
     @State private var notify = true
     @State private var sending = false
     @State private var problem: String?
+    @State private var signatureID: Signature.ID?
     @FocusState private var bodyFocused: Bool
 
     var body: some View {
@@ -40,8 +41,11 @@ struct ComposeView: View {
                     .scrollContentBackground(.hidden)
                     .focused($bodyFocused)
                     .frame(minHeight: 160)
-                if let signature = store.signature {
-                    HTMLMessage(html: signature).opacity(0.75).padding(.leading, 5).padding(.top, 6)
+                if !store.signatures.all.isEmpty {
+                    signaturePicker.padding(.leading, 5).padding(.top, 6)
+                }
+                if let signature {
+                    HTMLMessage(html: signature.html).opacity(0.75).padding(.leading, 5).padding(.top, 4)
                 }
                 if let reply {
                     Text("On \(reply.latest.date.formatted(date: .abbreviated, time: .shortened)), \(reply.latest.from.displayName) wrote: …")
@@ -83,7 +87,7 @@ struct ComposeView: View {
                     sending = true
                     problem = nil
                     Task {
-                        problem = await store.send(to: people, subject: subject, body: text, track: track, notify: notify)
+                        problem = await store.send(to: people, subject: subject, body: text, signature: signature?.html, track: track, notify: notify)
                         sending = false
                         if problem == nil { dismiss() }
                     }
@@ -113,12 +117,37 @@ struct ComposeView: View {
         #endif
         .onAppear {
             track = trackByDefault
+            signatureID = store.signatures.defaultID
             if let reply {
                 to = reply.correspondent.email
                 subject = reply.subject.lowercased().hasPrefix("re:") ? reply.subject : "Re: " + reply.subject
                 bodyFocused = true
             }
         }
+    }
+
+    private var signature: Signature? { store.signatures.all.first { $0.id == signatureID } }
+
+    /// Which signature this email ends with (your default to start with).
+    private var signaturePicker: some View {
+        Menu {
+            Picker("Signature", selection: $signatureID) {
+                Text("No signature").tag(Signature.ID?.none)
+                ForEach(store.signatures.all) { Text($0.name).tag(Signature.ID?.some($0.id)) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: "signature")
+                Text(signature?.name ?? "No signature")
+                Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+            }
+            .font(.system(size: 11)).foregroundStyle(.secondary)
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
     }
 
     private func field(_ label: String, text: Binding<String>, prompt: String) -> some View {

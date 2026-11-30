@@ -22,8 +22,8 @@ final class MailStore {
             if sentInInbox { Task { await refresh() } }   // lists Sent if it hasn't been yet
         }
     }
-    /// Your Gmail signature (HTML), added to what you send.
-    var signature: String?
+    /// Your signatures (synced through iCloud); Gmail's is imported as the default.
+    let signatures = SignatureBook()
     var isLoading = false
     var lastSynced: Date?
     var error: String?
@@ -49,7 +49,7 @@ final class MailStore {
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone() }
+            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load() }
         }
     }
 
@@ -228,7 +228,7 @@ final class MailStore {
         try await list(.starred)
         if sentInInbox { try await list(.sent) }
         historyID = marker
-        signature = try? await gmail.signature()
+        signatures.importFromGmail(try? await gmail.signature())
         status = nil
     }
 
@@ -352,7 +352,13 @@ final class MailStore {
     }
 
     /// Sends, with tracking if Track was on. Returns an error to show, or nil when it went.
-    func send(to: [Person], subject: String, body: String, track: Bool, notify: Bool) async -> String? {
+    /// Settings → Import from Gmail: refreshes the imported copy of your Gmail signature.
+    func importGmailSignature() async {
+        guard isSignedIn else { return }
+        do { signatures.importFromGmail(try await gmail.signature(), force: true) } catch { self.error = error.localizedDescription }
+    }
+
+    func send(to: [Person], subject: String, body: String, signature: String?, track: Bool, notify: Bool) async -> String? {
         let reply = replyingTo
         guard isSignedIn else {
             // Sample mode: just add it.
@@ -372,7 +378,6 @@ final class MailStore {
                 trackID = GoogleAuth.randomString(16)
                 try await tracker.register(trackID!, links: links)
             }
-            if signature == nil { signature = try? await gmail.signature() }
             let quote = reply.map { thread in
                 Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
             }

@@ -7,18 +7,18 @@ struct DewMailApp: App {
     var body: some Scene {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
-                .frame(minWidth: 720, minHeight: 520)
+                .frame(minWidth: 820, minHeight: 520)
         }
         .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1100, height: 780)
+        .defaultSize(width: 1280, height: 800)
         .commands { MailCommands(store: store) }
 
         Settings { SettingsView().environment(store) }
     }
 }
 
-/// One column, like Newton: a slim top bar (window buttons, the mailbox tabs centred, actions on the right) and the
-/// inbox, where conversations open underneath their row.
+/// A slim top bar (window buttons, the mailbox tabs centred, actions on the right), the inbox, and the open
+/// conversation in a pane beside it.
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
 
@@ -43,7 +43,19 @@ struct MailWindow: View {
             .padding(.leading, 80)   // clear of the window buttons
             .padding(.trailing, 14)
             .frame(height: 46)
-            InboxView()
+            GeometryReader { window in
+                HStack(spacing: 0) {
+                    InboxView()
+                    if let thread = store.selected {
+                        Divider()
+                        ThreadView(thread: thread)
+                            .id(thread.id)   // each conversation starts folded and scrolled to the top
+                            .frame(width: min(max(window.size.width * 0.5, 440), window.size.width - 360))
+                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
+                }
+                .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
+            }
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
@@ -54,7 +66,7 @@ struct MailWindow: View {
     }
 }
 
-/// Keys: J/K next/previous (opening each underneath), E archive, S star, R reply, C compose, Esc closes.
+/// Keys: J/K next/previous (opening each beside the list), E archive, S star, R reply, C compose, Esc closes.
 struct MailCommands: Commands {
     let store: MailStore
 

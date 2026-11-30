@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// iPhone: a conversation full screen, Newton-style (older messages fold to a line; the newest is open).
+/// A conversation, Newton-style (older messages fold to a line; the newest is open): full screen on iPhone, in the
+/// pane beside the list on the Mac, with the actions and their keys under the subject.
 struct ThreadView: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
@@ -13,7 +14,14 @@ struct ThreadView: View {
                     Text(thread.subject).font(.system(size: 19, weight: .semibold)).textSelection(.enabled)
                     Spacer()
                     if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange) }
+                    #if os(macOS)
+                    Button { store.selectedID = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                    #endif
                 }
+                #if os(macOS)
+                ConversationActions(thread: thread)
+                #endif
                 VStack(spacing: 0) {
                     ForEach(thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
