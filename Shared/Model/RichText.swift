@@ -1,0 +1,281 @@
+import Foundation
+#if os(macOS)
+import AppKit
+typealias PlatformFont = NSFont
+#else
+import UIKit
+typealias PlatformFont = UIFont
+#endif
+
+/// Formatting for what you write: bold, italic, underline, links, and bulleted or numbered lists, and turning it into
+/// the HTML that's sent. Lists are kept as visible markers at the start of a line ("• ", "1. "), which every text view
+/// shows the same way and which become proper <ul>/<ol> lists in the email.
+enum RichText {
+    static let fontSize: CGFloat = {
+        #if os(macOS)
+        13.5
+        #else
+        16
+        #endif
+    }()
+
+    static var baseFont: PlatformFont { .systemFont(ofSize: fontSize) }
+
+    /// What new text starts with (no colour is stored, so it follows light and dark mode and isn't sent).
+    static var baseAttributes: [NSAttributedString.Key: Any] {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = 3
+        #if os(macOS)
+        return [.font: baseFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: style]
+        #else
+        return [.font: baseFont, .foregroundColor: UIColor.label, .paragraphStyle: style]
+        #endif
+    }
+
+    // MARK: Fonts
+
+    static func isBold(_ font: PlatformFont?) -> Bool {
+        #if os(macOS)
+        font?.fontDescriptor.symbolicTraits.contains(.bold) ?? false
+        #else
+        font?.fontDescriptor.symbolicTraits.contains(.traitBold) ?? false
+        #endif
+    }
+
+    static func isItalic(_ font: PlatformFont?) -> Bool {
+        #if os(macOS)
+        font?.fontDescriptor.symbolicTraits.contains(.italic) ?? false
+        #else
+        font?.fontDescriptor.symbolicTraits.contains(.traitItalic) ?? false
+        #endif
+    }
+
+    static func font(_ font: PlatformFont?, bold: Bool? = nil, italic: Bool? = nil) -> PlatformFont {
+        let font = font ?? baseFont
+        #if os(macOS)
+        var traits = font.fontDescriptor.symbolicTraits
+        if let bold { if bold { traits.insert(.bold) } else { traits.remove(.bold) } }
+        if let italic { if italic { traits.insert(.italic) } else { traits.remove(.italic) } }
+        return NSFont(descriptor: font.fontDescriptor.withSymbolicTraits(traits), size: font.pointSize) ?? font
+        #else
+        var traits = font.fontDescriptor.symbolicTraits
+        if let bold { if bold { traits.insert(.traitBold) } else { traits.remove(.traitBold) } }
+        if let italic { if italic { traits.insert(.traitItalic) } else { traits.remove(.traitItalic) } }
+        guard let descriptor = font.fontDescriptor.withSymbolicTraits(traits) else { return font }
+        return UIFont(descriptor: descriptor, size: font.pointSize)
+        #endif
+    }
+
+    // MARK: Editing (on the text view's storage)
+
+    enum Style { case bold, italic, underline }
+
+    /// Whether the whole range has a style (so the button turns it off), or the typing attributes do if nothing's selected.
+    static func has(_ style: Style, in text: NSAttributedString, range: NSRange, typing: [NSAttributedString.Key: Any]) -> Bool {
+        func check(_ attributes: [NSAttributedString.Key: Any]) -> Bool {
+            switch style {
+            case .bold: isBold(attributes[.font] as? PlatformFont)
+            case .italic: isItalic(attributes[.font] as? PlatformFont)
+            case .underline: (attributes[.underlineStyle] as? Int ?? 0) != 0
+            }
+        }
+        guard range.length > 0 else { return check(typing) }
+        var all = true
+        text.enumerateAttributes(in: range) { attributes, _, stop in
+            if !check(attributes) { all = false; stop.pointee = true }
+        }
+        return all
+    }
+
+    /// Turns a style on or off across a range.
+    static func set(_ style: Style, on: Bool, in storage: NSMutableAttributedString, range: NSRange) {
+        guard range.length > 0 else { return }
+        storage.beginEditing()
+        switch style {
+        case .underline:
+            if on { storage.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: range) }
+            else { storage.removeAttribute(.underlineStyle, range: range) }
+        case .bold, .italic:
+            storage.enumerateAttribute(.font, in: range) { value, part, _ in
+                let font = font(value as? PlatformFont, bold: style == .bold ? on : nil, italic: style == .italic ? on : nil)
+                storage.addAttribute(.font, value: font, range: part)
+            }
+        }
+        storage.endEditing()
+    }
+
+    static func set(_ style: Style, on: Bool, typing: inout [NSAttributedString.Key: Any]) {
+        switch style {
+        case .underline: typing[.underlineStyle] = on ? NSUnderlineStyle.single.rawValue : nil
+        case .bold, .italic:
+            typing[.font] = font(typing[.font] as? PlatformFont, bold: style == .bold ? on : nil, italic: style == .italic ? on : nil)
+        }
+    }
+
+    /// Back to plain text (keeps the words and the list markers).
+    static func clear(in storage: NSMutableAttributedString, range: NSRange) {
+        guard range.length > 0 else { return }
+        storage.beginEditing()
+        storage.setAttributes(baseAttributes, range: range)
+        storage.endEditing()
+    }
+
+    // MARK: Lists
+
+    enum ListKind { case bullet, number }
+    static let bullet = "• "
+    private static let numbered = try! NSRegularExpression(pattern: #"^\d{1,3}\. "#)
+
+    /// The list marker a line starts with, if any.
+    static func marker(of line: String) -> (kind: ListKind, length: Int)? {
+        if line.hasPrefix(bullet) { return (.bullet, (bullet as NSString).length) }
+        if let match = numbered.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
+            return (.number, match.range.length)
+        }
+        return nil
+    }
+
+    /// Makes the selected lines a list, or plain lines again if they already are that kind of list.
+    /// Returns the new selection.
+    static func toggleList(_ kind: ListKind, in storage: NSMutableAttributedString, selection: NSRange) -> NSRange {
+        let string = storage.string as NSString
+        let lines = string.paragraphRange(for: selection)
+        var paragraphs: [NSRange] = []
+        string.enumerateSubstrings(in: lines, options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in paragraphs.append(range) }
+        if paragraphs.isEmpty { paragraphs = [NSRange(location: lines.location, length: 0)] }
+        let removing = paragraphs.allSatisfy { marker(of: string.substring(with: $0))?.kind == kind }
+        storage.beginEditing()
+        var shift = 0
+        for (index, original) in paragraphs.enumerated() {
+            let range = NSRange(location: original.location + shift, length: original.length)
+            let line = (storage.string as NSString).substring(with: range)
+            let existing = marker(of: line)
+            if let existing {
+                storage.deleteCharacters(in: NSRange(location: range.location, length: existing.length))
+                shift -= existing.length
+            }
+            if !removing {
+                let text = kind == .bullet ? bullet : "\(index + 1). "
+                storage.insert(NSAttributedString(string: text, attributes: baseAttributes), at: range.location)   // markers stay plain
+                shift += (text as NSString).length
+            }
+        }
+        storage.endEditing()
+        let end = paragraphs.last.map { $0.location + $0.length + shift } ?? selection.location
+        return NSRange(location: min(end, storage.length), length: 0)
+    }
+
+    /// Return inside a list: the next item gets the next marker; Return on an empty item ends the list. Returns the
+    /// text to insert and how many characters before the cursor to remove first, or nil for an ordinary new line.
+    static func newline(in string: String, at location: Int) -> (remove: Int, insert: String)? {
+        let text = string as NSString
+        let line = text.substring(with: text.paragraphRange(for: NSRange(location: location, length: 0)))
+            .trimmingCharacters(in: .newlines)
+        guard let current = marker(of: line) else { return nil }
+        if (line as NSString).length <= current.length { return (current.length, "") }   // empty item: end the list
+        switch current.kind {
+        case .bullet: return (0, "\n" + bullet)
+        case .number:
+            let number = Int(line.prefix { $0.isNumber }) ?? 0
+            return (0, "\n\(number + 1). ")
+        }
+    }
+
+    // MARK: Sending
+
+    /// The plain-text copy: the words, with each added link's address after it.
+    static func plain(_ text: NSAttributedString) -> String {
+        var out = ""
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            let words = (text.string as NSString).substring(with: range)
+            out += words
+            if let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)), url.absoluteString != words {
+                out += " <\(url.absoluteString.replacingOccurrences(of: "mailto:", with: ""))>"
+            }
+        }
+        return out
+    }
+
+    /// The links you added (and web addresses you typed), in order, once each: what read tracking routes.
+    static func links(in text: NSAttributedString) -> [URL] {
+        var seen = Set<URL>()
+        var found: [URL] = []
+        text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:))
+            if let url, url.scheme == "http" || url.scheme == "https", seen.insert(url).inserted { found.append(url) }
+        }
+        for url in Tracker.links(in: text.string) where seen.insert(url).inserted { found.append(url) }
+        return found
+    }
+
+    /// The email's HTML, Gmail-style: a <div> per line, lists as <ul>/<ol>, and <b>, <i>, <u>, <a> for formatting.
+    /// Web addresses typed without a link become links. `link` maps each address to where it should point (tracking).
+    static func html(_ text: NSAttributedString, link: @escaping (URL) -> String = { $0.absoluteString }) -> String {
+        let string = text.string as NSString
+        var out = ""
+        var openList: ListKind?
+        func closeList() {
+            if let list = openList { out += list == .bullet ? "</ul>" : "</ol>" }
+            openList = nil
+        }
+        string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: .byParagraphs) { line, range, _, _ in
+            let line = line ?? ""
+            if let marker = marker(of: line) {
+                if openList != marker.kind {
+                    closeList()
+                    out += marker.kind == .bullet ? "<ul style=\"margin:4px 0;padding-left:22px\">" : "<ol style=\"margin:4px 0;padding-left:22px\">"
+                    openList = marker.kind
+                }
+                let content = NSRange(location: range.location + marker.length, length: range.length - marker.length)
+                out += "<li>" + inline(text.attributedSubstring(from: content), link: link) + "</li>"
+            } else {
+                closeList()
+                out += range.length == 0 ? "<div><br></div>" : "<div>" + inline(text.attributedSubstring(from: range), link: link) + "</div>"
+            }
+        }
+        // A trailing empty line isn't reported as a paragraph.
+        if string.length > 0, string.hasSuffix("\n") { closeList(); out += "<div><br></div>" }
+        closeList()
+        return out
+    }
+
+    private static func inline(_ text: NSAttributedString, link: (URL) -> String) -> String {
+        var out = ""
+        text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
+            let words = (text.string as NSString).substring(with: range)
+            var piece: String
+            let url = (attributes[.link] as? URL) ?? (attributes[.link] as? String).flatMap(URL.init(string:))
+            if let url {
+                piece = "<a href=\"\(escape(link(url)))\">\(escape(words))</a>"
+            } else {
+                piece = autolink(words, link: link)
+            }
+            let font = attributes[.font] as? PlatformFont
+            if (attributes[.underlineStyle] as? Int ?? 0) != 0 { piece = "<u>\(piece)</u>" }
+            if isItalic(font) { piece = "<i>\(piece)</i>" }
+            if isBold(font) { piece = "<b>\(piece)</b>" }
+            out += piece
+        }
+        return out
+    }
+
+    /// Escapes text, turning any web addresses in it into links (matched where they sit, so "example.com/a" works
+    /// as well as "https://…").
+    private static func autolink(_ words: String, link: (URL) -> String) -> String {
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return escape(words) }
+        let text = words as NSString
+        var out = "", last = 0
+        for match in detector.matches(in: words, range: NSRange(location: 0, length: text.length)) {
+            guard let url = match.url, url.scheme == "http" || url.scheme == "https" else { continue }
+            out += escape(text.substring(with: NSRange(location: last, length: match.range.location - last)))
+            out += "<a href=\"\(escape(link(url)))\">\(escape(text.substring(with: match.range)))</a>"
+            last = match.range.location + match.range.length
+        }
+        return out + escape(text.substring(from: last))
+    }
+
+    static func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
+    }
+}

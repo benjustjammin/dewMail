@@ -60,7 +60,8 @@ final class Tracker {
     /// The email to send, as RFC 822: always HTML (your text as paragraphs, your Gmail signature, the quoted email on
     /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
     func compose(from: Person, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
-                 inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = []) -> Data {
+                 inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = [],
+                 richBody: NSAttributedString? = nil) -> Data {
         let sender = from.name.isEmpty ? from.email : "\(Self.encodeHeader(from.name)) <\(from.email)>"
         var lines = ["From: \(sender)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
@@ -68,7 +69,16 @@ final class Tracker {
 
         var plainText = body
         if let signature { plainText += "\n\n-- \n" + GmailAPI.stripHTML(signature) }
-        var htmlText = htmlBody(body, trackID: trackID, links: links)
+        var htmlText: String
+        if let richBody {
+            // Formatted: links (added or typed) point through the server when tracked.
+            htmlText = RichText.html(richBody) { url in
+                guard let trackID, let index = links.firstIndex(of: url) else { return url.absoluteString }
+                return "https://\(self.host)/c/\(trackID)/\(index)"
+            }
+        } else {
+            htmlText = htmlBody(body, trackID: trackID, links: links)
+        }
         if let signature { htmlText += "<div class=\"gmail_signature\" style=\"margin-top:14px\">\(signature)</div>" }
         if let quote {
             let when = quote.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute())
@@ -226,7 +236,7 @@ final class Tracker {
     }
 
     /// The web links in what you wrote, in order, once each.
-    static func links(in text: String) -> [URL] {
+    nonisolated static func links(in text: String) -> [URL] {
         guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return [] }
         var seen = Set<URL>()
         return detector.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap(\.url)

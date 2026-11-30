@@ -14,6 +14,7 @@ struct ComposeView: View {
     @State private var problem: String?
     @State private var attaching = false
     @State private var dropping = false
+    @State private var formatting = RichTextController()
     @FocusState private var focus: Field?
     private enum Field { case to, subject }
 
@@ -46,7 +47,8 @@ struct ComposeView: View {
             // The words get the room; the signature is a short preview underneath (it can be long: contact details,
             // banners), and the header, fields and Send bar never move.
             VStack(alignment: .leading, spacing: 0) {
-                MailTextEditor(text: draft.text, focusOnAppear: reply != nil)
+                FormatBar(controller: formatting).padding(.bottom, 4)
+                MailTextEditor(text: draft.body, controller: formatting, focusOnAppear: reply != nil)
                     .frame(minHeight: inline ? 90 : 150, maxHeight: inline ? 220 : .infinity)
                 if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
                 Divider().opacity(0.6).padding(.top, 8)
@@ -76,7 +78,7 @@ struct ComposeView: View {
             }
             .padding(inline ? 10 : 0)
             .padding(.horizontal, inline ? 0 : 2)
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(maxHeight: inline ? nil : .infinity, alignment: .top)   // the inline reply stays compact
             .background(inline ? Theme.background.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(dropping ? 0.6 : 0), lineWidth: 2))
 
@@ -108,6 +110,7 @@ struct ComposeView: View {
             }
             return true
         }
+        .modifier(LinkPrompt(controller: formatting))
         .onAppear { if reply == nil, store.draft?.to.isEmpty ?? true { focus = .to } }
     }
 
@@ -307,75 +310,3 @@ struct ComposeView: View {
         dismiss()
     }
 }
-
-/// The body editor with the Mac's spelling and grammar checks, autocorrect and text replacements switched on (and
-/// iOS's own autocorrect and suggestions).
-#if os(macOS)
-struct MailTextEditor: NSViewRepresentable {
-    @Binding var text: String
-    var focusOnAppear = false
-
-    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        let view = scroll.documentView as! NSTextView
-        view.delegate = context.coordinator
-        view.isRichText = false
-        view.allowsUndo = true
-        view.drawsBackground = false
-        view.font = .systemFont(ofSize: 13.5)
-        view.textColor = .labelColor
-        view.textContainerInset = NSSize(width: 0, height: 4)
-        let style = NSMutableParagraphStyle()
-        style.lineSpacing = 3
-        view.defaultParagraphStyle = style
-        view.typingAttributes[.paragraphStyle] = style
-        view.isContinuousSpellCheckingEnabled = true
-        view.isGrammarCheckingEnabled = true
-        view.isAutomaticSpellingCorrectionEnabled = true
-        view.isAutomaticTextReplacementEnabled = true
-        view.isAutomaticQuoteSubstitutionEnabled = true
-        view.isAutomaticDashSubstitutionEnabled = true
-        view.isAutomaticLinkDetectionEnabled = false
-        view.isAutomaticTextCompletionEnabled = true
-        view.string = text
-        if focusOnAppear { DispatchQueue.main.async { view.window?.makeFirstResponder(view) } }
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        let view = scroll.documentView as! NSTextView
-        if view.string != text { view.string = text }
-    }
-
-    final class Coordinator: NSObject, NSTextViewDelegate {
-        var text: Binding<String>
-        init(text: Binding<String>) { self.text = text }
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            text.wrappedValue = view.string
-        }
-    }
-}
-#else
-struct MailTextEditor: View {
-    @Binding var text: String
-    var focusOnAppear = false
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        TextEditor(text: $text)
-            .font(.system(size: 15))
-            .lineSpacing(3)
-            .scrollContentBackground(.hidden)
-            .autocorrectionDisabled(false)
-            .textInputAutocapitalization(.sentences)
-            .focused($focused)
-            .onAppear { if focusOnAppear { focused = true } }
-    }
-}
-#endif

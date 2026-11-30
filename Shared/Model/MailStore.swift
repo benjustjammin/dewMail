@@ -499,7 +499,7 @@ final class MailStore {
     func send(_ draft: Draft) async -> String? {
         let reply = draft.replyTo
         let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
-        let subject = draft.subject, body = draft.text, track = draft.track, notify = draft.notify
+        let subject = draft.subject, body = RichText.plain(draft.body), track = draft.track, notify = draft.notify
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
         let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
         guard isSignedIn else {
@@ -514,7 +514,7 @@ final class MailStore {
         }
         do {
             var trackID: String?
-            let links = Tracker.links(in: body)
+            let links = RichText.links(in: draft.body)
             if track {
                 guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
                 trackID = GoogleAuth.randomString(16)
@@ -524,7 +524,8 @@ final class MailStore {
                 Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
             }
             let raw = tracker.compose(from: from, to: to, subject: subject, body: body, signature: signature, quote: quote,
-                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links, attachments: draft.attachments)
+                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links, attachments: draft.attachments,
+                                      richBody: draft.body)
             guard raw.count < 34_000_000 else { throw DraftError.tooBig }
             let sent = try await gmail.send(raw: raw, threadID: reply?.id)
             if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
@@ -574,7 +575,9 @@ struct Draft {
     var replyTo: MailThread?
     var to = ""
     var subject = ""
-    var text = ""
+    /// What you've written, with its formatting (bold, italic, underline, links, lists).
+    var body = NSAttributedString()
+    var text: String { body.string }
     var from: Alias.ID?
     var signatureID: Signature.ID?
     var track = false
