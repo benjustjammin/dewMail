@@ -68,7 +68,8 @@ struct PhoneMail: View {
                 if isDuo {
                     let leading = safe.leading > safe.trailing
                     let strip = leading ? safe.leading : safe.trailing
-                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil) {
+                    // Folded, the column is too short for both capsules: the mailboxes go to a bar at the bottom.
+                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil, showsMailboxes: wide) {
                         path = []
                         store.selectedID = nil
                     }
@@ -150,16 +151,15 @@ private struct NarrowMail: View {
             ))
             .modifier(TabsInset(show: false, spacer: isDuo ? 22 : 6))
             // iPhone: the mailboxes in a floating bar at the bottom, with Compose beside it (the Duo has its column).
+            // The folded Duo has the bar too (its side column only has room for the actions), without Compose.
             .safeAreaInset(edge: .bottom) {
-                if !isDuo {
-                    HStack(alignment: .center) {
-                        MailboxBar()
-                        Spacer(minLength: 12)
-                        ComposeButton(compact: true).shadow(color: .black.opacity(0.2), radius: 8, y: 3)
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 4)
+                HStack(alignment: .center) {
+                    MailboxBar()
+                    Spacer(minLength: 12)
+                    if !isDuo { ComposeButton(compact: true).shadow(color: .black.opacity(0.2), radius: 8, y: 3) }
                 }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 4)
             }
             .refreshable { await store.refresh() }
             .toolbar(.hidden, for: .navigationBar)
@@ -219,6 +219,8 @@ private struct WideMail: View {
 private struct DuoColumn: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread?
+    /// The open Duo has room for the mailboxes here; folded, they're in a bar at the bottom of the screen.
+    var showsMailboxes = true
     let back: () -> Void
 
     var body: some View {
@@ -237,7 +239,7 @@ private struct DuoColumn: View {
                     control("Delete", "trash", tint: .red) { store.delete(thread.id) }
                 }
             } else {
-                capsule {
+                if showsMailboxes { capsule {
                     ForEach(Mailbox.allCases) { box in
                         let selected = store.mailbox == box
                         Button { store.show(box) } label: {
@@ -260,7 +262,7 @@ private struct DuoColumn: View {
                         .accessibilityLabel(box.title)
                         .accessibilityAddTraits(selected ? .isSelected : [])
                     }
-                }
+                } }
                 capsule {
                     control("Compose", "square.and.pencil") { store.compose() }
                     control("Search", "magnifyingglass") { withAnimation(.snappy(duration: 0.2)) { store.showsSearch.toggle() } }
