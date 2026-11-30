@@ -735,7 +735,8 @@ struct ShortcutsList: View {
         ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Search", "⌘K"), ("Refresh", "⇧⌘R")]),
         ("On the email under the pointer, or the open one", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"),
                                                              ("Mark as unread", "U"), ("Delete (to Gmail's Bin)", "⌫")]),
-        ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Bold, italic, underline", "⌘B ⌘I ⌘U"), ("Add link", "⌘K"),
+        ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Bold, italic, underline", "⌘B ⌘I ⌘U"), ("Bulleted list", "⇧⌘8"), ("Numbered list", "⇧⌘7"),
+                     ("Add link", "⌘K"), ("Clear formatting", "⌘\\"),
                      ("Close (keeps the draft)", "Esc")]),
     ]
 

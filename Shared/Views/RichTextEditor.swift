@@ -191,11 +191,11 @@ struct FormatBar: View {
             button("italic", "Italic (⌘I)", on: controller.italic) { controller.toggle(.italic) }
             button("underline", "Underline (⌘U)", on: controller.underline) { controller.toggle(.underline) }
             Divider().frame(height: 14).padding(.horizontal, 4)
-            button("list.bullet", "Bulleted list", on: controller.list == .bullet) { controller.toggleList(.bullet) }
-            button("list.number", "Numbered list", on: controller.list == .number) { controller.toggleList(.number) }
+            button("list.bullet", "Bulleted list (⇧⌘8)", on: controller.list == .bullet) { controller.toggleList(.bullet) }
+            button("list.number", "Numbered list (⇧⌘7)", on: controller.list == .number) { controller.toggleList(.number) }
             Divider().frame(height: 14).padding(.horizontal, 4)
             button("link", "Add link (⌘K)", on: false) { controller.requestLink() }
-            button("eraser", "Clear formatting", on: false) { controller.clear() }
+            button("eraser", "Clear formatting (⌘\\)", on: false) { controller.clear() }
             Spacer(minLength: 0)
         }
     }
@@ -328,14 +328,25 @@ final class MailNSTextView: NSTextView {
     /// The words, in your email's style rather than the website's or document's.
     override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
 
+    /// ⌘B ⌘I ⌘U bold, italic, underline; ⇧⌘8 bullets, ⇧⌘7 numbers (as in Gmail and Notes); ⌘K link; ⌘\ clear.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self, event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-              let controller else { return super.performKeyEquivalent(with: event) }
+        guard window?.firstResponder === self, let controller else { return super.performKeyEquivalent(with: event) }
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        // With ⇧, characters come back as "*" and "&" (UK and US layouts); the key code is steadier.
+        if flags == [.command, .shift] {
+            switch event.keyCode {
+            case 28: controller.toggleList(.bullet); return true   // 8
+            case 26: controller.toggleList(.number); return true   // 7
+            default: return super.performKeyEquivalent(with: event)
+            }
+        }
+        guard flags == .command else { return super.performKeyEquivalent(with: event) }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "b": controller.toggle(.bold)
         case "i": controller.toggle(.italic)
         case "u": controller.toggle(.underline)
         case "k": controller.requestLink()
+        case "\\": controller.clear()
         default: return super.performKeyEquivalent(with: event)
         }
         return true
@@ -408,10 +419,18 @@ final class MailUITextView: UITextView {
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        (super.keyCommands ?? []) + [UIKeyCommand(title: "Add Link", action: #selector(addLink), input: "k", modifierFlags: .command)]
+        (super.keyCommands ?? []) + [
+            UIKeyCommand(title: "Add Link", action: #selector(addLink), input: "k", modifierFlags: .command),
+            UIKeyCommand(title: "Bulleted List", action: #selector(bullets), input: "8", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "Numbered List", action: #selector(numbers), input: "7", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "Clear Formatting", action: #selector(clearFormatting), input: "\\", modifierFlags: .command),
+        ]
     }
 
     @objc private func addLink() { controller?.requestLink() }
+    @objc private func bullets() { controller?.toggleList(.bullet) }
+    @objc private func numbers() { controller?.toggleList(.number) }
+    @objc private func clearFormatting() { controller?.clear() }
 
     /// Bold, italic and underline from the keyboard or menu also update the bar.
     override func toggleBoldface(_ sender: Any?) { super.toggleBoldface(sender); controller?.refresh(); controller?.changed() }
