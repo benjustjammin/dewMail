@@ -507,7 +507,19 @@ final class MailStore {
         for t in threads.indices {
             for m in threads[t].messages.indices where threads[t].messages[m].isFromMe {
                 if let record = tracker.records[threads[t].messages[m].id] {
-                    threads[t].messages[m].tracking = record.tracking
+                    var tracking = record.tracking
+                    // Per person: when each replied (opens after that are probably someone reading the quoted copy).
+                    if var people = tracking.recipients {
+                        let sentAt = threads[t].messages[m].date
+                        for i in people.indices {
+                            let addresses = Set(people[i].email.lowercased().split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) })
+                            people[i].repliedAt = threads[t].messages.first { message in
+                                !message.isFromMe && message.date > sentAt && addresses.contains(message.from.email.lowercased())
+                            }?.date
+                        }
+                        tracking.recipients = people
+                    }
+                    threads[t].messages[m].tracking = tracking
                     tracker.subjects[threads[t].messages[m].id] = threads[t].subject
                 }
             }
@@ -956,14 +968,15 @@ final class MailStore {
     }
 
     /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
-    private func prepare(_ draft: Draft, forDraft: Bool = false, sendAt: Date? = nil) async throws -> (raw: Data, trackID: String?) {
+    private func prepare(_ draft: Draft, forDraft: Bool = false, sendAt: Date? = nil, fixedTrackID: String? = nil,
+                         messageID: String? = nil, includeBcc: Bool = true) async throws -> (raw: Data, trackID: String?) {
         let reply = draft.replyTo
-        let to = Self.people(draft.to), cc = Self.people(draft.cc), bcc = Self.people(draft.bcc)
+        let to = Self.people(draft.to), cc = Self.people(draft.cc), bcc = includeBcc ? Self.people(draft.bcc) : []
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
         let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
-        var trackID: String?
+        var trackID = fixedTrackID   // per-person copies come with theirs already registered
         let links = RichText.links(in: draft.body)
-        if draft.track, !forDraft {   // drafts get their tracking when they're sent
+        if draft.track, !forDraft, trackID == nil {   // drafts get their tracking when they're sent
             guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
             trackID = GoogleAuth.randomString(16)
             try await tracker.register(trackID!, links: links)
@@ -974,7 +987,8 @@ final class MailStore {
         let raw = tracker.compose(from: from, to: to, cc: cc, bcc: bcc, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
                                   quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
                                   attachments: draft.attachments, richBody: draft.body,
-                                  extraHeaders: forDraft || sendAt != nil ? [draftSettingsHeader(draft, sendAt: sendAt, trackID: trackID)] : [])
+                                  extraHeaders: forDraft || sendAt != nil ? [draftSettingsHeader(draft, sendAt: sendAt, trackID: trackID)] : [],
+                                  messageID: messageID)
         guard raw.count < 34_000_000 else { throw DraftError.tooBig }
         return (raw, trackID)
     }
@@ -1004,6 +1018,7 @@ final class MailStore {
     /// Sends it to Gmail now. Returns an error, or nil when it went.
     private func deliver(_ draft: Draft) async -> String? {
         do {
+            if tracksEachPerson(draft) { return try await deliverPerPerson(draft) }
             let email = try await prepare(draft)
             let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
             if let trackID = email.trackID {
@@ -1016,6 +1031,60 @@ final class MailStore {
         } catch {
             return error.localizedDescription
         }
+    }
+
+    // MARK: Tracking each person
+
+    /// A tracked email to more than one person goes as one copy each (same To, Cc and Message-ID; each with its own
+    /// tracking image) so each person's opens show separately. Needs Gmail's full access (SMTP); without it, one image.
+    func tracksEachPerson(_ draft: Draft) -> Bool {
+        draft.track && isSignedIn && auth.hasFullMailAccess && Self.people(draft.to).count + Self.people(draft.cc).count > 1
+    }
+
+    /// Whether a tracked group email could be tracked per person if you signed in again (for a hint in compose).
+    func couldTrackEachPerson(_ draft: Draft) -> Bool {
+        draft.track && isSignedIn && !auth.hasFullMailAccess && Self.people(draft.to).count + Self.people(draft.cc).count > 1
+    }
+
+    private func deliverPerPerson(_ draft: Draft) async throws -> String? {
+        guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
+        let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
+        let domain = from.email.split(separator: "@").last.map(String.init) ?? "dewmail"
+        let messageID = "<dew.\(GoogleAuth.randomString(24))@\(domain)>"
+        let links = RichText.links(in: draft.body)
+        var copies: [(raw: Data, recipients: [String])] = []
+        var people: [RecipientTracking] = []
+        // Everyone in To and Cc gets their own copy; Bcc'd people share one (they can't be told apart anyway).
+        var groups = (Self.people(draft.to) + Self.people(draft.cc)).map { (name: $0.name, emails: [$0.email]) }
+        let bcc = Self.people(draft.bcc)
+        if !bcc.isEmpty { groups.append((name: bcc.count == 1 ? bcc[0].displayName : "Bcc (\(bcc.count))", emails: bcc.map(\.email))) }
+        for group in groups {
+            let trackID = GoogleAuth.randomString(16)
+            try await tracker.register(trackID, links: links)
+            let raw = try await prepare(draft, fixedTrackID: trackID, messageID: messageID, includeBcc: false).raw
+            copies.append((raw, group.emails))
+            people.append(RecipientTracking(trackID: trackID, name: group.name, email: group.emails.joined(separator: ", ")))
+        }
+        try await GmailSMTP.send(copies, from: from.email, account: auth.email ?? from.email, token: try await auth.token())
+        // Gmail files one copy in Sent (they share a Message-ID): find it to show the tracking on.
+        var sent: (id: String, thread: String)?
+        for attempt in 0..<8 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
+            if let found = try? await gmail.messages("rfc822msgid:\(messageID.trimmingCharacters(in: CharacterSet(charactersIn: "<>")))").first {
+                sent = found
+                break
+            }
+        }
+        if let sent {
+            tracker.remember(messageID: sent.id, trackID: people[0].trackID, notify: draft.notify, subject: draft.subject,
+                             to: Self.names(draft.to), recipients: people)
+            await finishedWithDraft(draft)
+            await arrived(sent.thread)
+        } else {
+            await finishedWithDraft(draft)
+            status = "Sent; its tracking will show once Gmail lists it"
+        }
+        return nil
     }
 
     /// A sent email's conversation: fetched on its own (not a whole refresh), with its text if it's on screen.

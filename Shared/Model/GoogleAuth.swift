@@ -10,7 +10,9 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     static let clientID = "1053090251426-59kv05645uskdku35l40b15uprps0ffb.apps.googleusercontent.com"
     private static let scheme = "com.googleusercontent.apps.1053090251426-59kv05645uskdku35l40b15uprps0ffb"
     private static let redirect = scheme + ":/oauth2redirect"
-    private static let scopes = "openid email https://www.googleapis.com/auth/gmail.modify"
+    /// gmail.modify for reading, labels and sending through the API; mail.google.com for sending over Gmail's SMTP,
+    /// which per-person tracking needs (one copy to each person, all showing the same To and Cc).
+    private static let scopes = "openid email https://www.googleapis.com/auth/gmail.modify https://mail.google.com/"
 
     private(set) var email: String? = UserDefaults.standard.string(forKey: "accountEmail")
     private var accessToken: String?
@@ -72,7 +74,12 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         let expires_in: Double
         let refresh_token: String?
         let id_token: String?
+        let scope: String?
     }
+
+    /// Whether this device's sign-in includes Gmail's full access (needed for SMTP). Older sign-ins don't, until you
+    /// sign in again.
+    var hasFullMailAccess: Bool { UserDefaults.standard.string(forKey: "grantedScope")?.contains("https://mail.google.com/") == true }
 
     enum AuthError: LocalizedError {
         case cancelled, signedOut, noRefreshToken, google(String)
@@ -104,6 +111,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     private func store(_ tokens: Tokens) {
         accessToken = tokens.access_token
         expiry = Date().addingTimeInterval(tokens.expires_in)
+        if let scope = tokens.scope { UserDefaults.standard.set(scope, forKey: "grantedScope") }
     }
 
     private static func emailInIDToken(_ token: String) -> String? {

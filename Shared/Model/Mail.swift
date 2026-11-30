@@ -30,9 +30,29 @@ struct Tracking: Hashable, Codable {
     var opens = 0
     var clicked: String?
     var notify = true
+    /// Tracked each person separately (one copy each): how each of them is doing.
+    var recipients: [RecipientTracking]?
     /// Each open, delivery and click with when it happened (newest 30), for the details popup. Optional so records
     /// saved before it existed still load.
     var events: [TrackEvent]?
+
+    /// "2 of 3": how many of the people have opened it.
+    var openedCount: Int { recipients?.filter { $0.status >= .opened }.count ?? 0 }
+}
+
+/// One person's copy of an email tracked per person.
+struct RecipientTracking: Hashable, Codable, Identifiable {
+    var trackID: String
+    var name: String
+    var email: String
+    var status: Tracking.Status = .sent
+    var openedAt: Date?
+    var opens = 0
+    /// When they replied (set from the conversation): opens after that are probably someone reading the quoted copy.
+    var repliedAt: Date?
+    var id: String { trackID }
+    var displayName: String { name.isEmpty ? email : name }
+    var firstName: String { String(displayName.split(separator: " ").first ?? Substring(displayName)) }
 }
 
 /// One thing the tracking server saw.
@@ -44,6 +64,8 @@ struct TrackEvent: Hashable, Codable {
     var detail: String?
     /// The kind of device the tracking server saw (iphone, ipad, android, mac, pc, gmail, apple-private, unknown).
     var device: String?
+    /// Tracked per person: whose copy it was (their address).
+    var who: String?
 
     /// Its icon and name. Gmail and Apple Mail fetch images through their own servers, so those hide the device.
     var deviceSymbol: String? {

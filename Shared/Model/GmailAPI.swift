@@ -158,6 +158,15 @@ struct GmailAPI {
         return try await perform(request)
     }
 
+    /// Messages matching a search (e.g. "rfc822msgid:<…>"): their IDs and conversations.
+    func messages(_ query: String) async throws -> [(id: String, thread: String)] {
+        let list = try await get("messages", ["q": query, "maxResults": "5"])["messages"] as? [[String: Any]] ?? []
+        return list.compactMap { item in
+            guard let id = item["id"] as? String, let thread = item["threadId"] as? String else { return nil }
+            return (id, thread)
+        }
+    }
+
     /// The conversation a message is in.
     func threadID(ofMessage id: String) async throws -> String? {
         try await get("messages/\(id)", ["format": "minimal"])["threadId"] as? String

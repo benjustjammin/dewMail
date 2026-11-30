@@ -64,7 +64,7 @@ final class Tracker {
     /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
     func compose(from: Person, to: [Person], cc: [Person] = [], bcc: [Person] = [], subject: String, body: String, signature: String?, quote: Quote?,
                  inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = [],
-                 richBody: NSAttributedString? = nil, extraHeaders: [String] = []) -> Data {
+                 richBody: NSAttributedString? = nil, extraHeaders: [String] = [], messageID: String? = nil) -> Data {
         let sender = from.name.isEmpty ? from.email : "\(Self.encodeHeader(from.name)) <\(from.email)>"
         var lines = ["From: \(sender)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
@@ -73,6 +73,7 @@ final class Tracker {
         if !bcc.isEmpty { lines.append("Bcc: " + bcc.map(\.email).joined(separator: ", ")) }
         if let inReplyTo { lines += ["In-Reply-To: \(inReplyTo)", "References: \(inReplyTo)"] }
         lines += extraHeaders
+        if let messageID { lines.append("Message-ID: \(messageID)") }   // the same on every per-person copy
 
         var plainText = body
         if let signature { plainText += "\n\n-- \n" + GmailAPI.stripHTML(signature) }
@@ -95,7 +96,9 @@ final class Tracker {
                 + quote.text.split(separator: "\n", omittingEmptySubsequences: false).map { "> " + $0 }.joined(separator: "\n")
             htmlText += "<br><div class=\"gmail_quote\"><div>On \(when), \(who) wrote:</div><blockquote class=\"gmail_quote\" "
                 + "style=\"margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex\">"
-                + (quote.html ?? Self.escape(quote.text).replacingOccurrences(of: "\n", with: "<br>")) + "</blockquote></div>"
+                // Our own tracking images come out of what's quoted, so they don't travel on and register false opens.
+                + (quote.html.map { TrackerFilter.clean($0, blockTrackers: false, ownHost: host).html }
+                   ?? Self.escape(quote.text).replacingOccurrences(of: "\n", with: "<br>")) + "</blockquote></div>"
         }
         if let trackID { htmlText += "<img src=\"https://\(host)/o/\(trackID).gif\" width=\"1\" height=\"1\" alt=\"\" style=\"border:0\">" }
 
@@ -149,8 +152,9 @@ final class Tracker {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
     }
 
-    func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil) {
-        records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify),
+    func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil,
+                  recipients: [RecipientTracking]? = nil) {
+        records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify, recipients: recipients),
                                     subject: subject.flatMap { $0.isEmpty ? nil : $0 }, to: to.flatMap { $0.isEmpty ? nil : $0 })
         save()
     }
@@ -182,7 +186,11 @@ final class Tracker {
         local.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")
         guard !events.isEmpty else { return false }
         var notified = Set(local.stringArray(forKey: "trackNotified") ?? [])
-        let byTrackID = Dictionary(records.map { ($0.value.trackID, $0.key) }, uniquingKeysWith: { a, _ in a })
+        // Each email's own image, and for ones tracked per person, each person's.
+        var byTrackID = Dictionary(records.map { ($0.value.trackID, $0.key) }, uniquingKeysWith: { a, _ in a })
+        for (messageID, record) in records {
+            for person in record.tracking.recipients ?? [] { byTrackID[person.trackID] = messageID }
+        }
         var changed = false
         let legacy = Set(records.filter { $0.value.tracking.events == nil && $0.value.tracking.status > .sent }.map(\.key))
         for event in events {
@@ -190,9 +198,25 @@ final class Tracker {
                   let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") else { continue }
             let at = Date(timeIntervalSince1970: event["at"] as? Double ?? 0)
             let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let entry = TrackEvent(kind: kind, at: at, detail: detail, device: event["device"] as? String)
+            let personIndex = record.tracking.recipients?.firstIndex { $0.trackID == trackID }
+            let who = personIndex.map { record.tracking.recipients![$0].email }
+            let entry = TrackEvent(kind: kind, at: at, detail: detail, device: event["device"] as? String, who: who)
             // Another device may already have recorded it.
-            if !(record.tracking.events ?? []).contains(where: { $0.kind == kind && abs($0.at.timeIntervalSince(at)) < 0.01 }) {
+            if !(record.tracking.events ?? []).contains(where: { $0.kind == kind && $0.who == who && abs($0.at.timeIntervalSince(at)) < 0.01 }) {
+                if let personIndex {
+                    var person = record.tracking.recipients![personIndex]
+                    switch kind {
+                    case .delivered: person.status = max(person.status, .delivered)
+                    case .opened:
+                        person.status = max(person.status, .opened)
+                        person.opens += 1
+                        person.openedAt = min(person.openedAt ?? at, at)
+                    case .clicked:
+                        person.status = .clicked
+                        person.openedAt = min(person.openedAt ?? at, at)
+                    }
+                    record.tracking.recipients![personIndex] = person
+                }
                 // Emails tracked before the history existed already have their counts: only fill in the history.
                 let countedAlready = firstTime && legacy.contains(messageID)
                 record.tracking.events = Array(((record.tracking.events ?? []) + [entry]).suffix(30))
@@ -214,7 +238,7 @@ final class Tracker {
             let tag = trackID + "." + kind.rawValue
             if record.notify, kind != .delivered, !firstTime, at > Date().addingTimeInterval(-3600), !notified.contains(tag) {
                 notified.insert(tag)
-                notify(record, kind: kind)
+                notify(record, kind: kind, person: personIndex.map { record.tracking.recipients![$0] })
             }
         }
         local.set(Array(notified.suffix(2000)), forKey: "trackNotified")
@@ -225,13 +249,19 @@ final class Tracker {
     /// Subjects of tracked emails, for notifications (set by the store as it learns them).
     var subjects: [String: String] = [:]
 
-    private func notify(_ record: Record, kind: TrackEvent.Kind) {
+    private func notify(_ record: Record, kind: TrackEvent.Kind, person: RecipientTracking? = nil) {
         let content = UNMutableNotificationContent()
         let subject = record.subject ?? records.first { $0.value.trackID == record.trackID }.flatMap { subjects[$0.key] }
         // “Quote for the rewire” to Sarah Mitchell was just opened. (Or "Your email to Sarah…" with no subject.)
         let what = [subject.map { "“\($0)”" } ?? "Your email", record.to.map { "to \($0)" }].compactMap { $0 }.joined(separator: " ")
         content.title = kind == .clicked ? "Link clicked" : "Email read"
-        content.body = kind == .clicked ? "\(what): someone clicked a link." : "\(what) was just opened."
+        if let person {
+            // Tracked per person: say who.
+            let about = subject.map { "“\($0)”" } ?? "your email"
+            content.body = kind == .clicked ? "\(person.displayName) clicked a link in \(about)." : "\(person.displayName) just opened \(about)."
+        } else {
+            content.body = kind == .clicked ? "\(what): someone clicked a link." : "\(what) was just opened."
+        }
         content.sound = .default
         if let messageID = records.first(where: { $0.value.trackID == record.trackID })?.key { content.userInfo = ["message": messageID] }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: record.trackID + "." + kind.rawValue, content: content, trigger: nil))

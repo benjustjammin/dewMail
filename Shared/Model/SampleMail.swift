@@ -23,10 +23,16 @@ enum SampleMail {
             MailThread(id: "t1", subject: "Signed quote: Grafton Underwood rewire", messages: [
                 Message(id: "m1", from: me, to: [sarah], date: ago(30),
                         body: "Hi Sarah,\n\nAttached is the quote for the full rewire, including the new consumer unit and EV charger. Happy to walk through it on site Thursday.\n\nThanks,\nBen",
-                        isFromMe: true, tracking: Tracking(status: .clicked, openedAt: ago(26), opens: 3, clicked: "Quote-1142.pdf", events: [
-                            TrackEvent(kind: .delivered, at: ago(29.9), device: "apple-private"), TrackEvent(kind: .opened, at: ago(26), device: "gmail"),
-                            TrackEvent(kind: .clicked, at: ago(25.9), detail: "https://example.com/Quote-1142.pdf", device: "iphone"),
-                            TrackEvent(kind: .opened, at: ago(6), device: "pc"), TrackEvent(kind: .opened, at: ago(2.3), device: "mac")])),
+                        isFromMe: true, tracking: Tracking(status: .clicked, openedAt: ago(26), opens: 3, clicked: "Quote-1142.pdf", recipients: [
+                            RecipientTracking(trackID: "r1", name: "Sarah Mitchell", email: "sarah@northfield-build.example", status: .clicked,
+                                              openedAt: ago(26), opens: 2, repliedAt: ago(2.1)),
+                            RecipientTracking(trackID: "r2", name: "Mark Hill", email: "mark@northfield-build.example", status: .opened,
+                                              openedAt: ago(6), opens: 1),
+                            RecipientTracking(trackID: "r3", name: "Accounts", email: "accounts@northfield-build.example")],
+                        events: [
+                            TrackEvent(kind: .delivered, at: ago(29.9), device: "apple-private", who: "accounts@northfield-build.example"), TrackEvent(kind: .opened, at: ago(26), device: "gmail", who: "sarah@northfield-build.example"),
+                            TrackEvent(kind: .clicked, at: ago(25.9), detail: "https://example.com/Quote-1142.pdf", device: "iphone", who: "sarah@northfield-build.example"),
+                            TrackEvent(kind: .opened, at: ago(6), device: "pc", who: "mark@northfield-build.example"), TrackEvent(kind: .opened, at: ago(1.5), device: "mac", who: "sarah@northfield-build.example")])),
                 Message(id: "m2", from: sarah, to: [me], date: ago(2.1),
                         body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah\n\nOn Sun, 29 Nov 2026 at 07:41, Ben <ben@example.com> wrote:\n> Hi Sarah,\n>\n> Attached is the quote for the full rewire, including the new consumer unit and EV charger.\n>\n> Thanks,\n> Ben",
                         attachments: [

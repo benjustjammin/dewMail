@@ -459,6 +459,10 @@ struct ReadDrop: View {
     }
 
     var description: String {
+        if let people = tracking.recipients, people.count > 1 {
+            let opened = tracking.openedCount
+            return opened == 0 ? "Not opened yet by any of \(people.count)" : "Opened by \(opened) of \(people.count)"
+        }
         switch tracking.status {
         case .sent: return "Sent, not yet delivered"
         case .delivered: return "Delivered, not opened yet"
@@ -486,6 +490,24 @@ struct TrackingDetails: View {
                     if let sub { Text(sub).font(.dm(size: 11)).foregroundStyle(.secondary) }
                 }
             }
+            // Tracked per person: each of them, and how they're doing.
+            if let people = tracking.recipients, !people.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 7) {
+                    ForEach(people) { person in
+                        HStack(spacing: 8) {
+                            Image(systemName: person.status >= .opened ? "drop.fill" : "drop")
+                                .font(.dm(size: 11, weight: .semibold))
+                                .foregroundStyle(person.status >= .opened ? Theme.opened : Color.secondary)
+                                .frame(width: 14)
+                            Text(person.displayName).font(.dm(size: 12, weight: .medium)).lineLimit(1)
+                            Spacer(minLength: 10)
+                            Text(personStatus(person)).font(.dm(size: 11))
+                                .foregroundStyle(person.status >= .opened ? Theme.opened : Color.secondary)
+                        }
+                    }
+                }
+            }
             let events = (tracking.events ?? []).reversed()
             if !events.isEmpty {
                 Divider()
@@ -496,6 +518,7 @@ struct TrackingDetails: View {
                                 .foregroundStyle(event.kind == .delivered ? Color.secondary : Theme.opened)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text(label(event)).font(.dm(size: 12))
+                                    .foregroundStyle(isQuietOpen(event) ? Color.secondary : Color.primary)
                                 if let detail = event.detail, event.kind == .clicked {
                                     Text(detail).font(.dm(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 }
@@ -531,6 +554,9 @@ struct TrackingDetails: View {
     }
 
     private var headline: String {
+        if let people = tracking.recipients, people.count > 1 {
+            return tracking.openedCount == 0 ? "Not opened yet" : "Opened by \(tracking.openedCount) of \(people.count)"
+        }
         switch tracking.status {
         case .sent: "Not opened yet"
         case .delivered: "Delivered"
@@ -560,10 +586,43 @@ struct TrackingDetails: View {
     }
 
     private func label(_ event: TrackEvent) -> String {
+        let person = person(for: event)
+        let who = person.map { $0.firstName + " " } ?? ""
         switch event.kind {
-        case .delivered: "Delivered"
-        case .opened: "Opened"
-        case .clicked: "Clicked a link"
+        case .delivered: return person == nil ? "Delivered" : "Delivered to \(person!.firstName)"
+        case .clicked: return who + (who.isEmpty ? "Clicked a link" : "clicked a link")
+        case .opened:
+            guard let person else { return "Opened" }
+            // After they replied, their image loads when anyone reads the quoted copy; and a repeat is less certain.
+            if let replied = person.repliedAt, event.at > replied { return "In the thread (\(person.firstName))" }
+            let earlier = (tracking.events ?? []).contains { $0.who == event.who && $0.kind == .opened && $0.at < event.at }
+            return earlier ? "\(person.firstName) opened again (probably)" : "\(person.firstName) opened"
+        }
+    }
+
+    private func person(for event: TrackEvent) -> RecipientTracking? {
+        guard let who = event.who else { return nil }
+        return tracking.recipients?.first { $0.email == who }
+    }
+
+    /// Opens that are less certain (a repeat, or after they replied), shown quieter.
+    private func isQuietOpen(_ event: TrackEvent) -> Bool {
+        guard event.kind == .opened, let person = person(for: event) else { return false }
+        if let replied = person.repliedAt, event.at > replied { return true }
+        return (tracking.events ?? []).contains { $0.who == event.who && $0.kind == .opened && $0.at < event.at }
+    }
+
+    private func personStatus(_ person: RecipientTracking) -> String {
+        if let replied = person.repliedAt, person.status < .opened || (person.openedAt ?? replied) <= replied {
+            return "Replied " + replied.formatted(date: .omitted, time: .shortened)
+        }
+        switch person.status {
+        case .sent: return "Not opened yet"
+        case .delivered: return "Delivered"
+        case .opened, .clicked:
+            var text = (person.status == .clicked ? "Clicked " : "Opened ") + (person.openedAt?.formatted(date: .omitted, time: .shortened) ?? "")
+            if person.opens > 1 { text += " · \(person.opens)×" }
+            return text
         }
     }
 }

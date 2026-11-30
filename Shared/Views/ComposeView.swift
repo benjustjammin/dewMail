@@ -315,6 +315,14 @@ struct ComposeView: View {
             }
             .buttonStyle(.plain)
             .help("Know when this email is opened and its links are clicked")
+            // A tracked group email: tracked per person, or how to get that.
+            if let current = store.draft, store.tracksEachPerson(current) {
+                Label("Each person", systemImage: "person.2").font(.dm(size: 11)).foregroundStyle(Theme.opened)
+                    .help("Each person gets their own copy (everyone still sees the same To and Cc), so you'll see who opened it")
+            } else if let current = store.draft, store.couldTrackEachPerson(current) {
+                Text("Sign in again to track each person").font(.dm(size: 11)).foregroundStyle(.orange)
+                    .help("Settings → Account → Sign Out, then Sign in with Google, to allow Gmail's sending server")
+            }
             if track {
                 Toggle("Notify me", isOn: draft.notify)
                     .font(.dm(size: 12))
