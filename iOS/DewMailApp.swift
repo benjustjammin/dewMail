@@ -11,7 +11,16 @@ struct DewMailApp: App {
         WindowGroup {
             PhoneMail().environment(store)
         }
-        .onChange(of: phase) { if phase == .background { Self.scheduleRefresh() } }
+        .onChange(of: phase) {
+            guard phase == .background else { return }
+            Self.scheduleRefresh()
+            // A send or delete still in its undo time goes now (iOS gives a little time to finish).
+            let task = UIApplication.shared.beginBackgroundTask()
+            Task { @MainActor in
+                await store.flushPending()
+                UIApplication.shared.endBackgroundTask(task)
+            }
+        }
         // Now and then (iOS decides when, from minutes to hours), check for opens and clicks while Dew Mail is closed.
         .backgroundTask(.appRefresh(Self.refreshTask)) {
             Self.scheduleRefresh()
@@ -69,6 +78,8 @@ struct PhoneMail: View {
                 }
             }
         }
+        .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 24) }
+        .animation(.snappy(duration: 0.2), value: store.pending.count)
         .sheet(isPresented: $store.isComposing) { ComposeView() }
         .sheet(isPresented: $store.showsSettings) {
             NavigationStack {

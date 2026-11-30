@@ -3,6 +3,7 @@ import Sparkle
 
 @main
 struct DewMailApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var store = MailStore()
     /// The download updates itself (Sparkle): it checks the feed in Info.plist daily and installs new versions in the
     /// background, ready the next time Dew Mail opens. Off in sample-mode runs (screenshots and testing).
@@ -12,6 +13,7 @@ struct DewMailApp: App {
     var body: some Scene {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
+                .onAppear { appDelegate.store = store }
                 .frame(minWidth: 820, minHeight: 520)
         }
         .windowStyle(.hiddenTitleBar)
@@ -75,6 +77,8 @@ struct MailWindow: View {
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
         }
+        .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 18) }
+        .animation(.snappy(duration: 0.2), value: store.pending.count)
         .sheet(isPresented: $store.isComposing) { ComposeView() }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
@@ -94,18 +98,24 @@ struct MailCommands: Commands {
             Button("Refresh") { Task { await store.refresh() } }.keyboardShortcut("r", modifiers: [.command, .shift])
         }
         CommandMenu("Message") {
-            // Single keys are for reading; while you're writing they're just letters.
+            // Single keys are for reading (on the email under the pointer, or the open one); while you're writing
+            // they're just letters.
             Group {
                 Button("Next") { store.move(1) }.keyboardShortcut("j", modifiers: [])
                 Button("Previous") { store.move(-1) }.keyboardShortcut("k", modifiers: [])
                 Divider()
-                Button("Reply") { if let thread = store.selected { store.compose(replyingTo: thread) } }.keyboardShortcut("r", modifiers: [])
-                Button("Archive") { if let id = store.selectedID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
-                Button("Star") { if let id = store.selectedID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
+                Button("Reply") {
+                    guard let thread = store.actionTarget else { return }
+                    if store.selectedID != thread.id { store.open(thread) }   // the reply opens under its conversation
+                    store.compose(replyingTo: thread)
+                }
+                .keyboardShortcut("r", modifiers: [])
+                Button("Archive") { if let id = store.actionTargetID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
+                Button("Star") { if let id = store.actionTargetID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
+                Button("Mark as Unread") { if let id = store.actionTargetID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [])
+                Button("Delete") { if let id = store.actionTargetID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: [])
             }
             .disabled(store.draft != nil)
-            Button("Mark as Unread") { if let id = store.selectedID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [.shift, .command])
-            Button("Delete") { if let id = store.selectedID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: []).disabled(store.draft != nil)
             Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: []).disabled(store.draft != nil)
         }
     }
@@ -132,5 +142,19 @@ struct TitleBarArea: NSViewRepresentable {
                 window.performDrag(with: event)
             }
         }
+    }
+}
+
+/// Quitting with a send or delete still in its undo time: do it first, then quit.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var store: MailStore?
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let store, !store.pending.isEmpty else { return .terminateNow }
+        Task { @MainActor in
+            await store.flushPending()
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
     }
 }

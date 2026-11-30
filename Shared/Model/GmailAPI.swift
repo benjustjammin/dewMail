@@ -25,6 +25,51 @@ struct GmailAPI {
                           isArchived: !labels.contains("INBOX"), labels: labels, isLoaded: full)
     }
 
+    // MARK: Drafts (scheduled emails wait in Gmail as drafts, so every device has them, attachments and all)
+
+    /// Saves an email as a Gmail draft. Returns the draft's ID.
+    func createDraft(raw: Data, threadID: String?) async throws -> String {
+        var message: [String: Any] = [:]
+        if let threadID { message["threadId"] = threadID }
+        let json: [String: Any]
+        if raw.count < 3_000_000 {
+            message["raw"] = raw.base64URL
+            json = try await send("drafts", ["message": message])
+        } else {
+            json = try await upload("drafts", metadata: ["message": message], raw: raw)
+        }
+        guard let id = json["id"] as? String else { throw GoogleAuth.AuthError.google("Gmail didn't save the draft.") }
+        return id
+    }
+
+    /// Sends a saved draft. Throws "not found" if it's gone (sent from another device, or deleted in Gmail).
+    func sendDraft(_ id: String) async throws -> (message: String, thread: String) {
+        let json = try await send("drafts/send", ["id": id])
+        return (json["id"] as? String ?? "", json["threadId"] as? String ?? "")
+    }
+
+    func deleteDraft(_ id: String) async throws {
+        var request = URLRequest(url: URL(string: Self.base + "drafts/\(id)")!)
+        request.httpMethod = "DELETE"
+        _ = try await perform(request)
+    }
+
+    /// Gmail's upload endpoint (up to 35 MB), for emails with big attachments.
+    private func upload(_ path: String, metadata: [String: Any], raw: Data) async throws -> [String: Any] {
+        let boundary = "dew-" + GoogleAuth.randomString(12)
+        var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/\(path)?uploadType=multipart")!)
+        request.httpMethod = "POST"
+        request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+        var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
+        body += try JSONSerialization.data(withJSONObject: metadata)
+        body += Data("\r\n--\(boundary)\r\nContent-Type: message/rfc822\r\n\r\n".utf8)
+        body += raw
+        body += Data("\r\n--\(boundary)--\r\n".utf8)
+        request.httpBody = body
+        request.timeoutInterval = 300
+        return try await perform(request)
+    }
+
     /// Moves a conversation to Gmail's Bin (it stays there for 30 days).
     func trash(_ threadID: String) async throws {
         _ = try await send("threads/\(threadID)/trash", [:])
@@ -44,19 +89,7 @@ struct GmailAPI {
             if let threadID { body["threadId"] = threadID }
             json = try await send("messages/send", body)
         } else {
-            let boundary = "dew-" + GoogleAuth.randomString(12)
-            var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")!)
-            request.httpMethod = "POST"
-            request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-            let metadata = try JSONSerialization.data(withJSONObject: threadID.map { ["threadId": $0] } ?? [:])
-            var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
-            body += metadata
-            body += Data("\r\n--\(boundary)\r\nContent-Type: message/rfc822\r\n\r\n".utf8)
-            body += raw
-            body += Data("\r\n--\(boundary)--\r\n".utf8)
-            request.httpBody = body
-            request.timeoutInterval = 300
-            json = try await perform(request)
+            json = try await upload("messages/send", metadata: threadID.map { ["threadId": $0] } ?? [:], raw: raw)
         }
         return (json["id"] as? String ?? "", json["threadId"] as? String ?? threadID ?? "")
     }

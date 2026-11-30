@@ -75,3 +75,31 @@ extension Date {
         return formatted(.dateTime.day().month(.abbreviated))
     }
 }
+
+/// "Sending… Undo" / "Deleted · Undo" while the undo time runs, counting down. Shows the most recent one.
+struct UndoBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if let item = store.pending.last {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let left = max(Int(item.deadline.timeIntervalSince(context.date).rounded(.up)), 0)
+                HStack(spacing: 10) {
+                    Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold))
+                    Text(item.title == "Sending" ? "Sending in \(left)s" : "\(item.title) · \(left)s")
+                        .font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                    Button("Undo") { withAnimation(.snappy(duration: 0.2)) { store.undo(item.id) } }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(Theme.opened)
+                }
+                .foregroundStyle(Theme.composeText)
+                .padding(.horizontal, 16).frame(height: 36)
+                .background(Theme.compose, in: Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 12, y: 4)
+            }
+            .id(item.id)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}

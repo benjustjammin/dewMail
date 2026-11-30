@@ -13,6 +13,7 @@ struct InboxView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
                     titleRow
+                    if store.mailbox == .sent, !store.scheduled.isEmpty { ScheduledSection() }
                     ForEach(store.sections, id: \.title) { section in
                         VStack(alignment: .leading, spacing: 5) {
                             HStack(spacing: 5) {
@@ -81,6 +82,51 @@ struct InboxView: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+}
+
+/// Emails waiting to go (top of Sent): who to, the subject, when; Send Now or Cancel.
+struct ScheduledSection: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: "clock").foregroundStyle(Theme.opened)
+                Text("Scheduled")
+            }
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(store.scheduled.enumerated()), id: \.element.id) { index, item in
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).foregroundStyle(Theme.opened)
+                            .frame(width: 30, height: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("To " + item.to).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(item.subject.isEmpty ? "(No subject)" : item.subject).font(.system(size: 12.5))
+                                .foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength: 8)
+                        Text(item.sendAt.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.opened)
+                        Menu {
+                            Button("Send Now", systemImage: "paperplane") { store.sendScheduledNow(item.id) }
+                            Button("Cancel Sending", systemImage: "xmark", role: .destructive) { store.cancelScheduled(item.id) }
+                        } label: {
+                            Image(systemName: "ellipsis").frame(width: 24, height: 24).contentShape(Rectangle())
+                        }
+                        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).foregroundStyle(.secondary).fixedSize()
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    if index < store.scheduled.count - 1 { Divider().padding(.leading, 56) }
+                }
+            }
+            .background(Theme.card)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.035), radius: 6, y: 1)
+        }
     }
 }
 
@@ -165,7 +211,10 @@ struct InboxRow: View {
         .background(isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
         .contentShape(Rectangle())
         .accessibilityValue(thread.isUnread ? "Unread" : "")   // the dot used to say this
-        .onHover { hovering = $0 }
+        .onHover { inside in
+            hovering = inside
+            if inside { store.hoveredID = thread.id } else if store.hoveredID == thread.id { store.hoveredID = nil }
+        }
         .contextMenu {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
             Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }

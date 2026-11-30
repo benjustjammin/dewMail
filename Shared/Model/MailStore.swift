@@ -67,6 +67,16 @@ final class MailStore {
             threads = SampleMail.threads()
             lastSynced = .now
             if UserDefaults.standard.bool(forKey: "DewMailCompose") { compose() }   // debug: screenshots
+            // Debug (sample mode, screenshots): `-DewMailDelete t4` deletes one at launch (the Undo bar);
+            // `-DewMailScheduled YES` adds a scheduled email to Sent.
+            if let id = UserDefaults.standard.string(forKey: "DewMailDelete") {
+                Task { try? await Task.sleep(for: .seconds(1.5)); self.delete(id) }
+            }
+            if UserDefaults.standard.bool(forKey: "DewMailScheduled") {
+                scheduled = [ScheduledEmail(id: "s1", sendAt: Self.nextMorning(), to: "tom@hughes-electrical.example",
+                                            subject: "Materials list for Monday")]
+                mailbox = .sent
+            }
             // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) {
                 open(thread)
@@ -74,17 +84,23 @@ final class MailStore {
             }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load() }
+            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load()
+                self?.scheduled = MailStore.loadScheduled() }
         }
     }
 
     var selected: MailThread? { threads.first { $0.id == selectedID } }
 
+    /// Mac: the row under the pointer. The single-key shortcuts act on it (or on the open conversation if there isn't one).
+    @ObservationIgnored var hoveredID: MailThread.ID?
+    var actionTargetID: MailThread.ID? { hoveredID.flatMap { id in threads.contains { $0.id == id } ? id : nil } ?? selectedID }
+    var actionTarget: MailThread? { actionTargetID.flatMap { id in threads.first { $0.id == id } } }
+
     // MARK: What's shown
 
     /// Starred first (they never scroll away), then the rest, newest first.
     var starredThreads: [MailThread] {
-        threads.filter { $0.isStarred && isInInbox($0) }.sorted { $0.date > $1.date }
+        threads.filter { $0.isStarred && isInInbox($0) && !hiddenIDs.contains($0.id) }.sorted { $0.date > $1.date }
     }
 
     /// In Gmail's inbox, or (with Sent in the inbox) a conversation where you sent the last email and haven't marked
@@ -113,6 +129,7 @@ final class MailStore {
 
     func threads(in mailbox: Mailbox) -> [MailThread] {
         let list: [MailThread]
+        let threads = self.threads.filter { !hiddenIDs.contains($0.id) }
         switch mailbox {
         case .inbox: list = threads.filter { isInInbox($0) && (!$0.isStarred || !starredOnTop) }
         case .starred: list = threads.filter(\.isStarred)
@@ -210,9 +227,11 @@ final class MailStore {
 
     @ObservationIgnored private var trackLoop: Task<Void, Never>?
 
-    /// News from the tracking server (also run by iOS in the background now and then).
+    /// News from the tracking server, and any scheduled emails that are due (also run by iOS in the background now
+    /// and then).
     func checkTracking() async {
         guard isSignedIn else { return }
+        await checkScheduled()
         if await tracker.refresh() { applyTracking() }
     }
 
@@ -405,8 +424,16 @@ final class MailStore {
     func delete(_ id: MailThread.ID) {
         let list = visibleThreads
         let index = list.firstIndex { $0.id == id }
-        threads.removeAll { $0.id == id }
-        remote { try await $0.trash(id) }
+        // Off the screen now; into Gmail's Bin once the undo time is up.
+        hiddenIDs.insert(id)
+        queue("Deleted", symbol: "trash") { [weak self] in
+            guard let self else { return }
+            self.threads.removeAll { $0.id == id }
+            self.hiddenIDs.remove(id)
+            self.remote { try await $0.trash(id) }
+        } undo: { [weak self] in
+            self?.hiddenIDs.remove(id)
+        }
         if selectedID == id {
             let remaining = visibleThreads
             selectedID = nil
@@ -496,47 +523,214 @@ final class MailStore {
     }
 
     /// Sends the draft, with tracking if Track was on. Returns an error to show, or nil when it went.
+    /// Sends the draft. With undo on (Settings), the window closes and "Sending… Undo" shows for a few seconds before
+    /// Gmail is told; Undo brings the draft back. Returns an error to show in the window, or nil.
     func send(_ draft: Draft) async -> String? {
-        let reply = draft.replyTo
-        let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
-        let subject = draft.subject, body = RichText.plain(draft.body), track = draft.track, notify = draft.notify
-        let signature = signatures.all.first { $0.id == draft.signatureID }?.html
-        let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
         guard isSignedIn else {
             // Sample mode: just add it.
-            let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: body, isFromMe: true,
-                                  tracking: track ? Tracking(notify: notify) : nil)
-            if let reply { update(reply.id) { $0.messages.append(message) } } else {
-                threads.append(MailThread(id: UUID().uuidString, subject: subject.isEmpty ? "(No subject)" : subject, messages: [message]))
+            let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
+            let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: RichText.plain(draft.body),
+                                  isFromMe: true, tracking: draft.track ? Tracking(notify: draft.notify) : nil)
+            if let reply = draft.replyTo { update(reply.id) { $0.messages.append(message) } } else {
+                threads.append(MailThread(id: UUID().uuidString, subject: draft.subject.isEmpty ? "(No subject)" : draft.subject, messages: [message]))
             }
             finishCompose()
             return nil
         }
+        if draft.track, tracker.key.isEmpty { return Tracker.TrackError.noKey.localizedDescription }
+        guard undoSeconds > 0 else {
+            let problem = await deliver(draft)
+            if problem == nil { finishCompose() }
+            return problem
+        }
+        finishCompose()
+        queue("Sending", symbol: "paperplane") { [weak self] in
+            guard let self, let problem = await self.deliver(draft) else { return }
+            self.restore(draft)   // nothing's lost: the draft comes back with the reason
+            self.error = problem
+        } undo: { [weak self] in
+            self?.restore(draft)
+        }
+        return nil
+    }
+
+    /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
+    private func prepare(_ draft: Draft) async throws -> (raw: Data, trackID: String?) {
+        let reply = draft.replyTo
+        let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
+        let signature = signatures.all.first { $0.id == draft.signatureID }?.html
+        let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
+        var trackID: String?
+        let links = RichText.links(in: draft.body)
+        if draft.track {
+            guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
+            trackID = GoogleAuth.randomString(16)
+            try await tracker.register(trackID!, links: links)
+        }
+        let quote = reply.map { thread in
+            Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
+        }
+        let raw = tracker.compose(from: from, to: to, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
+                                  quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
+                                  attachments: draft.attachments, richBody: draft.body)
+        guard raw.count < 34_000_000 else { throw DraftError.tooBig }
+        return (raw, trackID)
+    }
+
+    /// Sends it to Gmail now. Returns an error, or nil when it went.
+    private func deliver(_ draft: Draft) async -> String? {
         do {
-            var trackID: String?
-            let links = RichText.links(in: draft.body)
-            if track {
-                guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
-                trackID = GoogleAuth.randomString(16)
-                try await tracker.register(trackID!, links: links)
-            }
-            let quote = reply.map { thread in
-                Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
-            }
-            let raw = tracker.compose(from: from, to: to, subject: subject, body: body, signature: signature, quote: quote,
-                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links, attachments: draft.attachments,
-                                      richBody: draft.body)
-            guard raw.count < 34_000_000 else { throw DraftError.tooBig }
-            let sent = try await gmail.send(raw: raw, threadID: reply?.id)
-            if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
-            finishCompose()
-            // Just this conversation, not a whole refresh; with its full text if it's the one on screen.
-            try? await fetch([sent.thread])
-            applyTracking()
-            if selectedID == sent.thread { await load(sent.thread) }
+            let email = try await prepare(draft)
+            let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
+            if let trackID = email.trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: draft.notify) }
+            await arrived(sent.thread)
             return nil
         } catch {
             return error.localizedDescription
+        }
+    }
+
+    /// A sent email's conversation: fetched on its own (not a whole refresh), with its text if it's on screen.
+    private func arrived(_ threadID: String) async {
+        try? await fetch([threadID])
+        applyTracking()
+        if selectedID == threadID { await load(threadID) }
+    }
+
+    /// Puts a draft back where you were writing it (a reply at the bottom of its conversation on the Mac).
+    private func restore(_ draft: Draft) {
+        self.draft = draft
+        #if os(macOS)
+        if let reply = draft.replyTo, let thread = threads.first(where: { $0.id == reply.id }) {
+            open(thread)
+            isComposing = false
+            return
+        }
+        #endif
+        isComposing = true
+    }
+
+    // MARK: Scheduled
+
+    /// Emails waiting to go, soonest first (synced through iCloud).
+    private(set) var scheduled: [ScheduledEmail] = MailStore.loadScheduled()
+
+    private static func loadScheduled() -> [ScheduledEmail] {
+        guard !sampleOnly, let data = NSUbiquitousKeyValueStore.default.data(forKey: "scheduled") else { return [] }
+        return ((try? JSONDecoder().decode([ScheduledEmail].self, from: data)) ?? []).sorted { $0.sendAt < $1.sendAt }
+    }
+
+    private func saveScheduled() {
+        scheduled.sort { $0.sendAt < $1.sendAt }
+        guard !Self.sampleOnly else { return }
+        NSUbiquitousKeyValueStore.default.set(try? JSONEncoder().encode(scheduled), forKey: "scheduled")
+    }
+
+    /// Saves the draft to Gmail and sets it to go at `date`. Returns an error to show, or nil.
+    func schedule(_ draft: Draft, at date: Date) async -> String? {
+        let item: ScheduledEmail
+        if isSignedIn {
+            do {
+                let email = try await prepare(draft)
+                let id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
+                item = ScheduledEmail(id: id, sendAt: date, to: draft.to, subject: draft.subject, threadID: draft.replyTo?.id,
+                                      trackID: email.trackID, notify: draft.notify)
+            } catch {
+                return error.localizedDescription
+            }
+        } else {
+            item = ScheduledEmail(id: UUID().uuidString, sendAt: date, to: draft.to, subject: draft.subject)   // sample mode
+        }
+        scheduled.append(item)
+        saveScheduled()
+        finishCompose()
+        return nil
+    }
+
+    func sendScheduledNow(_ id: ScheduledEmail.ID) {
+        guard let index = scheduled.firstIndex(where: { $0.id == id }) else { return }
+        scheduled[index].sendAt = .now
+        saveScheduled()
+        Task { await checkScheduled() }
+    }
+
+    func cancelScheduled(_ id: ScheduledEmail.ID) {
+        scheduled.removeAll { $0.id == id }
+        saveScheduled()
+        remote { try await $0.deleteDraft(id) }
+    }
+
+    /// Sends whatever's due. If another device got there first, Gmail no longer has the draft, and it's just dropped.
+    func checkScheduled() async {
+        for item in scheduled where item.sendAt <= .now {
+            guard isSignedIn else { scheduled.removeAll { $0.id == item.id }; continue }
+            do {
+                let sent = try await gmail.sendDraft(item.id)
+                if let trackID = item.trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify) }
+                scheduled.removeAll { $0.id == item.id }
+                saveScheduled()
+                await arrived(sent.thread)
+            } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
+                scheduled.removeAll { $0.id == item.id }
+                saveScheduled()
+            } catch {
+                status = "A scheduled email couldn't be sent yet; trying again shortly"
+            }
+        }
+    }
+
+    private static func nextMorning() -> Date {
+        let calendar = Calendar.current
+        return calendar.date(bySettingHour: 8, minute: 0, second: 0, of: calendar.date(byAdding: .day, value: 1, to: .now)!)!
+    }
+
+    // MARK: Undo
+
+    /// Settings: how long Send and Delete wait (with Undo) before Gmail is told. 0 is straight away.
+    var undoSeconds = UserDefaults.standard.object(forKey: "undoSeconds") as? Int ?? 10 {
+        didSet { UserDefaults.standard.set(undoSeconds, forKey: "undoSeconds") }
+    }
+
+    /// Something that's happened on screen but not yet in Gmail, until its time runs out.
+    struct Pending: Identifiable {
+        let id = UUID()
+        var title: String
+        var symbol: String
+        var deadline: Date
+        var perform: @MainActor () async -> Void
+        var undo: @MainActor () -> Void
+    }
+    private(set) var pending: [Pending] = []
+    /// Conversations deleted but still in Gmail (hidden until the delete goes through, or back if undone).
+    private var hiddenIDs: Set<MailThread.ID> = []
+
+    private func queue(_ title: String, symbol: String, perform: @escaping @MainActor () async -> Void,
+                       undo: @escaping @MainActor () -> Void) {
+        guard undoSeconds > 0 else { Task { await perform() }; return }
+        let item = Pending(title: title, symbol: symbol, deadline: .now.addingTimeInterval(Double(undoSeconds)), perform: perform, undo: undo)
+        pending.append(item)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Double(self?.undoSeconds ?? 0)))
+            await self?.complete(item.id)
+        }
+    }
+
+    private func complete(_ id: Pending.ID) async {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }   // undone, or already done
+        let item = pending.remove(at: index)
+        await item.perform()
+    }
+
+    func undo(_ id: Pending.ID) {
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        pending.remove(at: index).undo()
+    }
+
+    /// Does everything waiting now (quitting, or the iPhone going to the background), so nothing's left undone.
+    func flushPending() async {
+        while let item = pending.first {
+            pending.removeFirst()
+            await item.perform()
         }
     }
 

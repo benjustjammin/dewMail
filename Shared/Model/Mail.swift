@@ -83,6 +83,18 @@ struct Alias: Hashable, Codable, Identifiable {
     var person: Person { Person(name: name, email: email) }
 }
 
+/// An email waiting to go at a set time. The email itself is a Gmail draft (so every device has it, attachments
+/// and all); this, synced through iCloud, says when it goes, and whichever device is running then sends it.
+struct ScheduledEmail: Codable, Identifiable, Hashable {
+    var id: String          // the Gmail draft
+    var sendAt: Date
+    var to: String
+    var subject: String
+    var threadID: String?
+    var trackID: String?
+    var notify = true
+}
+
 /// A file going out with an email.
 struct Attachment: Identifiable, Hashable {
     let id = UUID()

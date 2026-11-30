@@ -17,6 +17,8 @@ struct ComposeView: View {
     @State private var formatting = RichTextController()
     /// iOS: while the keyboard's up there's half the room, so the signature preview steps aside (its menu stays).
     @State private var keyboardUp = false
+    @State private var choosingTime = false
+    @State private var pickedTime = Date.now
     @FocusState private var focus: Field?
     private enum Field { case to, subject }
 
@@ -280,6 +282,7 @@ struct ComposeView: View {
                     #endif
             }
             Spacer()
+            sendLater
             Button(action: send) {
                 HStack(spacing: 6) {
                     Text(sending ? "Sending…" : "Send")
@@ -299,6 +302,72 @@ struct ComposeView: View {
     }
 
     // MARK: Actions
+
+    /// Send Later: quick times, or pick one. The email waits in Gmail as a draft and goes from whichever device is on.
+    private var sendLater: some View {
+        Menu {
+            Section("Send Later") {
+                ForEach(Self.laterChoices(), id: \.0) { title, date in
+                    Button("\(title) · \(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))") { schedule(at: date) }
+                }
+                Button("Choose a Time…") { pickedTime = Self.laterChoices()[1].1; choosingTime = true }
+            }
+        } label: {
+            Image(systemName: "clock")
+                .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .background(Theme.card, in: Circle())
+                .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
+        }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .disabled(sending || (store.draft?.to.trimmingCharacters(in: .whitespaces).isEmpty ?? true) || (store.draft?.text.isEmpty ?? true))
+        .help("Send later")
+        .popover(isPresented: $choosingTime) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Send Later").font(.system(size: 13, weight: .semibold))
+                DatePicker("When", selection: $pickedTime, in: Date.now.addingTimeInterval(60)...)
+                    .labelsHidden()
+                    #if os(macOS)
+                    .datePickerStyle(.graphical)
+                    #endif
+                HStack {
+                    Spacer()
+                    Button("Cancel") { choosingTime = false }
+                    Button("Schedule") { choosingTime = false; schedule(at: pickedTime) }.keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(16)
+            .frame(minWidth: 280)
+            #if os(iOS)
+            .presentationCompactAdaptation(.popover)
+            #endif
+        }
+    }
+
+    /// In an hour; tomorrow 8:00 and 13:00; Monday 8:00.
+    static func laterChoices() -> [(String, Date)] {
+        let calendar = Calendar.current
+        let now = Date.now
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
+        let monday = calendar.nextDate(after: now, matching: DateComponents(weekday: 2), matchingPolicy: .nextTime)!
+        func at(_ day: Date, _ hour: Int) -> Date { calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)! }
+        return [("In an hour", now.addingTimeInterval(3600)), ("Tomorrow morning", at(tomorrow, 8)),
+                ("Tomorrow afternoon", at(tomorrow, 13)), ("Monday morning", at(monday, 8))]
+    }
+
+    private func schedule(at date: Date) {
+        guard let current = store.draft else { return }
+        sending = true
+        problem = nil
+        Task {
+            problem = await store.schedule(current, at: date)
+            sending = false
+            if problem == nil, !inline { dismiss() }
+        }
+    }
 
     private func send() {
         guard let current = store.draft else { return }

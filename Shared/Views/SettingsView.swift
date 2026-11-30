@@ -110,6 +110,17 @@ private struct GeneralSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
+                Picker("Undo send and delete", selection: Bindable(store).undoSeconds) {
+                    Text("Off").tag(0)
+                    ForEach([5, 10, 20, 30], id: \.self) { Text("\($0) seconds").tag($0) }
+                }
+            } header: {
+                Text("Sending")
+            } footer: {
+                Text("Sending and deleting happen on screen straight away, but Gmail isn't told until this time is up, so you can undo. Quitting (or leaving the app on iPhone) does them at once.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
                 Picker("Conversation order", selection: Bindable(store).newestFirst) {
                     Text("Oldest first").tag(false)
                     Text("Newest first").tag(true)
@@ -344,7 +355,8 @@ private struct TrackingSettings: View {
 private struct ShortcutsSettings: View {
     private let groups: [(String, [(String, String)])] = [
         ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Refresh", "⇧⌘R")]),
-        ("Actions", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"), ("Mark as unread", "⇧⌘U"), ("Delete (to Gmail's Bin)", "⌫")]),
+        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"),
+                                                             ("Mark as unread", "U"), ("Delete (to Gmail's Bin)", "⌫")]),
         ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Cancel", "Esc")]),
     ]
 
