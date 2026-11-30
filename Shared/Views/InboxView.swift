@@ -89,6 +89,33 @@ struct InboxView: View {
             }
             .padding(.horizontal, 4)
         } else {
+            #if os(macOS)
+            // The title and its summary, with Synced, the actions and Compose beside it; the mailboxes beneath.
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(store.mailbox.title).font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                        HStack(spacing: 8) {
+                            Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            if !store.isSignedIn {
+                                Button("Sign in with Google") { Task { await store.signIn() } }
+                                    .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                    .layoutPriority(1)
+                    Spacer(minLength: 8)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { syncStatus; TitleActions(); ComposeButton(large: true) }
+                        HStack(spacing: 10) { TitleActions(); ComposeButton(large: true) }
+                        ComposeButton(large: true)
+                    }
+                }
+                MailboxTabs()
+            }
+            .padding(.horizontal, 4)
+            .padding(.top, 6)
+            #else
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
@@ -102,7 +129,6 @@ struct InboxView: View {
                 syncStatus
             }
             .padding(.horizontal, 4)
-            #if os(iOS)
             SearchField().padding(.horizontal, 4).padding(.top, 2)   // the Duo and iPad (the Mac's is in the top bar)
             #endif
         }
@@ -483,6 +509,8 @@ enum Theme {
 struct ComposeButton: View {
     @Environment(MailStore.self) private var store
     var compact = false
+    /// Beside the Mac's title: bigger.
+    var large = false
 
     var body: some View {
         Button { store.compose() } label: {
@@ -495,10 +523,10 @@ struct ComposeButton: View {
                     #endif
                 }
             }
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.system(size: large ? 14 : 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
-            .padding(.horizontal, compact ? 0 : 13)
-            .frame(width: compact ? 48 : nil, height: compact ? 48 : 28)
+            .padding(.horizontal, compact ? 0 : large ? 18 : 13)
+            .frame(width: compact ? 48 : nil, height: compact ? 48 : large ? 40 : 28)
             .background(Theme.compose, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -511,6 +539,8 @@ struct ComposeButton: View {
 struct SearchField: View {
     @Environment(MailStore.self) private var store
     var focus: FocusState<Bool>.Binding?
+    /// A key cap at the end while it's empty (the Mac's ⌘K).
+    var hint: String?
     @FocusState private var ownFocus: Bool
 
     var body: some View {
@@ -532,14 +562,58 @@ struct SearchField: View {
                 Button { store.searchText = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear search")
+            } else if let hint {
+                Text(hint).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                    .padding(.horizontal, 6).frame(height: 18)
+                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 12)
         #if os(macOS)
-        .frame(height: 28)
+        .frame(height: 32)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07)))
         #else
         .frame(height: 36)
-        #endif
         .background(Color.primary.opacity(0.06), in: Capsule())
+        #endif
+    }
+}
+
+/// Beside the Mac's title: refresh, mark all as read, and scheduled emails (with how many), in one soft capsule.
+struct TitleActions: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 2) {
+            button("arrow.clockwise", "Refresh (⇧⌘R)") { Task { await store.refresh() } }
+                .rotationEffect(.degrees(store.isLoading ? 360 : 0))
+                .animation(store.isLoading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: store.isLoading)
+            Divider().frame(height: 16).padding(.horizontal, 3)
+            button("checkmark.circle", "Mark all as read") { store.markAllRead() }
+            button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
+                store.show(.sent)
+            }
+            .overlay(alignment: .topTrailing) {
+                if !store.scheduled.isEmpty {
+                    Text("\(store.scheduled.count)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                        .frame(minWidth: 14, minHeight: 14).background(Theme.opened, in: Circle()).offset(x: -2, y: 3)
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 40)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.07)))
+    }
+
+    private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+                .frame(width: 34, height: 34).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+        .accessibilityLabel(help)
     }
 }

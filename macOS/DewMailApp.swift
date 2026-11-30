@@ -40,29 +40,21 @@ struct MailWindow: View {
         @Bindable var store = store
         VStack(spacing: 0) {
             ZStack {
-                // Search on the left (by the window buttons), the mailboxes centred, actions on the right.
+                // The search in the middle (⌘K, or ⌘F); Settings on the right. The mailboxes and actions sit with
+                // the title below.
+                SearchField(focus: $searchFocused, hint: "⌘K").frame(maxWidth: 440)
+                    .padding(.horizontal, 120)
+                Button("") { searchFocused = true }.keyboardShortcut("k").hidden().frame(width: 0)
+                Button("") { searchFocused = true }.keyboardShortcut("f").hidden().frame(width: 0)
                 HStack {
-                    SearchField(focus: $searchFocused).frame(width: 180)
-                    Button("") { searchFocused = true }.keyboardShortcut("f").hidden().frame(width: 0)   // ⌘F
                     Spacer()
+                    SettingsLink { Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 30, height: 30) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Settings (⌘,)")
                 }
-                MailboxTabs()
-                HStack(spacing: 4) {
-                    Spacer()
-                    Button { Task { await store.refresh() } } label: { Image(systemName: "arrow.clockwise").frame(width: 28, height: 28) }
-                        .help("Refresh (⇧⌘R)")
-                    Button { store.markAllRead() } label: { Image(systemName: "checkmark.circle").frame(width: 28, height: 28) }
-                        .help("Mark all as read")
-                    SettingsLink { Image(systemName: "gearshape").frame(width: 28, height: 28) }.help("Settings (⌘,)")
-                    ComposeButton().padding(.leading, 4)
-                }
-                .buttonStyle(.plain)
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
             }
             .padding(.leading, 80)   // clear of the window buttons
             .padding(.trailing, 14)
-            .frame(height: 46)
+            .frame(height: 50)
             .background(TitleBarArea())   // drag to move the window; double-click to zoom (as System Settings says)
             GeometryReader { window in
                 HStack(spacing: 0) {
