@@ -17,7 +17,7 @@ struct ThreadView: View {
     /// iPhone Duo: Back and the actions live in the side column instead.
     @Environment(\.duoLayout) private var duo
     @State private var expanded: Set<Message.ID> = []
-    /// Scrolled to the end with the actions at the top out of sight: they come up from the bottom.
+    /// The actions at the top are out of sight: they float at the bottom instead.
     @State private var actionsBelow = false
 
     private var showsPaneActions: Bool {
@@ -99,10 +99,10 @@ struct ThreadView: View {
                 .frame(maxWidth: 780, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
-            // At the end of the email, with the actions scrolled away at the top: bring them up underneath.
+            // Once the actions at the top have scrolled out of sight, they float at the bottom (until you scroll
+            // back up to them). Not tied to the very end: emails grow a little as their pictures load.
             .onScrollGeometryChange(for: Bool.self) { geometry in
-                let atEnd = geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 30
-                return atEnd && geometry.contentOffset.y > 70
+                geometry.contentOffset.y > 64
             } action: { _, below in
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { actionsBelow = below }
             }
