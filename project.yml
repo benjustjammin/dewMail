@@ -35,19 +35,45 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
         LSApplicationCategoryType: public.app-category.productivity
+        # Keeps the chosen app icon in the Dock while Dew Mail is closed (macOSDockTile/).
+        NSDockTilePlugIn: DewMailDock.docktileplugin
+    dependencies:
+      - target: DewMail-macOS-DockTile
+        embed: true
+        copy:
+          destination: plugins
     entitlements:
       path: macOS/DewMail.entitlements
       properties:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
-        # Attachments: files you choose or drop in.
-        com.apple.security.files.user-selected.read-only: true
+        # Attachments: files you choose or drop in, and saving ones you receive.
+        com.apple.security.files.user-selected.read-write: true
         # Tracked emails and the tracking key, shared between your devices.
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
     settings:
       base:
         ARCHS: arm64
         ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  DewMail-macOS-DockTile:
+    # Loaded by the Dock to show the chosen app icon while Dew Mail isn't running.
+    type: bundle
+    platform: macOS
+    sources: [macOSDockTile]
+    info:
+      path: macOSDockTile/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSPrincipalClass: DewMailDockTilePlugIn
+    settings:
+      base:
+        PRODUCT_NAME: DewMailDock
+        ARCHS: arm64
+        WRAPPER_EXTENSION: docktileplugin
+        PRODUCT_BUNDLE_IDENTIFIER: com.automate.dewmail.docktile
+        SKIP_INSTALL: YES
   DewMail-iOS:
     type: application
     platform: iOS
@@ -69,3 +95,5 @@ targets:
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Ink AppIcon-HaloLight AppIcon-HaloDark"

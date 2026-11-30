@@ -60,7 +60,10 @@ struct MailWindow: View {
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
-        .onAppear { if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() } }   // debug: screenshots
+        .onAppear {
+            AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
+            if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
+        }
         .sheet(isPresented: $store.isComposing) { ComposeView() }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }

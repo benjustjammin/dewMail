@@ -24,7 +24,13 @@ enum SampleMail {
                             TrackEvent(kind: .clicked, at: ago(25.9), detail: "https://example.com/Quote-1142.pdf"),
                             TrackEvent(kind: .opened, at: ago(6)), TrackEvent(kind: .opened, at: ago(2.3))])),
                 Message(id: "m2", from: sarah, to: [me], date: ago(2.1),
-                        body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah"),
+                        body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah",
+                        attachments: [
+                            MailAttachment(id: "a1", messageID: "m2", name: "Signed quote 1142.txt", type: "text/plain", size: 214,
+                                           data: Data("Quote 1142: Grafton Underwood rewire\nSigned: Sarah Mitchell\nStart: 8th\n".utf8)),
+                            MailAttachment(id: "a2", messageID: "m2", name: "Kitchen layout.txt", type: "text/plain", size: 96,
+                                           data: Data("Kitchen layout: sockets on the island, under-cabinet lights, cooker on 6mm.\n".utf8)),
+                        ]),
             ], isStarred: true, isUnread: true),
             MailThread(id: "t2", subject: "Invoice 3381 overdue", messages: [
                 Message(id: "m3", from: priya, to: [me], date: ago(5),

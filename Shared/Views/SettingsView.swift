@@ -13,6 +13,7 @@ struct SettingsView: View {
 
     static let pages = [
         Page(id: "general", title: "General", symbol: "gearshape"),
+        Page(id: "appearance", title: "Appearance", symbol: "paintbrush"),
         Page(id: "signatures", title: "Signatures", symbol: "signature"),
         Page(id: "privacy", title: "Privacy", symbol: "hand.raised"),
         Page(id: "tracking", title: "Tracking", symbol: "drop"),
@@ -52,6 +53,7 @@ struct SettingsView: View {
 
     @ViewBuilder static func page(_ id: String) -> some View {
         switch id {
+        case "appearance": AppearanceSettings()
         case "signatures": SignaturesSettings()
         case "privacy": PrivacySettings()
         case "tracking": TrackingSettings()
@@ -103,6 +105,35 @@ private struct GeneralSettings: View {
             } footer: {
                 Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its read status until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct AppearanceSettings: View {
+    @State private var icon = AppIconChoice.current
+
+    var body: some View {
+        Form {
+            Section {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 12) {
+                    ForEach(AppIconChoice.allCases) { choice in
+                        AppIconTile(choice: choice, isSelected: icon == choice) {
+                            icon = choice
+                            choice.apply()
+                        }
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            } header: {
+                Text("App icon")
+            } footer: {
+                #if os(macOS)
+                Text("Shown in the Dock, whether Dew Mail is open or not. Finder and Launchpad show the classic icon.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #endif
             }
         }
         .formStyle(.grouped)

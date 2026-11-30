@@ -310,6 +310,31 @@ final class MailStore {
         }
     }
 
+    // MARK: Attachments
+
+    /// A received file on disk (downloaded once, then kept in the app's cache), ready to preview, open or save.
+    func file(for attachment: MailAttachment) async throws -> URL {
+        let folder = URL.cachesDirectory.appending(path: "Attachments/\(attachment.messageID)", directoryHint: .isDirectory)
+        let safeName = attachment.name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        let url = folder.appending(path: safeName.isEmpty ? "attachment" : safeName)
+        if FileManager.default.fileExists(atPath: url.path()) { return url }
+        let data = try await gmail.attachment(attachment)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try data.write(to: url, options: .atomic)
+        return url
+    }
+
+    /// The pictures shown inside an email (`cid:` images), as data: URLs to put in its HTML. Only small ones.
+    func inlineImages(for message: Message, in html: String) async -> [String: String] {
+        var found: [String: String] = [:]
+        for file in message.attachments where file.size < 3_000_000 {
+            guard let cid = file.contentID, html.range(of: "cid:" + cid, options: .caseInsensitive) != nil,
+                  let data = try? await gmail.attachment(file) else { continue }
+            found[cid] = "data:\(file.type);base64," + data.base64EncodedString()
+        }
+        return found
+    }
+
     /// Fetches a conversation's full text.
     private func load(_ id: MailThread.ID) async {
         guard isSignedIn, let thread = try? await gmail.thread(id, full: true, me: myAddresses),

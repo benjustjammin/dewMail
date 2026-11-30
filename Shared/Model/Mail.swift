@@ -76,6 +76,31 @@ struct Message: Identifiable, Hashable {
     var html: String?
     /// The Message-ID header, for threading replies.
     var messageID: String?
+    /// Files that came with it (known once its full text is fetched), including pictures shown inside the email.
+    var attachments: [MailAttachment] = []
+}
+
+/// A file someone sent. Downloaded from Gmail when you open it; small ones arrive with the email.
+struct MailAttachment: Identifiable, Hashable {
+    var id: String
+    var messageID: String
+    var name: String
+    var type: String
+    var size: Int
+    /// For pictures shown inside the email (`<img src="cid:…">`).
+    var contentID: String?
+    var data: Data?
+    var sizeText: String { ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file) }
+    var symbol: String {
+        if type.hasPrefix("image/") { return "photo" }
+        if type == "application/pdf" { return "doc.richtext" }
+        if type.contains("zip") || type.contains("compressed") { return "doc.zipper" }
+        if type.contains("spreadsheet") || type.contains("excel") || name.hasSuffix(".csv") { return "tablecells" }
+        if type.contains("presentation") || type.contains("powerpoint") { return "rectangle.on.rectangle" }
+        if type.hasPrefix("audio/") { return "waveform" }
+        if type.hasPrefix("video/") { return "film" }
+        return "doc.text"
+    }
 }
 
 /// A conversation: what the inbox lists and the reading view shows.

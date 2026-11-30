@@ -147,12 +147,14 @@ struct GmailAPI {
         let millis = Double(json["internalDate"] as? String ?? "") ?? 0
         let snippet = decodeEntities(json["snippet"] as? String ?? "")
         let html = full ? findPart(payload, "text/html") : nil
-        return Message(id: json["id"] as? String ?? UUID().uuidString, from: from,
+        let id = json["id"] as? String ?? UUID().uuidString
+        return Message(id: id, from: from,
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
                        date: Date(timeIntervalSince1970: millis / 1000),
                        body: full ? (bodyText(payload) ?? snippet) : snippet,
                        isFromMe: labels.contains("SENT") || me.contains(from.email.lowercased()),
-                       subject: headers["subject"], html: html, messageID: headers["message-id"])
+                       subject: headers["subject"], html: html, messageID: headers["message-id"],
+                       attachments: full ? attachments(in: payload, messageID: id) : [])
     }
 
     /// "Name <address>" or a bare address.
@@ -165,8 +167,37 @@ struct GmailAPI {
         return Person(name: "", email: trimmed)
     }
 
+    /// Every file in a message: parts with a file name, or pictures referenced by Content-ID.
+    private static func attachments(in part: [String: Any], messageID: String) -> [MailAttachment] {
+        var found: [MailAttachment] = []
+        let body = part["body"] as? [String: Any] ?? [:]
+        let name = part["filename"] as? String ?? ""
+        let headers = (part["headers"] as? [[String: String]] ?? [])
+        let contentID = headers.first { $0["name"]?.lowercased() == "content-id" }?["value"]?
+            .trimmingCharacters(in: CharacterSet(charactersIn: "<> "))
+        let attachmentID = body["attachmentId"] as? String
+        let inline = (body["data"] as? String).flatMap(decodeData)
+        if !name.isEmpty || (contentID != nil && (attachmentID != nil || inline != nil)), attachmentID != nil || inline != nil {
+            found.append(MailAttachment(id: attachmentID ?? UUID().uuidString, messageID: messageID,
+                                        name: name.isEmpty ? (contentID ?? "image") : name,
+                                        type: (part["mimeType"] as? String ?? "application/octet-stream").lowercased(),
+                                        size: body["size"] as? Int ?? inline?.count ?? 0, contentID: contentID, data: inline))
+        }
+        for child in part["parts"] as? [[String: Any]] ?? [] { found += attachments(in: child, messageID: messageID) }
+        return found
+    }
+
+    /// A file's contents.
+    func attachment(_ file: MailAttachment) async throws -> Data {
+        if let data = file.data { return data }
+        let json = try await get("messages/\(file.messageID)/attachments/\(file.id)", [:])
+        guard let data = (json["data"] as? String).flatMap(Self.decodeData) else { throw GoogleAuth.AuthError.google("Couldn't download \(file.name).") }
+        return data
+    }
+
     private static func findPart(_ part: [String: Any], _ type: String) -> String? {
-        if (part["mimeType"] as? String) == type, let data = (part["body"] as? [String: Any])?["data"] as? String {
+        if (part["mimeType"] as? String) == type, (part["filename"] as? String ?? "").isEmpty,   // not an attached .txt/.html
+           let data = (part["body"] as? [String: Any])?["data"] as? String {
             return decode(data)
         }
         for child in part["parts"] as? [[String: Any]] ?? [] { if let text = findPart(child, type) { return text } }
@@ -180,9 +211,13 @@ struct GmailAPI {
     }
 
     private static func decode(_ base64URL: String) -> String? {
+        decodeData(base64URL).flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .isoLatin1) }
+    }
+
+    private static func decodeData(_ base64URL: String) -> Data? {
         var text = base64URL.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
         while text.count % 4 != 0 { text += "=" }
-        return Data(base64Encoded: text).flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .isoLatin1) }
+        return Data(base64Encoded: text)
     }
 
     static func stripHTML(_ html: String) -> String {
