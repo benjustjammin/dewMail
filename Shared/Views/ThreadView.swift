@@ -17,6 +17,8 @@ struct ThreadView: View {
     /// iPhone Duo: Back and the actions live in the side column instead.
     @Environment(\.duoLayout) private var duo
     @State private var expanded: Set<Message.ID> = []
+    /// Scrolled to the end with the actions at the top out of sight: they come up from the bottom.
+    @State private var actionsBelow = false
 
     private var showsPaneActions: Bool {
         #if os(macOS)
@@ -73,11 +75,14 @@ struct ThreadView: View {
                     }
                     .padding(.bottom, 2)
                     // A reply you started (here or in Gmail), at the top so it isn't missed: carry on writing it.
-                    ForEach(store.scheduled(in: thread.id)) { ScheduledCard(item: $0) }
-                    if store.draft?.replyTo?.id != thread.id {
-                        ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
+                    if !inWindow {
+                        ForEach(store.scheduled(in: thread.id)) { ScheduledCard(item: $0) }
+                        if store.draft?.replyTo?.id != thread.id {
+                            ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
+                        }
                     }
-                    ForEach(store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
+                    // Popped out: just the current (newest) email.
+                    ForEach(inWindow ? [thread.latest] : store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
                         MessageCard(message: message, open: open)
                             .onTapGesture {
@@ -94,6 +99,25 @@ struct ThreadView: View {
                 .frame(maxWidth: 780, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
+            // At the end of the email, with the actions scrolled away at the top: bring them up underneath.
+            .onScrollGeometryChange(for: Bool.self) { geometry in
+                let atEnd = geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 30
+                return atEnd && geometry.contentOffset.y > 70
+            } action: { _, below in
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) { actionsBelow = below }
+            }
+            .overlay(alignment: .bottom) {
+                if showsPaneActions, actionsBelow, store.draft?.replyTo?.id != thread.id {
+                    ConversationActions(thread: thread)
+                        .fixedSize()
+                        .padding(.horizontal, 10).padding(.vertical, 8)
+                        .background(Theme.card, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+                        .shadow(color: .black.opacity(0.14), radius: 14, y: 4)
+                        .padding(.bottom, 18)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
             #if os(macOS)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let draft = store.draft, draft.replyTo?.id == thread.id, !store.isComposing {
@@ -107,6 +131,7 @@ struct ThreadView: View {
             #endif
         }
         .background(Theme.background)
+        .onAppear { if UserDefaults.standard.bool(forKey: "DewMailActionsBelow") { actionsBelow = true } }   // debug: screenshots
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
