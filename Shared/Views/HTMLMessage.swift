@@ -13,6 +13,7 @@ struct HTMLMessage: View {
 
     var body: some View {
         WebBox(html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, height: $height)
+            .id(TextScale.shared.factor)   // a new text size: draw it again at that zoom
             .frame(height: height)
     }
 }
@@ -89,7 +90,8 @@ private enum WebBoxSetup {
     }
 
     static func load(_ view: WKWebView, html: String, allowRemote: Bool, hideQuotes: Bool, coordinator: Coordinator) {
-        let key = "\(allowRemote)|\(hideQuotes)|\(html.hashValue)"
+        if abs(view.pageZoom - TextScale.shared.factor) > 0.01 { view.pageZoom = TextScale.shared.factor }   // the app's text size
+        let key = "\(allowRemote)|\(hideQuotes)|\(TextScale.shared.factor)|\(html.hashValue)"
         guard coordinator.loaded != key else { return }
         coordinator.loaded = key
         Task {

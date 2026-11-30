@@ -7,7 +7,7 @@ struct Avatar: View {
 
     var body: some View {
         Text(String(person.initials.prefix(1)))
-            .font(.system(size: size * 0.44, weight: .medium))
+            .font(.dm(size: size * 0.44, weight: .medium))
             .foregroundStyle(person.color)
             .frame(width: size, height: size)
             .overlay(Circle().strokeBorder(person.color.opacity(0.7), lineWidth: max(1.2, size * 0.045)))
@@ -23,7 +23,7 @@ struct TrackingBadge: View {
     var body: some View {
         Label(text, systemImage: symbol)
             .labelStyle(.titleAndIcon)
-            .font(.system(size: long ? 12 : 11, weight: .medium))
+            .font(.dm(size: long ? 12 : 11, weight: .medium))
             .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
             .lineLimit(1)
     }
@@ -56,7 +56,7 @@ struct KeyHint: View {
     var body: some View {
         #if os(macOS)
         Text(key)
-            .font(.system(size: 10, weight: .medium, design: .rounded))
+            .font(.dm(size: 10, weight: .medium, design: .rounded))
             .foregroundStyle(.secondary)
             .padding(.horizontal, 4)
             .frame(minWidth: 16, minHeight: 16)
@@ -85,12 +85,12 @@ struct UndoBar: View {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 let left = max(Int(item.deadline.timeIntervalSince(context.date).rounded(.up)), 0)
                 HStack(spacing: 10) {
-                    Image(systemName: item.symbol).font(.system(size: 12, weight: .semibold))
+                    Image(systemName: item.symbol).font(.dm(size: 12, weight: .semibold))
                     Text(item.title == "Sending" ? "Sending in \(left)s" : "\(item.title) · \(left)s")
-                        .font(.system(size: 12.5, weight: .medium)).monospacedDigit()
+                        .font(.dm(size: 12.5, weight: .medium)).monospacedDigit()
                     Button("Undo") { withAnimation(.snappy(duration: 0.2)) { store.undo(item.id) } }
                         .buttonStyle(.plain)
-                        .font(.system(size: 12.5, weight: .semibold))
+                        .font(.dm(size: 12.5, weight: .semibold))
                         .foregroundStyle(Theme.opened)
                 }
                 .foregroundStyle(Theme.composeText)

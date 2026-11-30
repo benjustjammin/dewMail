@@ -33,7 +33,7 @@ struct InboxView: View {
                                 if section.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange) }
                                 Text(section.title)
                             }
-                            .font(.system(size: 11.5, weight: .medium))
+                            .font(.dm(size: 11.5, weight: .medium))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 4)
                             VStack(spacing: 0) {
@@ -84,15 +84,15 @@ struct InboxView: View {
             // iPhone: the title level with the button beside it (settings); the summary and sync on a line beneath.
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center) {
-                    Text(store.mailbox.title).font(.system(size: 28, weight: .bold)).tracking(-0.4)
+                    Text(store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.4)
                     Spacer(minLength: 8)
                     titleAccessory
                 }
                 HStack(spacing: 8) {
-                    Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
-                            .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                            .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
                     }
                     Spacer(minLength: 8)
                     syncStatus
@@ -106,12 +106,12 @@ struct InboxView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(store.mailbox.title).font(.system(size: 28, weight: .bold)).tracking(-0.5)
+                        Text(store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 8) {
-                            Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             if !store.isSignedIn, !MailStore.cleanShots {
                                 Button("Sign in with Google") { Task { await store.signIn() } }
-                                    .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                                    .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
                             }
                         }
                     }
@@ -132,12 +132,12 @@ struct InboxView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = ($0 / 10).rounded() * 10 }
             #else
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(store.mailbox.title).font(.system(size: 22, weight: .semibold)).tracking(-0.3)
+                Text(store.mailbox.title).font(.dm(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
-                    Text(store.summary).font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
-                            .font(.system(size: 12, weight: .medium)).buttonStyle(.borderless)
+                            .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
                     }
                 }
                 Spacer(minLength: 8)
@@ -158,7 +158,7 @@ struct InboxView: View {
                 Circle().fill(store.error == nil && store.status == nil ? Color.green : Color.orange).frame(width: 6, height: 6)
                 Text(store.status ?? (store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened)))
             }
-            .font(.system(size: 11.5))
+            .font(.dm(size: 11.5))
             .foregroundStyle(store.status == nil ? Color.secondary : Color.orange)
             .lineLimit(1)
         }
@@ -172,7 +172,7 @@ struct DraftsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Drafts").font(.system(size: 11.5, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 4)
+            Text("Drafts").font(.dm(size: 11.5, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
                 ForEach(Array(store.draftList.enumerated()), id: \.element.id) { index, item in
                     Button {
@@ -182,19 +182,19 @@ struct DraftsSection: View {
                         HStack(alignment: .top, spacing: 10) {
                             Group {
                                 if opening == item.id { ProgressView().controlSize(.small) }
-                                else { Image(systemName: "doc.text").font(.system(size: 15)).foregroundStyle(.secondary) }
+                                else { Image(systemName: "doc.text").font(.dm(size: 15)).foregroundStyle(.secondary) }
                             }
                             .frame(width: 30, height: 30)
                             VStack(alignment: .leading, spacing: 2) {
                                 HStack {
                                     Text(item.to.isEmpty ? "No recipient yet" : "To " + item.to)
-                                        .font(.system(size: 13, weight: .medium)).lineLimit(1)
+                                        .font(.dm(size: 13, weight: .medium)).lineLimit(1)
                                     Spacer(minLength: 8)
-                                    Text(item.date.listTime).font(.system(size: 11.5)).foregroundStyle(.secondary)
+                                    Text(item.date.listTime).font(.dm(size: 11.5)).foregroundStyle(.secondary)
                                 }
                                 (Text(item.subject.isEmpty ? "(No subject)" : item.subject).foregroundStyle(.primary)
                                  + Text("  " + item.snippet).foregroundStyle(.secondary))
-                                    .font(.system(size: 12.5)).lineLimit(1)
+                                    .font(.dm(size: 12.5)).lineLimit(1)
                             }
                         }
                         .padding(.horizontal, 16).padding(.vertical, 10)
@@ -224,22 +224,22 @@ struct ScheduledSection: View {
                 Image(systemName: "clock").foregroundStyle(Theme.opened)
                 Text("Scheduled")
             }
-            .font(.system(size: 11.5, weight: .medium))
+            .font(.dm(size: 11.5, weight: .medium))
             .foregroundStyle(.secondary)
             .padding(.leading, 4)
             VStack(spacing: 0) {
                 ForEach(Array(store.scheduled.enumerated()), id: \.element.id) { index, item in
                     HStack(spacing: 10) {
-                        Image(systemName: "clock.arrow.circlepath").font(.system(size: 15)).foregroundStyle(Theme.opened)
+                        Image(systemName: "clock.arrow.circlepath").font(.dm(size: 15)).foregroundStyle(Theme.opened)
                             .frame(width: 30, height: 30)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("To " + item.to).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                            Text(item.subject.isEmpty ? "(No subject)" : item.subject).font(.system(size: 12.5))
+                            Text("To " + item.to).font(.dm(size: 13, weight: .semibold)).lineLimit(1)
+                            Text(item.subject.isEmpty ? "(No subject)" : item.subject).font(.dm(size: 12.5))
                                 .foregroundStyle(.secondary).lineLimit(1)
                         }
                         Spacer(minLength: 8)
                         Text(item.sendAt.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
-                            .font(.system(size: 11.5, weight: .medium)).foregroundStyle(Theme.opened)
+                            .font(.dm(size: 11.5, weight: .medium)).foregroundStyle(Theme.opened)
                         Menu {
                             Button("Send Now", systemImage: "paperplane") { store.sendScheduledNow(item.id) }
                             Button("Cancel Sending", systemImage: "xmark", role: .destructive) { store.cancelScheduled(item.id) }
@@ -270,11 +270,11 @@ struct MailboxTabs: View {
                 let count = box == .inbox ? store.unreadCount : 0
                 Button { store.show(box) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: selected ? box.symbol + ".fill" : box.symbol).font(.system(size: 12))
+                        Image(systemName: selected ? box.symbol + ".fill" : box.symbol).font(.dm(size: 12))
                         Text(box.title)
                         if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
                     }
-                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .font(.dm(size: 13, weight: selected ? .medium : .regular))
                     .padding(.horizontal, 11)
                     .frame(height: 28)
                     .background(selected ? Color.primary.opacity(0.08) : .clear, in: Capsule())
@@ -301,20 +301,20 @@ struct InboxRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(thread.correspondent.displayName)
-                        .font(.system(size: 13, weight: unread ? .bold : .regular))
+                        .font(.dm(size: 13, weight: unread ? .bold : .regular))
                         .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.72))
                         .lineLimit(1)
                     if thread.messages.count > 1 {
-                        Text("\(thread.messages.count)").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
+                        Text("\(thread.messages.count)").font(.dm(size: 10.5, weight: .semibold)).foregroundStyle(.secondary)
                             .padding(.horizontal, 5).frame(minHeight: 16).background(.quaternary.opacity(0.7), in: Capsule())
                     }
                     Spacer(minLength: 8)
                     if thread.hasAttachments {
-                        Image(systemName: "paperclip").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                        Image(systemName: "paperclip").font(.dm(size: 11, weight: .medium)).foregroundStyle(.secondary)
                             .accessibilityLabel("Has attachments")
                     }
                     Text(thread.date.listTime)
-                        .font(.system(size: 11.5, weight: unread ? .semibold : .regular))
+                        .font(.dm(size: 11.5, weight: unread ? .semibold : .regular))
                         .foregroundStyle(unread ? Theme.unread : Color.secondary)
                         .monospacedDigit()
                     // Always the same slot at the end of the row, so stars line up whatever the time says.
@@ -325,19 +325,19 @@ struct InboxRow: View {
                             .frame(width: 14)
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 11.5))
+                    .font(.dm(size: 11.5))
                     .help(thread.isStarred ? "Unstar (S)" : "Star (S)")
                 }
                 HStack(spacing: 5) {
                     if store.showDraftsInList, !store.drafts(in: thread.id).isEmpty {
-                        Text("Draft").font(.system(size: 11.5, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
+                        Text("Draft").font(.dm(size: 11.5, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
                     }
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }
                     (Text(thread.subject)
                         .fontWeight(unread ? .semibold : .regular)
                         .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.62))
                      + Text("  " + thread.snippet).foregroundStyle(unread ? Color.secondary : Color.secondary.opacity(0.8)))
-                        .font(.system(size: 12.5))
+                        .font(.dm(size: 12.5))
                         .lineLimit(1)
                 }
             }
@@ -383,7 +383,7 @@ struct ConversationActions: View {
                 Text(title).lineLimit(1)
                 if store.showKeyHints, let key { KeyHint(key: key) }
             }
-            .font(.system(size: 12, weight: .medium))
+            .font(.dm(size: 12, weight: .medium))
             .padding(.horizontal, store.showKeyHints && key != nil ? 7 : 10)
             .frame(height: 26)
             .background(Theme.card, in: Capsule())
@@ -439,12 +439,12 @@ struct ReadDrop: View {
             case .clicked:
                 Image(systemName: "drop.fill").foregroundStyle(Theme.opened)
                     .overlay(alignment: .bottomTrailing) {
-                        Image(systemName: "arrow.up.right").font(.system(size: 6, weight: .heavy)).foregroundStyle(Theme.opened)
+                        Image(systemName: "arrow.up.right").font(.dm(size: 6, weight: .heavy)).foregroundStyle(Theme.opened)
                             .offset(x: 4.5, y: 1)
                     }
             }
         }
-        .font(.system(size: 10.5, weight: .semibold))
+        .font(.dm(size: 10.5, weight: .semibold))
     }
 
     var description: String {
@@ -471,8 +471,8 @@ struct TrackingDetails: View {
                 Image(systemName: tracking.status >= .opened ? "drop.fill" : "drop")
                     .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(headline).font(.system(size: 13, weight: .semibold))
-                    if let sub { Text(sub).font(.system(size: 11)).foregroundStyle(.secondary) }
+                    Text(headline).font(.dm(size: 13, weight: .semibold))
+                    if let sub { Text(sub).font(.dm(size: 11)).foregroundStyle(.secondary) }
                 }
             }
             let events = (tracking.events ?? []).reversed()
@@ -484,28 +484,28 @@ struct TrackingDetails: View {
                             Image(systemName: symbol(event.kind)).frame(width: 14)
                                 .foregroundStyle(event.kind == .delivered ? Color.secondary : Theme.opened)
                             VStack(alignment: .leading, spacing: 0) {
-                                Text(label(event)).font(.system(size: 12))
+                                Text(label(event)).font(.dm(size: 12))
                                 if let detail = event.detail, event.kind == .clicked {
-                                    Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                    Text(detail).font(.dm(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                                 }
                             }
                             Spacer(minLength: 12)
                             if let symbol = event.deviceSymbol {
                                 Image(systemName: symbol)
-                                    .font(.system(size: 11)).foregroundStyle(.secondary).frame(width: 16)
+                                    .font(.dm(size: 11)).foregroundStyle(.secondary).frame(width: 16)
                                     .help(event.deviceName)
                                     .accessibilityLabel(event.deviceName)
                             }
                             Text(event.at.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
-                                .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+                                .font(.dm(size: 11)).foregroundStyle(.secondary).monospacedDigit()
                         }
                     }
-                    if events.count > 12 { Text("and \(events.count - 12) earlier").font(.system(size: 11)).foregroundStyle(.tertiary) }
+                    if events.count > 12 { Text("and \(events.count - 12) earlier").font(.dm(size: 11)).foregroundStyle(.tertiary) }
                 }
             }
             if tracking.status == .delivered || tracking.events?.contains(where: { $0.kind == .delivered }) == true {
                 Text("Delivered means their mail app fetched the email (Apple Mail does this for privacy) but nobody has opened it for certain yet.")
-                    .font(.system(size: 10.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+                    .font(.dm(size: 10.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
         #if os(macOS)
@@ -608,7 +608,7 @@ struct ComposeButton: View {
                     #if os(macOS)
                     if store.showKeyHints {
                         // A key cap like the others, light on the dark button (kept when the word is dropped).
-                        Text("C").font(.system(size: 10, weight: .semibold, design: .rounded))
+                        Text("C").font(.dm(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.composeText.opacity(0.75))
                             .frame(minWidth: 16, minHeight: 16)
                             .background(Theme.composeText.opacity(0.16), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
@@ -616,7 +616,7 @@ struct ComposeButton: View {
                     #endif
                 }
             }
-            .font(.system(size: large || iconOnly ? 14 : 12.5, weight: .semibold))
+            .font(.dm(size: large || iconOnly ? 14 : 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
             .padding(.horizontal, compact ? 0 : iconOnly ? (showsKey ? 13 : 0) : large ? 18 : 13)
             .frame(width: compact ? 48 : iconOnly && !showsKey ? 40 : nil, height: compact ? 48 : large || iconOnly ? 40 : 28)
@@ -644,10 +644,10 @@ struct SearchField: View {
         @Bindable var store = store
         HStack(spacing: 6) {
             if store.isSearching { ProgressView().controlSize(.mini).frame(width: 14) }
-            else { Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).frame(width: 14) }
+            else { Image(systemName: "magnifyingglass").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary).frame(width: 14) }
             TextField("Search mail", text: $store.searchText)
                 .textFieldStyle(.plain)
-                .font(.system(size: 13))
+                .font(.dm(size: 13))
                 .autocorrectionDisabled()
                 .focused(focus ?? $ownFocus)
                 #if os(iOS)
@@ -660,7 +660,7 @@ struct SearchField: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear search")
             } else if let hint {
-                Text(hint).font(.system(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
+                Text(hint).font(.dm(size: 10.5, weight: .medium, design: .rounded)).foregroundStyle(.secondary)
                     .padding(.horizontal, 6).frame(height: 18)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
             }
@@ -694,7 +694,7 @@ struct TitleActions: View {
             }
             .overlay(alignment: .topTrailing) {
                 if !store.scheduled.isEmpty {
-                    Text("\(store.scheduled.count)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    Text("\(store.scheduled.count)").font(.dm(size: 9, weight: .bold)).foregroundStyle(.white)
                         .frame(minWidth: 14, minHeight: 14).background(Theme.opened, in: Circle()).offset(x: -2, y: 3)
                 }
             }
@@ -707,7 +707,7 @@ struct TitleActions: View {
 
     private func button(_ symbol: String, _ help: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(.secondary)
+            Image(systemName: symbol).font(.dm(size: 14, weight: .medium)).foregroundStyle(.secondary)
                 .frame(width: 34, height: 34).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -729,7 +729,7 @@ struct OpenSearch: View {
                     store.showsSearch = false
                 }
             }
-            .font(.system(size: 15))
+            .font(.dm(size: 15))
             .buttonStyle(.borderless)
         }
         .transition(.move(edge: .top).combined(with: .opacity))
@@ -749,17 +749,17 @@ struct ShortcutsList: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Keyboard shortcuts").font(.system(size: 14, weight: .semibold))
+            Text("Keyboard shortcuts").font(.dm(size: 14, weight: .semibold))
             ForEach(Self.groups, id: \.0) { group in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(group.0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    Text(group.0).font(.dm(size: 11, weight: .medium)).foregroundStyle(.secondary)
                     ForEach(group.1, id: \.0) { item in
                         HStack {
-                            Text(item.0).font(.system(size: 12.5))
+                            Text(item.0).font(.dm(size: 12.5))
                             Spacer(minLength: 16)
                             HStack(spacing: 3) {
                                 ForEach(item.1.split(separator: " ").map(String.init), id: \.self) { key in
-                                    Text(key).font(.system(size: 11, weight: .medium, design: .rounded))
+                                    Text(key).font(.dm(size: 11, weight: .medium, design: .rounded))
                                         .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
                                         .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                                 }
@@ -812,7 +812,7 @@ private struct Swipeable: ViewModifier {
                     HStack {
                         if offset < 0 { Spacer() }
                         Image(systemName: action.symbol(for: thread))
-                            .font(.system(size: armed ? 19 : 16, weight: .semibold))
+                            .font(.dm(size: armed ? 19 : 16, weight: .semibold))
                             .foregroundStyle(.white)
                             .scaleEffect(armed ? 1.1 : 0.9)
                             .padding(.horizontal, 26)

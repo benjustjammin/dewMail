@@ -42,11 +42,15 @@ struct ThreadView: View {
                         .padding(.bottom, 4)
                     }
                     HStack(alignment: .firstTextBaseline) {
-                        Text(thread.subject).font(.system(size: 19, weight: .semibold)).tracking(-0.2).textSelection(.enabled)
+                        Text(thread.subject).font(.dm(size: 19, weight: .semibold)).tracking(-0.2).textSelection(.enabled)
                         Spacer()
-                        if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange).font(.system(size: 13)) }
+                        if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange).font(.dm(size: 13)) }
                     }
                     .padding(.bottom, 2)
+                    // A reply you started (here or in Gmail), at the top so it isn't missed: carry on writing it.
+                    if store.draft?.replyTo?.id != thread.id {
+                        ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
+                    }
                     ForEach(store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
                         MessageCard(message: message, open: open)
@@ -56,10 +60,6 @@ struct ThreadView: View {
                             }
                     }
                     if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
-                    // A reply you started (here or in Gmail): carry on writing it right here.
-                    if store.draft?.replyTo?.id != thread.id {
-                        ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
-                    }
                     Color.clear.frame(height: 1).id("end")
                 }
                 .padding(.horizontal, 22)
@@ -114,15 +114,15 @@ struct MessageCard: View {
                 Avatar(person: message.from, size: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Text(message.isFromMe ? "You" : message.from.displayName).font(.system(size: 13, weight: .semibold))
+                        Text(message.isFromMe ? "You" : message.from.displayName).font(.dm(size: 13, weight: .semibold))
                         if let tracking = message.tracking { ReadDrop(tracking: tracking) }
                     }
                     Text(open ? "to " + message.to.map(\.displayName).joined(separator: ", ")
                               : message.body.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
+                        .font(.dm(size: 11.5)).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 8)
-                Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.system(size: 11)).foregroundStyle(.secondary)
+                Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
             }
             if open {
                 if let html = message.html {
@@ -135,7 +135,7 @@ struct MessageCard: View {
                 } else {
                     let split = QuoteTrimmer.split(text: message.body)
                     Text(showQuoted || !split.trimmed ? message.body : split.main)
-                        .font(.system(size: 13.5))
+                        .font(.dm(size: 13.5))
                         .lineSpacing(2.5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,7 +163,7 @@ struct MessageCard: View {
     private var quoteToggle: some View {
         Button { withAnimation(.snappy(duration: 0.18)) { showQuoted.toggle() } } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 11, weight: .bold))
+                .font(.dm(size: 11, weight: .bold))
                 .foregroundStyle(.secondary)
                 .frame(width: 34, height: 18)
                 .background(Color.primary.opacity(showQuoted ? 0.12 : 0.07), in: Capsule())
@@ -212,7 +212,7 @@ struct MessageCard: View {
                         .help("Images senders use to see when you've opened their email were taken out (Settings → Privacy).")
                 }
             }
-            .font(.system(size: 11))
+            .font(.dm(size: 11))
         }
     }
 }
@@ -227,9 +227,9 @@ struct TrackingPill: View {
             HStack(spacing: 5) {
                 Image(systemName: tracking.status >= .opened ? "drop.fill" : "drop")
                 Text(ReadDrop(tracking: tracking).description)
-                Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.6)
+                Image(systemName: "chevron.down").font(.dm(size: 7, weight: .bold)).opacity(0.6)
             }
-            .font(.system(size: 11, weight: .medium))
+            .font(.dm(size: 11, weight: .medium))
             .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
             .padding(.horizontal, 9).frame(height: 22)
             .background((tracking.status >= .opened ? Theme.opened : Color.primary).opacity(0.08), in: Capsule())
@@ -278,7 +278,7 @@ struct AttachmentChips: View {
                 }
                 if let problem { Text(problem).foregroundStyle(.orange).lineLimit(2) }
             }
-            .font(.system(size: 11))
+            .font(.dm(size: 11))
         }
         .quickLookPreview($preview)
     }
@@ -290,8 +290,8 @@ struct AttachmentChips: View {
                 HStack(spacing: 7) {
                     Image(systemName: file.symbol).foregroundStyle(Theme.opened).frame(width: 16)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text(file.name).font(.system(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
-                        Text(file.sizeText).font(.system(size: 10)).foregroundStyle(.secondary)
+                        Text(file.name).font(.dm(size: 11.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                        Text(file.sizeText).font(.dm(size: 10)).foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: 170, alignment: .leading)
                 }
@@ -301,7 +301,7 @@ struct AttachmentChips: View {
             Button { download([file]) } label: {
                 Group {
                     if loading.contains(file.id) { ProgressView().controlSize(.mini) }
-                    else { Image(systemName: "arrow.down.circle").font(.system(size: 14)).foregroundStyle(.secondary) }
+                    else { Image(systemName: "arrow.down.circle").font(.dm(size: 14)).foregroundStyle(.secondary) }
                 }
                 .frame(width: 20, height: 20)
                 .contentShape(Rectangle())
@@ -394,20 +394,20 @@ struct DraftCard: View {
             Task { await store.openDraft(draft); opening = false }
         } label: {
             HStack(alignment: .top, spacing: 10) {
-                Image(systemName: "doc.text").font(.system(size: 14)).foregroundStyle(.red.opacity(0.8))
+                Image(systemName: "doc.text").font(.dm(size: 14)).foregroundStyle(.red.opacity(0.8))
                     .frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text("Draft").font(.system(size: 13, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
-                        Text(draft.date.listTime).font(.system(size: 11)).foregroundStyle(.secondary)
+                        Text("Draft").font(.dm(size: 13, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
+                        Text(draft.date.listTime).font(.dm(size: 11)).foregroundStyle(.secondary)
                     }
                     Text(draft.snippet.isEmpty ? "(Nothing written yet)" : draft.snippet)
-                        .font(.system(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
+                        .font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(2)
                 }
                 Spacer(minLength: 8)
                 Group {
                     if opening { ProgressView().controlSize(.small) }
-                    else { Image(systemName: "pencil").font(.system(size: 13, weight: .semibold)) }
+                    else { Image(systemName: "pencil").font(.dm(size: 13, weight: .semibold)) }
                 }
                 .frame(width: 30, height: 30)
                 .background(Theme.background, in: Circle())

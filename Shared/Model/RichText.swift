@@ -19,7 +19,7 @@ enum RichText {
         #endif
     }()
 
-    static var baseFont: PlatformFont { .systemFont(ofSize: fontSize) }
+    static var baseFont: PlatformFont { .systemFont(ofSize: (fontSize * TextScale.current).rounded()) }
 
     /// What new text starts with (no colour is stored, so it follows light and dark mode and isn't sent).
     static var baseAttributes: [NSAttributedString.Key: Any] {

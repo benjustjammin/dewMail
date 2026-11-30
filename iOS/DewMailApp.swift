@@ -138,13 +138,13 @@ private struct NarrowMail: View {
             }, titleAccessory: isDuo ? nil : AnyView(
                 HStack(spacing: 10) {
                     Button { withAnimation(.snappy(duration: 0.2)) { store.showsSearch.toggle() } } label: {
-                        Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                        Image(systemName: "magnifyingglass").font(.dm(size: 17, weight: .medium)).frame(width: 40, height: 40)
                     }
                     .buttonStyle(.plain)
                     .modifier(GlassCapsule())
                     .accessibilityLabel("Search")
                     Button { store.showsSettings = true } label: {
-                        Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                        Image(systemName: "gearshape").font(.dm(size: 17, weight: .medium)).frame(width: 40, height: 40)
                     }
                     .buttonStyle(.plain)
                     .modifier(GlassCapsule())
@@ -264,7 +264,7 @@ private struct DuoColumn: View {
                                 .overlay(alignment: .topTrailing) {
                                     if box == .inbox, store.unreadCount > 0 {
                                         Text("\(min(store.unreadCount, 99))")
-                                            .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                            .font(.dm(size: 10, weight: .bold)).foregroundStyle(.white)
                                             .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                                             .background(Theme.unread, in: Capsule())
                                             .offset(x: 2, y: 2)
@@ -286,7 +286,7 @@ private struct DuoColumn: View {
                 }
             }
         }
-        .font(.system(size: 19, weight: .medium))
+        .font(.dm(size: 19, weight: .medium))
         .animation(.snappy(duration: 0.2), value: thread?.id)
     }
 
@@ -317,13 +317,13 @@ private struct MailboxBar: View {
                 let selected = store.mailbox == box
                 Button { store.show(box) } label: {
                     Image(systemName: selected ? box.symbol + ".fill" : box.symbol)
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.dm(size: 18, weight: .medium))
                         .frame(width: 52, height: 40)
                         .background(selected ? Color.primary.opacity(0.08) : .clear, in: Capsule())
                         .overlay(alignment: .topTrailing) {
                             if box == .inbox, store.unreadCount > 0 {
                                 Text("\(min(store.unreadCount, 99))")
-                                    .font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                                    .font(.dm(size: 10, weight: .bold)).foregroundStyle(.white)
                                     .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
                                     .background(Theme.unread, in: Capsule())
                                     .offset(x: -4, y: 1)

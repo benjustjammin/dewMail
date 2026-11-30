@@ -1,10 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings, laid out like Dew's: a sidebar of sections on the Mac (General, Signatures, Privacy, Read Tracking,
-/// Shortcuts), a list of the same pages on iPhone.
+/// Settings, laid out like Dew's: a sidebar of pages on the Mac, a list of the same pages on iPhone. Grouped by who
+/// a setting belongs to: Account (your Google account and read tracking, the same on every device), then how this
+/// device's Dew Mail behaves (Inbox, Writing, Notifications, Appearance, Privacy, Downloads, Shortcuts).
 struct SettingsView: View {
-    @AppStorage("settingsTab") private var selection = "general"
+    @AppStorage("settingsTab") private var selection = "account"
 
     struct Page: Identifiable {
         let id: String
@@ -13,12 +14,13 @@ struct SettingsView: View {
     }
 
     static let pages = [
-        Page(id: "general", title: "General", symbol: "gearshape"),
+        Page(id: "account", title: "Account", symbol: "person.crop.circle"),
+        Page(id: "inbox", title: "Inbox", symbol: "tray"),
+        Page(id: "writing", title: "Writing", symbol: "square.and.pencil"),
+        Page(id: "notifications", title: "Notifications", symbol: "bell"),
         Page(id: "appearance", title: "Appearance", symbol: "paintbrush"),
-        Page(id: "signatures", title: "Signatures", symbol: "signature"),
-        Page(id: "downloads", title: "Downloads", symbol: "arrow.down.circle"),
         Page(id: "privacy", title: "Privacy", symbol: "hand.raised"),
-        Page(id: "tracking", title: "Tracking", symbol: "drop"),
+        Page(id: "downloads", title: "Downloads", symbol: "arrow.down.circle"),
         Page(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
     ]
 
@@ -37,17 +39,28 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(196)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            Self.page(selection).navigationTitle(Self.pages.first { $0.id == selection }?.title ?? "General")
+            Self.page(selection).navigationTitle(Self.pages.first { $0.id == selection }?.title ?? "Account")
         }
-        .frame(width: 740, height: 560)
+        .frame(width: 740, height: 580)
         #else
         List {
-            ForEach(Self.pages.filter { $0.id != "shortcuts" }) { page in
-                NavigationLink {
-                    Self.page(page.id).navigationTitle(page.title)
-                } label: {
-                    Label(page.title, systemImage: page.symbol)
+            Section {
+                NavigationLink { Self.page("account").navigationTitle("Account") } label: {
+                    Label("Account", systemImage: "person.crop.circle")
                 }
+            } footer: {
+                Text("Your Google account and read tracking: the same on all your devices.")
+            }
+            Section {
+                ForEach(Self.pages.filter { $0.id != "account" && $0.id != "shortcuts" }) { page in
+                    NavigationLink {
+                        Self.page(page.id).navigationTitle(page.title)
+                    } label: {
+                        Label(page.title, systemImage: page.symbol)
+                    }
+                }
+            } footer: {
+                Text("How Dew Mail works on this iPhone.")
             }
         }
         #endif
@@ -55,19 +68,35 @@ struct SettingsView: View {
 
     @ViewBuilder static func page(_ id: String) -> some View {
         switch id {
+        case "inbox": InboxSettings()
+        case "writing": WritingSettings()
+        case "notifications": NotificationSettings()
         case "appearance": AppearanceSettings()
-        case "signatures": SignaturesSettings()
         case "downloads": DownloadSettings()
         case "privacy": PrivacySettings()
-        case "tracking": TrackingSettings()
         case "shortcuts": ShortcutsSettings()
-        default: GeneralSettings()
+        default: AccountSettings()
         }
     }
 }
 
-private struct GeneralSettings: View {
+/// A last line on per-device pages, so it's clear these aren't account-wide.
+private struct ThisDeviceNote: View {
+    var body: some View {
+        #if os(macOS)
+        Text("These settings are for Dew Mail on this Mac.").font(.footnote).foregroundStyle(.tertiary)
+        #else
+        Text("These settings are for Dew Mail on this iPhone.").font(.footnote).foregroundStyle(.tertiary)
+        #endif
+    }
+}
+
+/// Your Google account, its addresses, and read tracking: all account-wide (Gmail and iCloud keep them in step).
+private struct AccountSettings: View {
     @Environment(MailStore.self) private var store
+    @State private var key = ""
+    @State private var host = ""
+    @State private var showingCode = false
 
     var body: some View {
         Form {
@@ -79,7 +108,7 @@ private struct GeneralSettings: View {
                     Button("Sign in with Google") { Task { await store.signIn() } }
                 }
             } header: {
-                Text("Account")
+                Text("Google")
             } footer: {
                 if !store.isSignedIn { Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary) }
             }
@@ -96,24 +125,70 @@ private struct GeneralSettings: View {
                 } header: {
                     Text("Addresses")
                 } footer: {
-                    Text("From Gmail's \"Send mail as\" settings. Replies go from the address the email was sent to, and you can choose any of them as you write.")
+                    Text("From Gmail's \"Send mail as\". Replies go from the address the email was sent to; choose any of them as you write.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             Section {
-                Toggle("Notify me of new emails", isOn: Bindable(store).notifyNewMail)
-                Picker("App icon number", selection: Bindable(store).badgeCount) {
-                    ForEach(MailStore.BadgeCount.allCases) { Text($0.title).tag($0) }
-                }
-                Toggle("Show drafts in the inbox", isOn: Bindable(store).showDraftsInList)
-                Toggle("Show starred at the top", isOn: Bindable(store).starredOnTop)
-                Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
-                Toggle("Mark as read when archiving", isOn: Bindable(store).markReadOnArchive)
+                LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }
+                LabeledContent("Key") { SecureField("Paste the key", text: $key).multilineTextAlignment(.trailing).labelsHidden() }
             } header: {
-                Text("Inbox")
+                Text("Read tracking")
             } footer: {
-                Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its read status until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
+                Text("The server that records opens and clicks. Entered once; your other devices get it through iCloud.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+            #if os(macOS)
+            Section {
+                if showingCode {
+                    HStack {
+                        Spacer()
+                        SetupQRCode(url: SetupLink(store: store).url)
+                            .frame(width: 190, height: 190)
+                            .padding(10)
+                            .background(.white, in: RoundedRectangle(cornerRadius: 10))
+                        Spacer()
+                    }
+                    Button("Hide QR Code") { showingCode = false }
+                } else {
+                    Button("Show QR Code") { showingCode = true }
+                }
+            } header: {
+                Text("Set up your iPhone")
+            } footer: {
+                Text("Point your iPhone's Camera at the code and tap the link: it copies the tracking server and key, and this Mac's inbox, reading and privacy choices. It includes your tracking key, so only show it to your own phone.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            #endif
+        }
+        .formStyle(.grouped)
+        .onAppear { key = store.tracker.key; host = store.tracker.host }
+        .onChange(of: key) { store.tracker.key = key }
+        .onChange(of: host) { store.tracker.host = host.trimmingCharacters(in: .whitespaces) }
+    }
+}
+
+private struct InboxSettings: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Starred at the top", isOn: Bindable(store).starredOnTop)
+                Toggle("Sent emails in the inbox", isOn: Bindable(store).sentInInbox)
+                Toggle("Draft marker on emails", isOn: Bindable(store).showDraftsInList)
+            } header: {
+                Text("The list")
+            } footer: {
+                Text("With sent emails in the inbox, a conversation where you sent the last email stays in view, with its read status, until you archive it or they reply.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("Conversations") {
+                Picker("Order", selection: Bindable(store).newestFirst) {
+                    Text("Oldest first").tag(false)
+                    Text("Newest first").tag(true)
+                }
+                Toggle("Mark as read when archiving", isOn: Bindable(store).markReadOnArchive)
             }
             Section {
                 Picker("Swipe left", selection: Bindable(store).swipeLeft) {
@@ -126,35 +201,61 @@ private struct GeneralSettings: View {
                 Text("Swipes")
             } footer: {
                 #if os(macOS)
-                Text("Swipe an email sideways with two fingers on the trackpad; let go once the colour shows to do it.")
+                Text("Two fingers sideways on the trackpad over an email; let go once the colour shows.")
                     .font(.footnote).foregroundStyle(.secondary)
                 #else
-                Text("Swipe an email sideways; let go once the colour shows to do it.")
+                Text("Swipe an email sideways; let go once the colour shows.")
                     .font(.footnote).foregroundStyle(.secondary)
                 #endif
             }
+            Section { } footer: { ThisDeviceNote() }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct WritingSettings: View {
+    @Environment(MailStore.self) private var store
+    @AppStorage("trackByDefault") private var trackByDefault = false
+
+    var body: some View {
+        Form {
             Section {
+                Toggle("Track new emails", isOn: $trackByDefault)
                 Picker("Undo send and delete", selection: Bindable(store).undoSeconds) {
                     Text("Off").tag(0)
                     ForEach([5, 10, 20, 30], id: \.self) { Text("\($0) seconds").tag($0) }
                 }
-            } header: {
-                Text("Sending")
             } footer: {
-                Text("Sending and deleting happen on screen straight away, but Gmail isn't told until this time is up, so you can undo. Quitting (or leaving the app on iPhone) does them at once.")
+                Text("Track starts on for each new email (you can turn it off as you write). Undo: Gmail isn't told about a send or delete until the time's up.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            SignaturesSections()
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct NotificationSettings: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("New emails", isOn: Bindable(store).notifyNewMail)
+            } footer: {
+                Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
-                Picker("Conversation order", selection: Bindable(store).newestFirst) {
-                    Text("Oldest first").tag(false)
-                    Text("Newest first").tag(true)
+                Picker("App icon number", selection: Bindable(store).badgeCount) {
+                    ForEach(MailStore.BadgeCount.allCases) { Text($0.title).tag($0) }
                 }
-            } header: {
-                Text("Reading")
             } footer: {
-                Text("The order of the emails in a conversation. The newest is always open; the others fold to a line.")
+                Text("New emails only counts unread ones that arrived since you last had Dew Mail open.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+            Section { } footer: { ThisDeviceNote() }
         }
         .formStyle(.grouped)
     }
@@ -166,6 +267,15 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Form {
+            Section {
+                Picker("Text size", selection: Bindable(TextScale.shared).choice) {
+                    ForEach(TextScale.Choice.allCases) { Text($0.title).tag($0) }
+                }
+            } footer: {
+                #if os(iOS)
+                Text("On top of your iPhone's Text Size (Settings › Display & Brightness).").font(.footnote).foregroundStyle(.secondary)
+                #endif
+            }
             #if os(iOS)
             Section {
                 ForEach(Mailbox.allCases.filter { $0 != .inbox }) { box in
@@ -205,12 +315,13 @@ private struct AppearanceSettings: View {
     }
 }
 
-private struct SignaturesSettings: View {
+/// Your signatures (synced through iCloud), as sections of the Writing page.
+private struct SignaturesSections: View {
     @Environment(MailStore.self) private var store
     @State private var editing: Signature?
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 if store.signatures.all.isEmpty {
                     Text("No signatures yet.").foregroundStyle(.secondary)
@@ -235,8 +346,10 @@ private struct SignaturesSettings: View {
                             .buttonStyle(.borderless)
                     }
                 }
+            } header: {
+                Text("Signatures")
             } footer: {
-                Text("The ticked one goes on new emails, and an address's own Gmail signature on emails from that address. Pick another, or none, as you write. Synced to your other devices through iCloud.")
+                Text("The ticked one goes on new emails (an address's own Gmail signature on emails from it). Pick another as you write. Synced through iCloud, so they're the same on all your devices.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
@@ -252,7 +365,6 @@ private struct SignaturesSettings: View {
                 }
             }
         }
-        .formStyle(.grouped)
         .sheet(item: $editing) { SignatureEditor(signature: $0) }
     }
 
@@ -339,59 +451,6 @@ private struct PrivacySettings: View {
     }
 }
 
-private struct TrackingSettings: View {
-    @Environment(MailStore.self) private var store
-    @AppStorage("trackByDefault") private var trackByDefault = false
-    @State private var showingCode = false
-    @State private var key = ""
-    @State private var host = ""
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Track new emails by default", isOn: $trackByDefault)
-            } footer: {
-                Text("Turn Track on for an email and you'll see when it's delivered, opened and clicked: hover or tap the drop for every open. Apple Mail's pre-loading shows as Delivered, not Opened, and some company mail systems block it, so treat Opened as \"very likely\". Clicks are certain.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            Section {
-                LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }
-                LabeledContent("Key") { SecureField("Paste the key", text: $key).multilineTextAlignment(.trailing).labelsHidden() }
-            } header: {
-                Text("Tracking server")
-            } footer: {
-                Text("Entered once and synced to your other devices through iCloud.").font(.footnote).foregroundStyle(.secondary)
-            }
-            #if os(macOS)
-            Section {
-                if showingCode {
-                    HStack {
-                        Spacer()
-                        SetupQRCode(url: SetupLink(store: store).url)
-                            .frame(width: 190, height: 190)
-                            .padding(10)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 10))
-                        Spacer()
-                    }
-                    Button("Hide QR Code") { showingCode = false }
-                } else {
-                    Button("Show QR Code") { showingCode = true }
-                }
-            } header: {
-                Text("Set up your iPhone")
-            } footer: {
-                Text("Point your iPhone's Camera at the code and tap the Dew Mail link: it copies the tracking server and key, and your inbox, reading and privacy choices. The code includes your tracking key, so only show it to your own phone. Sign in to Gmail on the iPhone itself.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            #endif
-        }
-        .formStyle(.grouped)
-        .onAppear { key = store.tracker.key; host = store.tracker.host }
-        .onChange(of: key) { store.tracker.key = key }
-        .onChange(of: host) { store.tracker.host = host.trimmingCharacters(in: .whitespaces) }
-    }
-}
-
 private struct ShortcutsSettings: View {
     @Environment(MailStore.self) private var store
     private let groups = ShortcutsList.groups
@@ -429,7 +488,7 @@ struct SignatureEditor: View {
             TextField("Name", text: $signature.name).textFieldStyle(.roundedBorder)
             if signature.text != nil {
                 TextEditor(text: $text)
-                    .font(.system(size: 13))
+                    .font(.dm(size: 13))
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
@@ -440,7 +499,7 @@ struct SignatureEditor: View {
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
                 Text("HTML").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $html)
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.dm(size: 11, design: .monospaced))
                     .autocorrectionDisabled()
                     .scrollContentBackground(.hidden)
                     .padding(8)

@@ -203,7 +203,7 @@ struct FormatBar: View {
     private func button(_ symbol: String, _ help: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 12, weight: .medium))
+                .font(.dm(size: 12, weight: .medium))
                 .frame(width: 26, height: 24)
                 .foregroundStyle(on ? Theme.opened : Color.secondary)
                 .background(on ? Theme.opened.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))

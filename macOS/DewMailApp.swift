@@ -50,12 +50,12 @@ struct MailWindow: View {
                 HStack(spacing: 2) {
                     Spacer()
                     Button { showingShortcuts.toggle() } label: {
-                        Image(systemName: "keyboard").font(.system(size: 13)).frame(width: 30, height: 30)
+                        Image(systemName: "keyboard").font(.dm(size: 13)).frame(width: 30, height: 30)
                     }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Keyboard shortcuts (⌘/)")
                     .keyboardShortcut("/", modifiers: .command)
                     .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) { ShortcutsList() }
-                    SettingsLink { Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 30, height: 30) }
+                    SettingsLink { Image(systemName: "gearshape").font(.dm(size: 13)).frame(width: 30, height: 30) }
                         .buttonStyle(.plain).foregroundStyle(.secondary).help("Settings (⌘,)")
                 }
             }

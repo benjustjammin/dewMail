@@ -62,7 +62,7 @@ struct ComposeView: View {
                     Spacer(minLength: 0)
                     if let reply, !inline {
                         Text("Replying to \(reply.latest.from.displayName)'s email of \(reply.latest.date.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
+                            .font(.dm(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
                 .padding(.leading, 5).padding(.top, 8)
@@ -88,7 +88,7 @@ struct ComposeView: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(dropping ? 0.6 : 0), lineWidth: 2))
 
             if let problem {
-                Label(problem, systemImage: "exclamationmark.triangle").font(.system(size: 11.5)).foregroundStyle(.orange)
+                Label(problem, systemImage: "exclamationmark.triangle").font(.dm(size: 11.5)).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             if showingLater { laterPanel }
@@ -145,9 +145,9 @@ struct ComposeView: View {
         HStack(spacing: 10) {
             if inline {
                 Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
-                Text("Reply to \(store.draft?.to ?? "")").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
+                Text("Reply to \(store.draft?.to ?? "")").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
             } else {
-                Text(reply == nil ? "New Email" : "Reply").font(.system(size: 15, weight: .semibold))
+                Text(reply == nil ? "New Email" : "Reply").font(.dm(size: 15, weight: .semibold))
             }
             Spacer()
             if inline {
@@ -164,12 +164,12 @@ struct ComposeView: View {
                     .help("Close; the draft is kept in Drafts")
             }
         }
-        .font(.system(size: 12))
+        .font(.dm(size: 12))
     }
 
     private var fromRow: some View {
         HStack(spacing: 10) {
-            Text("From").font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+            Text("From").font(.dm(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
             // A plain menu (the address and a chevron), like the signature menu.
             Menu {
                 ForEach(store.aliases) { alias in
@@ -182,7 +182,7 @@ struct ComposeView: View {
             } label: {
                 HStack(spacing: 4) {
                     Text(store.aliases.first { $0.id == store.draft?.from }?.email ?? "Choose")
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.dm(size: 9, weight: .semibold)).foregroundStyle(.secondary)
                 }
                 .foregroundStyle(.primary)
             }
@@ -192,16 +192,16 @@ struct ComposeView: View {
             .fixedSize()
             Spacer()
         }
-        .font(.system(size: 13))
+        .font(.dm(size: 13))
         .padding(.horizontal, inline ? 12 : 2)
         .padding(.vertical, 5)
     }
 
     private func field(_ label: String, text: Binding<String>, prompt: String, focus field: Field) -> some View {
         HStack(spacing: 10) {
-            Text(label).font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+            Text(label).font(.dm(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
             TextField(prompt, text: text)
-                .textFieldStyle(.plain).font(.system(size: 13))
+                .textFieldStyle(.plain).font(.dm(size: 13))
                 .focused($focus, equals: field)
                 #if os(iOS)
                 .keyboardType(field == .to ? .emailAddress : .default)
@@ -228,9 +228,9 @@ struct ComposeView: View {
                 HStack(spacing: 3) {
                     Image(systemName: "signature")
                     Text(signature?.name ?? "No signature")
-                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.dm(size: 8, weight: .semibold))
                 }
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+                .font(.dm(size: 11)).foregroundStyle(.secondary)
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
@@ -250,7 +250,7 @@ struct ComposeView: View {
                         Button { store.draft?.attachments.removeAll { $0.id == file.id } } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(.tertiary)
                     }
-                    .font(.system(size: 11))
+                    .font(.dm(size: 11))
                     .padding(.horizontal, 8).frame(height: 24)
                     .background(Theme.card, in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
@@ -263,7 +263,7 @@ struct ComposeView: View {
         let track = store.draft?.track ?? false
         return HStack(spacing: 8) {
             Button { attaching = true } label: {
-                Image(systemName: "paperclip").font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                Image(systemName: "paperclip").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: 26, height: 26)
                     .background(Theme.card, in: Circle())
                     .overlay(Circle().strokeBorder(Color.primary.opacity(0.08)))
@@ -275,7 +275,7 @@ struct ComposeView: View {
                     Image(systemName: track ? "drop.fill" : "drop")
                     Text("Track")
                 }
-                .font(.system(size: 12, weight: .medium))
+                .font(.dm(size: 12, weight: .medium))
                 .foregroundStyle(track ? Theme.opened : Color.secondary)
                 .padding(.horizontal, 10).frame(height: 26)
                 .background(track ? Theme.opened.opacity(0.12) : Theme.card, in: Capsule())
@@ -285,7 +285,7 @@ struct ComposeView: View {
             .help("Know when this email is opened and its links are clicked")
             if track {
                 Toggle("Notify me", isOn: draft.notify)
-                    .font(.system(size: 12))
+                    .font(.dm(size: 12))
                     #if os(macOS)
                     .toggleStyle(.checkbox)
                     #endif
@@ -298,7 +298,7 @@ struct ComposeView: View {
                     HStack(spacing: 6) {
                         Text(sending ? "Sending…" : "Send")
                         #if os(macOS)
-                        Text("⌘↩").font(.system(size: 10.5)).opacity(0.5)
+                        Text("⌘↩").font(.dm(size: 10.5)).opacity(0.5)
                         #endif
                     }
                     .padding(.leading, 14).padding(.trailing, 10).frame(height: 28)
@@ -311,7 +311,7 @@ struct ComposeView: View {
                     if !showingLater { pickedTime = Self.laterChoices()[1].1 }
                     withAnimation(.snappy(duration: 0.2)) { showingLater.toggle() }
                 } label: {
-                    Image(systemName: "chevron.up").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "chevron.up").font(.dm(size: 10, weight: .bold))
                         .rotationEffect(.degrees(showingLater ? 180 : 0))
                         .frame(width: 30, height: 28).contentShape(Rectangle())
                 }
@@ -319,7 +319,7 @@ struct ComposeView: View {
                 .help("Send later")
                 .accessibilityLabel("Send later")
             }
-            .font(.system(size: 12.5, weight: .semibold))
+            .font(.dm(size: 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
             .background(Theme.compose, in: Capsule())
             .opacity(unsendable ? 0.45 : 1)
@@ -334,10 +334,10 @@ struct ComposeView: View {
     private var laterPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Label("Send later", systemImage: "clock").font(.system(size: 12.5, weight: .semibold))
+                Label("Send later", systemImage: "clock").font(.dm(size: 12.5, weight: .semibold))
                 Spacer()
                 Button { withAnimation(.snappy(duration: 0.2)) { showingLater = false } } label: { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.system(size: 11, weight: .semibold))
+                    .buttonStyle(.plain).foregroundStyle(.secondary).font(.dm(size: 11, weight: .semibold))
                     .accessibilityLabel("Close")
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -345,9 +345,9 @@ struct ComposeView: View {
                     ForEach(Self.laterChoices(), id: \.0) { title, date in
                         Button { pickedTime = date } label: {
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(title).font(.system(size: 12, weight: .medium))
+                                Text(title).font(.dm(size: 12, weight: .medium))
                                 Text(date.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
-                                    .font(.system(size: 10.5)).foregroundStyle(.secondary)
+                                    .font(.dm(size: 10.5)).foregroundStyle(.secondary)
                             }
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .background(Self.sameMinute(pickedTime, date) ? Theme.opened.opacity(0.12) : Theme.card,
@@ -364,7 +364,7 @@ struct ComposeView: View {
                 timeMenu
                 Spacer()
                 Button { schedule(at: pickedTime) } label: {
-                    Text("Schedule").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.composeText)
+                    Text("Schedule").font(.dm(size: 12.5, weight: .semibold)).foregroundStyle(Theme.composeText)
                         .padding(.horizontal, 14).frame(height: 28).background(Theme.compose, in: Capsule())
                 }
                 .buttonStyle(.plain)
@@ -421,9 +421,9 @@ struct ComposeView: View {
 
     private func pill(_ title: String, symbol: String) -> some View {
         HStack(spacing: 5) {
-            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(.secondary)
-            Text(title).font(.system(size: 12.5, weight: .medium))
-            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+            Image(systemName: symbol).font(.dm(size: 11)).foregroundStyle(.secondary)
+            Text(title).font(.dm(size: 12.5, weight: .medium))
+            Image(systemName: "chevron.down").font(.dm(size: 8, weight: .bold)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 10).frame(height: 28)
         .background(Theme.card, in: Capsule())
