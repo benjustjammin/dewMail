@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (5)</title>
+      <sparkle:version>5</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Swipe emails to archive, delete, star or mark read (choose which in Settings; two fingers on the trackpad); Esc closes the open email back to the list; archiving can mark as read.</description>
+      <pubDate>Mon, 30 Nov 2026 16:06:52 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-5/DewMail.dmg" sparkle:edSignature="J4N2EnHjj7N0eJVHhK0eumHJK6oCJKwuxW6G8u+JtS2Nx8lB0hy+V1VCudYNHMwnz/6zcMR1EN/ARUpUcv3qDg==" length="2438348" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (4)</title>
       <sparkle:version>4</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
