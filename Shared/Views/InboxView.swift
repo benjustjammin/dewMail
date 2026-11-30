@@ -582,15 +582,24 @@ struct ComposeButton: View {
     /// Just the pencil, in a circle the height of the large one (the Mac's title when a conversation is open).
     var iconOnly = false
 
+    /// Whether the C key cap is showing (Mac, with key caps on).
+    private var showsKey: Bool {
+        #if os(macOS)
+        store.showKeyHints
+        #else
+        false
+        #endif
+    }
+
     var body: some View {
         Button { store.compose() } label: {
             HStack(spacing: 7) {
                 Image(systemName: "square.and.pencil")
-                if !compact && !iconOnly {
-                    Text("Compose").lineLimit(1)
+                if !compact {
+                    if !iconOnly { Text("Compose").lineLimit(1) }
                     #if os(macOS)
                     if store.showKeyHints {
-                        // A key cap like the others, light on the dark button.
+                        // A key cap like the others, light on the dark button (kept when the word is dropped).
                         Text("C").font(.system(size: 10, weight: .semibold, design: .rounded))
                             .foregroundStyle(Theme.composeText.opacity(0.75))
                             .frame(minWidth: 16, minHeight: 16)
@@ -601,8 +610,8 @@ struct ComposeButton: View {
             }
             .font(.system(size: large || iconOnly ? 14 : 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
-            .padding(.horizontal, compact || iconOnly ? 0 : large ? 18 : 13)
-            .frame(width: compact ? 48 : iconOnly ? 40 : nil, height: compact ? 48 : large || iconOnly ? 40 : 28)
+            .padding(.horizontal, compact ? 0 : iconOnly ? (showsKey ? 13 : 0) : large ? 18 : 13)
+            .frame(width: compact ? 48 : iconOnly && !showsKey ? 40 : nil, height: compact ? 48 : large || iconOnly ? 40 : 28)
             .background(Theme.compose, in: Capsule())
             .fixedSize()
         }
