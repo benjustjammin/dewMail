@@ -8,6 +8,12 @@ struct ThreadView: View {
     let thread: MailThread
     /// Beside the list (Mac, open iPhone Duo, iPad): the actions sit above the subject, with a close button.
     var inPane = false
+    /// Mac: popped out into its own window (its ✕ closes the window).
+    var inWindow = false
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismissWindow
+    #endif
     /// iPhone Duo: Back and the actions live in the side column instead.
     @Environment(\.duoLayout) private var duo
     @State private var expanded: Set<Message.ID> = []
@@ -27,7 +33,25 @@ struct ThreadView: View {
                     if showsPaneActions {
                         HStack(spacing: 6) {
                             ConversationActions(thread: thread)
-                            Button { store.selectedID = nil } label: {
+                            #if os(macOS)
+                            if !inWindow {
+                                // Its own window, so the list has the room back.
+                                Button {
+                                    openWindow(id: "conversation", value: thread.id)
+                                    store.selectedID = nil
+                                } label: {
+                                    Image(systemName: "macwindow.on.rectangle").frame(width: 26, height: 26).contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain).foregroundStyle(.secondary).help("Open in its own window")
+                                .accessibilityLabel("Open in its own window")
+                            }
+                            #endif
+                            Button {
+                                #if os(macOS)
+                                if inWindow { dismissWindow(); return }
+                                #endif
+                                store.selectedID = nil
+                            } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "xmark")
                                     #if os(macOS)
@@ -38,6 +62,7 @@ struct ThreadView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                            .keyboardShortcut(inWindow ? .cancelAction : nil)   // Esc closes a popped-out window
                         }
                         .padding(.bottom, 4)
                     }
@@ -460,3 +485,27 @@ struct ScheduledCard: View {
             .strokeBorder(Theme.opened.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 }
+
+#if os(macOS)
+/// A conversation in its own window (popped out of the pane). Closes itself if the conversation goes (deleted).
+struct ConversationWindow: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let id: MailThread.ID
+
+    var body: some View {
+        Group {
+            if let thread = store.threads.first(where: { $0.id == id }) {
+                ThreadView(thread: thread, inWindow: true)
+                    .navigationTitle(thread.subject)
+            } else {
+                ContentUnavailableView("This conversation has gone", systemImage: "tray")
+            }
+        }
+        .frame(minWidth: 520, minHeight: 420)
+        .background(Theme.background)
+        .onAppear { store.ensureLoaded(id) }
+        .onChange(of: store.threads.contains { $0.id == id }) { _, exists in if !exists { dismiss() } }
+    }
+}
+#endif

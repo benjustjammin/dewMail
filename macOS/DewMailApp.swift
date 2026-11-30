@@ -26,6 +26,13 @@ struct DewMailApp: App {
             }
         }
 
+        // A conversation popped out of the pane into its own window.
+        WindowGroup("Conversation", id: "conversation", for: String.self) { $id in
+            if let id { ConversationWindow(id: id).environment(store) }
+        }
+        .defaultSize(width: 760, height: 820)
+        .windowToolbarStyle(.unifiedCompact)
+
         Settings { SettingsView().environment(store) }
     }
 }
@@ -35,6 +42,7 @@ struct DewMailApp: App {
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     @FocusState private var searchFocused: Bool
     @State private var showingShortcuts = false
 
@@ -86,6 +94,7 @@ struct MailWindow: View {
             DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
+            if let id = UserDefaults.standard.string(forKey: "DewMailPopOut") { openWindow(id: "conversation", value: id) }   // debug
         }
         .onChange(of: store.unreadCount) { store.updateBadge() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.lookedAtInbox() }

@@ -513,6 +513,16 @@ final class MailStore {
         applyTracking()
     }
 
+    /// Fetches a conversation's full text if it hasn't been yet (a popped-out window).
+    func ensureLoaded(_ id: MailThread.ID) {
+        guard let thread = threads.first(where: { $0.id == id }) else { return }
+        if thread.isUnread {
+            update(id) { $0.isUnread = false }
+            remote { try await $0.modify(id, remove: ["UNREAD"]) }
+        }
+        if !thread.isLoaded { Task { await load(id) } }
+    }
+
     /// The conversation on screen stays read, even if Gmail hasn't caught up with "read" by the time a fetch of it
     /// comes back (otherwise opening it, from a notification especially, could leave it unread).
     private func keepOpenOneRead(_ id: MailThread.ID) {
