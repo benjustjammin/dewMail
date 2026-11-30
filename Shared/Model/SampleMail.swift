@@ -19,7 +19,10 @@ enum SampleMail {
             MailThread(id: "t1", subject: "Signed quote: Grafton Underwood rewire", messages: [
                 Message(id: "m1", from: me, to: [sarah], date: ago(30),
                         body: "Hi Sarah,\n\nAttached is the quote for the full rewire, including the new consumer unit and EV charger. Happy to walk through it on site Thursday.\n\nThanks,\nBen",
-                        isFromMe: true, tracking: Tracking(status: .clicked, openedAt: ago(26), opens: 3, clicked: "Quote-1142.pdf")),
+                        isFromMe: true, tracking: Tracking(status: .clicked, openedAt: ago(26), opens: 3, clicked: "Quote-1142.pdf", events: [
+                            TrackEvent(kind: .delivered, at: ago(29.9)), TrackEvent(kind: .opened, at: ago(26)),
+                            TrackEvent(kind: .clicked, at: ago(25.9), detail: "https://example.com/Quote-1142.pdf"),
+                            TrackEvent(kind: .opened, at: ago(6)), TrackEvent(kind: .opened, at: ago(2.3))])),
                 Message(id: "m2", from: sarah, to: [me], date: ago(2.1),
                         body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah"),
             ], isStarred: true, isUnread: true),

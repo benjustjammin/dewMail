@@ -14,7 +14,7 @@ struct GmailAPI {
     }
 
     /// A conversation: headers and snippets only, or every message's full text.
-    func thread(_ id: String, full: Bool, me: String) async throws -> MailThread {
+    func thread(_ id: String, full: Bool, me: Set<String>) async throws -> MailThread {
         let query = ["format": full ? "full" : "metadata"]
         let headers: [String: [String]] = full ? [:] : ["metadataHeaders": ["From", "To", "Subject", "Date", "Message-ID"]]
         let json = try await get("threads/\(id)", query, repeating: headers)
@@ -31,19 +31,41 @@ struct GmailAPI {
     }
 
     /// Sends an RFC 822 message, in its conversation if it's a reply. Returns the new message's and conversation's IDs.
+    /// Large emails (attachments) go through Gmail's upload endpoint, which takes up to 35 MB.
     func send(raw: Data, threadID: String?) async throws -> (message: String, thread: String) {
-        var body: [String: Any] = ["raw": raw.base64URL]
-        if let threadID { body["threadId"] = threadID }
-        let json = try await send("messages/send", body)
+        let json: [String: Any]
+        if raw.count < 3_000_000 {
+            var body: [String: Any] = ["raw": raw.base64URL]
+            if let threadID { body["threadId"] = threadID }
+            json = try await send("messages/send", body)
+        } else {
+            let boundary = "dew-" + GoogleAuth.randomString(12)
+            var request = URLRequest(url: URL(string: "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart")!)
+            request.httpMethod = "POST"
+            request.setValue("multipart/related; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+            let metadata = try JSONSerialization.data(withJSONObject: threadID.map { ["threadId": $0] } ?? [:])
+            var body = Data("--\(boundary)\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n".utf8)
+            body += metadata
+            body += Data("\r\n--\(boundary)\r\nContent-Type: message/rfc822\r\n\r\n".utf8)
+            body += raw
+            body += Data("\r\n--\(boundary)--\r\n".utf8)
+            request.httpBody = body
+            request.timeoutInterval = 300
+            json = try await perform(request)
+        }
         return (json["id"] as? String ?? "", json["threadId"] as? String ?? threadID ?? "")
     }
 
-    /// Your Gmail signature (HTML) for the address you send from, if you've set one.
-    func signature() async throws -> String? {
+    /// The addresses you can send from (your account and its "Send mail as" aliases), each with its signature.
+    func aliases() async throws -> [Alias] {
         let list = try await get("settings/sendAs", [:])["sendAs"] as? [[String: Any]] ?? []
-        let mine = list.first { $0["isDefault"] as? Bool == true } ?? list.first { $0["isPrimary"] as? Bool == true }
-        let html = mine?["signature"] as? String
-        return html?.isEmpty == false ? html : nil
+        return list.compactMap { item in
+            guard let email = item["sendAsEmail"] as? String,
+                  item["verificationStatus"] as? String ?? "accepted" == "accepted" || item["isPrimary"] as? Bool == true else { return nil }
+            let signature = item["signature"] as? String
+            return Alias(email: email, name: item["displayName"] as? String ?? "",
+                         signature: signature?.isEmpty == false ? signature : nil, isDefault: item["isDefault"] as? Bool == true)
+        }
     }
 
     /// Where Gmail's change history is now (a cheap marker to ask "what changed since?" from).
@@ -114,7 +136,7 @@ struct GmailAPI {
 
     // MARK: Parsing
 
-    private static func message(_ json: [String: Any], full: Bool, me: String) -> Message {
+    private static func message(_ json: [String: Any], full: Bool, me: Set<String>) -> Message {
         let payload = json["payload"] as? [String: Any] ?? [:]
         let headers = Dictionary((payload["headers"] as? [[String: String]] ?? []).compactMap { header -> (String, String)? in
             guard let name = header["name"]?.lowercased(), let value = header["value"] else { return nil }
@@ -129,7 +151,7 @@ struct GmailAPI {
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
                        date: Date(timeIntervalSince1970: millis / 1000),
                        body: full ? (bodyText(payload) ?? snippet) : snippet,
-                       isFromMe: labels.contains("SENT") || from.email.caseInsensitiveCompare(me) == .orderedSame,
+                       isFromMe: labels.contains("SENT") || me.contains(from.email.lowercased()),
                        subject: headers["subject"], html: html, messageID: headers["message-id"])
     }
 

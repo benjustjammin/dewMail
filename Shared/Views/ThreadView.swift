@@ -1,45 +1,57 @@
 import SwiftUI
 
-/// A conversation, Newton-style (older messages fold to a line; the newest is open): full screen on iPhone, in the
-/// pane beside the list on the Mac, with the actions and their keys under the subject.
+/// A conversation: each message on its own card (older ones folded to a line, the newest open), the subject above,
+/// and on the Mac the actions with their keys and your reply writing at the bottom of the pane. Full screen on iPhone.
 struct ThreadView: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
     @State private var expanded: Set<Message.ID> = []
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(thread.subject).font(.system(size: 19, weight: .semibold)).textSelection(.enabled)
-                    Spacer()
-                    if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange) }
+        ScrollViewReader { scroller in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
                     #if os(macOS)
-                    Button { store.selectedID = nil } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)) }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                    HStack(spacing: 6) {
+                        ConversationActions(thread: thread)
+                        Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 26, height: 26) }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Close (Esc)")
+                    }
+                    .padding(.bottom, 4)
                     #endif
-                }
-                #if os(macOS)
-                ConversationActions(thread: thread)
-                #endif
-                VStack(spacing: 0) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(thread.subject).font(.system(size: 19, weight: .semibold)).tracking(-0.2).textSelection(.enabled)
+                        Spacer()
+                        if thread.isStarred { Image(systemName: "star.fill").foregroundStyle(.orange).font(.system(size: 13)) }
+                    }
+                    .padding(.bottom, 2)
                     ForEach(thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
-                        MessageView(message: message, open: open)
-                            .contentShape(Rectangle())
+                        MessageCard(message: message, open: open)
                             .onTapGesture {
                                 guard message.id != thread.latest.id else { return }
                                 withAnimation(.snappy(duration: 0.18)) { if open { expanded.remove(message.id) } else { expanded.insert(message.id) } }
                             }
-                        if message.id != thread.latest.id { Divider().opacity(0.5) }
                     }
-                    if !thread.isLoaded { ProgressView().padding(10) }
+                    if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
+                    Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
-            .padding(16)
+            #if os(macOS)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let draft = store.draft, draft.replyTo?.id == thread.id, !store.isComposing {
+                    ComposeView(inline: true)
+                        .padding(.horizontal, 14).padding(.bottom, 14)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .onAppear { withAnimation { scroller.scrollTo("end") } }
+                }
+            }
+            .animation(.snappy(duration: 0.2), value: store.draft?.replyTo?.id == thread.id && !store.isComposing)
+            #endif
         }
         .background(Theme.background)
         #if os(iOS)
@@ -57,20 +69,22 @@ struct ThreadView: View {
     }
 }
 
-/// One message in a conversation. Folded: a single line (who, a line of it, when). Open: who it's to, the email as
-/// designed (remote images held back until you allow them), and, on what you sent, how its tracking is doing.
-struct MessageView: View {
+/// One message on its card. Folded: who, a line of it, when. Open: who it's to, the email (HTML as designed, with
+/// trackers taken out), and on what you sent, the read status (tap or hover for every open and click).
+struct MessageCard: View {
+    @Environment(MailStore.self) private var store
     let message: Message
     let open: Bool
-    @State private var allowImages = false
+    @State private var allowImages: Bool?
+    @State private var cleaned: (html: String, removed: Int)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center, spacing: 9) {
-                Avatar(person: message.from, size: 24)
-                VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .center, spacing: 10) {
+                Avatar(person: message.from, size: 28)
+                VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 6) {
-                        Text(message.isFromMe ? "You" : message.from.displayName).font(.system(size: 12.5, weight: .semibold))
+                        Text(message.isFromMe ? "You" : message.from.displayName).font(.system(size: 13, weight: .semibold))
                         if let tracking = message.tracking { ReadDrop(tracking: tracking) }
                     }
                     Text(open ? "to " + message.to.map(\.displayName).joined(separator: ", ")
@@ -82,30 +96,77 @@ struct MessageView: View {
             }
             if open {
                 if let html = message.html {
-                    if !allowImages, html.range(of: "<img[^>]+src=[\"']?https?:", options: [.regularExpression, .caseInsensitive]) != nil {
-                        Button { allowImages = true } label: {
-                            Label("Images are hidden so the sender can't tell you've opened it. Load images", systemImage: "photo")
-                                .font(.system(size: 11))
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    HTMLMessage(html: html, allowRemote: allowImages)
-                        .padding(.leading, 33)
+                    let page = cleaned?.html ?? html
+                    let images = allowImages ?? store.loadImages
+                    imageBar(page: page, images: images)
+                    HTMLMessage(html: page, allowRemote: images)
                 } else {
                     Text(message.body)
                         .font(.system(size: 13.5))
                         .lineSpacing(2.5)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 33)
                 }
                 if let tracking = message.tracking, tracking.status >= .delivered {
-                    Text(ReadDrop(tracking: tracking).description)
-                        .font(.system(size: 11)).foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
-                        .padding(.leading, 33)
+                    TrackingPill(tracking: tracking)
                 }
             }
         }
-        .padding(.vertical, 9)
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.03), radius: 5, y: 1)
+        .contentShape(Rectangle())
+        .onAppear(perform: clean)
+        .onChange(of: store.blockTrackers) { clean() }
+        .onChange(of: message.html) { clean() }
+    }
+
+    private func clean() {
+        guard let html = message.html else { return }
+        cleaned = TrackerFilter.clean(html, blockTrackers: store.blockTrackers, ownHost: store.tracker.host)
+    }
+
+    /// Images: hidden (with Load images) or shown (with Hide images), and how many trackers were taken out.
+    @ViewBuilder private func imageBar(page: String, images: Bool) -> some View {
+        let hasRemote = page.range(of: "<img[^>]+src=[\"']?(https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil
+        let removed = cleaned?.removed ?? 0
+        if hasRemote || removed > 0 {
+            HStack(spacing: 10) {
+                if hasRemote {
+                    Button { allowImages = !images } label: {
+                        Label(images ? "Hide images" : "Images are hidden. Load images", systemImage: images ? "photo" : "photo.badge.exclamationmark")
+                    }
+                    .buttonStyle(.borderless)
+                }
+                if removed > 0 {
+                    Label("\(removed) tracker\(removed == 1 ? "" : "s") blocked", systemImage: "hand.raised")
+                        .foregroundStyle(.secondary)
+                        .help("Images senders use to see when you've opened their email were taken out (Settings → Privacy).")
+                }
+            }
+            .font(.system(size: 11))
+        }
+    }
+}
+
+/// "Opened 12:24 · 3 times" under a sent message; tap for the full timeline.
+struct TrackingPill: View {
+    let tracking: Tracking
+    @State private var showing = false
+
+    var body: some View {
+        Button { showing.toggle() } label: {
+            HStack(spacing: 5) {
+                Image(systemName: tracking.status >= .opened ? "drop.fill" : "drop")
+                Text(ReadDrop(tracking: tracking).description)
+                Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).opacity(0.6)
+            }
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
+            .padding(.horizontal, 9).frame(height: 22)
+            .background((tracking.status >= .opened ? Theme.opened : Color.primary).opacity(0.08), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .popover(isPresented: $showing, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
     }
 }

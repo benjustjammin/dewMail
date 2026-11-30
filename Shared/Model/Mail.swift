@@ -30,6 +30,37 @@ struct Tracking: Hashable, Codable {
     var opens = 0
     var clicked: String?
     var notify = true
+    /// Each open, delivery and click with when it happened (newest 30), for the details popup. Optional so records
+    /// saved before it existed still load.
+    var events: [TrackEvent]?
+}
+
+/// One thing the tracking server saw.
+struct TrackEvent: Hashable, Codable {
+    enum Kind: String, Codable { case delivered, opened, clicked }
+    var kind: Kind
+    var at: Date
+    /// For clicks, the link.
+    var detail: String?
+}
+
+/// An address you can send from: your Gmail account and its "Send mail as" aliases, each with its own signature.
+struct Alias: Hashable, Codable, Identifiable {
+    var email: String
+    var name: String
+    var signature: String?
+    var isDefault = false
+    var id: String { email.lowercased() }
+    var person: Person { Person(name: name, email: email) }
+}
+
+/// A file going out with an email.
+struct Attachment: Identifiable, Hashable {
+    let id = UUID()
+    var name: String
+    var type: String
+    var data: Data
+    var size: String { ByteCountFormatter.string(fromByteCount: Int64(data.count), countStyle: .file) }
 }
 
 struct Message: Identifiable, Hashable {

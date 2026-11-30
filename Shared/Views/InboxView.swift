@@ -29,11 +29,15 @@ struct InboxView: View {
                                         .onTapGesture {
                                             if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
                                         }
-                                    if index < section.threads.count - 1 { Divider().padding(.leading, 56) }
+                                    if index < section.threads.count - 1 {
+                                        let next = section.threads[index + 1].id
+                                        Divider().padding(.leading, 56)
+                                            .opacity(onOpen == nil && (store.selectedID == thread.id || store.selectedID == next) ? 0 : 1)
+                                    }
                                 }
                             }
-                            .padding(.vertical, 4)
-                            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .background(Theme.card)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .shadow(color: .black.opacity(0.035), radius: 6, y: 1)
                         }
                     }
@@ -153,11 +157,9 @@ struct InboxRow: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(isOpen ? Color.accentColor.opacity(0.07) : hovering ? Color.primary.opacity(0.03) : .clear,
-                    in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .contextMenu {
@@ -201,11 +203,33 @@ struct ConversationActions: View {
 }
 
 /// Dew's read status on a sent email, Newton's ticks reimagined as a drop: grey outline = delivered, blue = opened,
-/// blue with an arrow = a link was clicked. Hover (or VoiceOver) gives the details.
+/// blue with an arrow = a link was clicked. Hover (Mac) or tap shows the details: every open and click, and when.
 struct ReadDrop: View {
     let tracking: Tracking
+    @State private var showing = false
+    @State private var pinned = false
+    @State private var hoverTask: Task<Void, Never>?
 
     var body: some View {
+        Button {
+            pinned.toggle()
+            showing = pinned
+        } label: { icon.frame(width: 14, height: 14).contentShape(Rectangle()) }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            hoverTask?.cancel()
+            guard !pinned else { return }
+            hoverTask = Task {
+                try? await Task.sleep(for: .milliseconds(inside ? 350 : 150))
+                if !Task.isCancelled { showing = inside }
+            }
+        }
+        .popover(isPresented: $showing, arrowEdge: .bottom) { TrackingDetails(tracking: tracking) }
+        .onChange(of: showing) { if !showing { pinned = false } }
+        .accessibilityLabel(description)
+    }
+
+    private var icon: some View {
         Group {
             switch tracking.status {
             case .sent: Image(systemName: "drop").foregroundStyle(.tertiary)
@@ -220,9 +244,6 @@ struct ReadDrop: View {
             }
         }
         .font(.system(size: 10.5, weight: .semibold))
-        .frame(width: 12)
-        .help(description)
-        .accessibilityLabel(description)
     }
 
     var description: String {
@@ -235,6 +256,92 @@ struct ReadDrop: View {
             if tracking.opens > 1 { text += " · \(tracking.opens) times" }
             if let link = tracking.clicked { text += " · \(link)" }
             return text
+        }
+    }
+}
+
+/// The popup: a headline (opened 3 times), first and last open, and the timeline of opens, deliveries and clicks.
+struct TrackingDetails: View {
+    let tracking: Tracking
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: tracking.status >= .opened ? "drop.fill" : "drop")
+                    .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(headline).font(.system(size: 13, weight: .semibold))
+                    if let sub { Text(sub).font(.system(size: 11)).foregroundStyle(.secondary) }
+                }
+            }
+            let events = (tracking.events ?? []).reversed()
+            if !events.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(events.prefix(12).enumerated()), id: \.offset) { _, event in
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: symbol(event.kind)).frame(width: 14)
+                                .foregroundStyle(event.kind == .delivered ? Color.secondary : Theme.opened)
+                            VStack(alignment: .leading, spacing: 0) {
+                                Text(label(event)).font(.system(size: 12))
+                                if let detail = event.detail, event.kind == .clicked {
+                                    Text(detail).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            Spacer(minLength: 12)
+                            Text(event.at.formatted(.dateTime.day().month(.abbreviated).hour().minute()))
+                                .font(.system(size: 11)).foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    if events.count > 12 { Text("and \(events.count - 12) earlier").font(.system(size: 11)).foregroundStyle(.tertiary) }
+                }
+            }
+            if tracking.status == .delivered || tracking.events?.contains(where: { $0.kind == .delivered }) == true {
+                Text("Delivered means their mail app fetched the email (Apple Mail does this for privacy) but nobody has opened it for certain yet.")
+                    .font(.system(size: 10.5)).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(14)
+        .frame(width: 290)
+        #if os(iOS)
+        .presentationCompactAdaptation(.popover)
+        #endif
+    }
+
+    private var headline: String {
+        switch tracking.status {
+        case .sent: "Not opened yet"
+        case .delivered: "Delivered"
+        case .opened: tracking.opens > 1 ? "Opened \(tracking.opens) times" : "Opened"
+        case .clicked: "Opened and clicked"
+        }
+    }
+
+    private var sub: String? {
+        let opens = (tracking.events ?? []).filter { $0.kind != .delivered }.map(\.at)
+        guard let first = opens.min() ?? tracking.openedAt else {
+            return tracking.status == .sent ? "You'll see it here when they open it." : nil
+        }
+        let style = Date.FormatStyle.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()
+        if let last = opens.max(), last.timeIntervalSince(first) > 60 {
+            return "First \(first.formatted(style)) · last \(last.formatted(style))"
+        }
+        return "First opened \(first.formatted(style))"
+    }
+
+    private func symbol(_ kind: TrackEvent.Kind) -> String {
+        switch kind {
+        case .delivered: "tray.and.arrow.down"
+        case .opened: "eye"
+        case .clicked: "cursorarrow.click"
+        }
+    }
+
+    private func label(_ event: TrackEvent) -> String {
+        switch event.kind {
+        case .delivered: "Delivered"
+        case .opened: "Opened"
+        case .clicked: "Clicked a link"
         }
     }
 }
@@ -286,7 +393,7 @@ struct ComposeButton: View {
             .background(Theme.compose, in: Capsule())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("c", modifiers: [])
+        .keyboardShortcut(store.draft == nil ? KeyboardShortcut("c", modifiers: []) : nil)
         .accessibilityLabel("Compose")
     }
 }

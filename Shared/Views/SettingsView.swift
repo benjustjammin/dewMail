@@ -1,85 +1,248 @@
 import SwiftUI
 
-/// Account and read tracking. The tracking key is entered once and synced to your other devices through iCloud.
+/// Settings, laid out like Dew's: a sidebar of sections on the Mac (General, Signatures, Privacy, Read Tracking,
+/// Shortcuts), a list of the same pages on iPhone.
 struct SettingsView: View {
+    @AppStorage("settingsTab") private var selection = "general"
+
+    struct Page: Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+    }
+
+    static let pages = [
+        Page(id: "general", title: "General", symbol: "gearshape"),
+        Page(id: "signatures", title: "Signatures", symbol: "signature"),
+        Page(id: "privacy", title: "Privacy", symbol: "hand.raised"),
+        Page(id: "tracking", title: "Tracking", symbol: "drop"),
+        Page(id: "shortcuts", title: "Shortcuts", symbol: "keyboard"),
+    ]
+
+    var body: some View {
+        #if os(macOS)
+        NavigationSplitView {
+            List(Self.pages, selection: Binding(get: { Optional(selection) }, set: { if let value = $0 { selection = value } })) { page in
+                Label {
+                    Text(page.title)
+                } icon: {
+                    Image(systemName: page.symbol).foregroundStyle(selection == page.id ? Color.white : Color.secondary)
+                }
+                .tag(page.id)
+            }
+            .listStyle(.sidebar)
+            .navigationSplitViewColumnWidth(196)
+            .toolbar(removing: .sidebarToggle)
+        } detail: {
+            Self.page(selection).navigationTitle(Self.pages.first { $0.id == selection }?.title ?? "General")
+        }
+        .frame(width: 740, height: 560)
+        #else
+        List {
+            ForEach(Self.pages.filter { $0.id != "shortcuts" }) { page in
+                NavigationLink {
+                    Self.page(page.id).navigationTitle(page.title)
+                } label: {
+                    Label(page.title, systemImage: page.symbol)
+                }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder static func page(_ id: String) -> some View {
+        switch id {
+        case "signatures": SignaturesSettings()
+        case "privacy": PrivacySettings()
+        case "tracking": TrackingSettings()
+        case "shortcuts": ShortcutsSettings()
+        default: GeneralSettings()
+        }
+    }
+}
+
+private struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
-    @AppStorage("trackByDefault") private var trackByDefault = false
-    @State private var key = ""
-    @State private var host = ""
-    @State private var editing: Signature?
 
     var body: some View {
         Form {
-            Section("Account") {
+            Section {
                 if store.isSignedIn {
                     LabeledContent("Signed in as", value: store.account ?? "Google account")
                     Button("Sign Out", role: .destructive) { store.signOut() }
                 } else {
                     Button("Sign in with Google") { Task { await store.signIn() } }
-                    Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Account")
+            } footer: {
+                if !store.isSignedIn { Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary) }
+            }
+            if store.aliases.count > 1 {
+                Section {
+                    ForEach(store.aliases) { alias in
+                        LabeledContent(alias.name.isEmpty ? alias.email : alias.name) {
+                            HStack(spacing: 6) {
+                                Text(alias.email).foregroundStyle(.secondary)
+                                if alias.isDefault { Text("Default").font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Addresses")
+                } footer: {
+                    Text("From Gmail's \"Send mail as\" settings. Replies go from the address the email was sent to, and you can choose any of them as you write.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             Section {
-                Toggle("Show starred at the top of the inbox", isOn: Bindable(store).starredOnTop)
+                Toggle("Show starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Show sent emails in the inbox", isOn: Bindable(store).sentInInbox)
             } header: {
                 Text("Inbox")
             } footer: {
-                Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its tracking until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
+                Text("With sent emails in the inbox, a conversation where you sent the last email stays in view with its read status until you archive it or they reply. Turn it off to keep Inbox and Sent separate.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct SignaturesSettings: View {
+    @Environment(MailStore.self) private var store
+    @State private var editing: Signature?
+
+    var body: some View {
+        Form {
             Section {
+                if store.signatures.all.isEmpty {
+                    Text("No signatures yet.").foregroundStyle(.secondary)
+                }
                 ForEach(store.signatures.all) { signature in
-                    HStack {
-                        Button {
-                            store.signatures.makeDefault(store.signatures.defaultID == signature.id ? nil : signature.id)
-                        } label: {
-                            Image(systemName: store.signatures.defaultID == signature.id ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(store.signatures.defaultID == signature.id ? Color.accentColor : Color.secondary)
+                    let isDefault = store.signatures.defaultID == signature.id
+                    HStack(spacing: 10) {
+                        Button { store.signatures.makeDefault(isDefault ? nil : signature.id) } label: {
+                            Image(systemName: isDefault ? "checkmark.circle.fill" : "circle")
+                                .foregroundStyle(isDefault ? Color.accentColor : Color.secondary)
                         }
                         .buttonStyle(.borderless)
-                        .help("Use by default")
-                        Text(signature.name)
-                        if signature.fromGmail { Text("from Gmail").font(.caption).foregroundStyle(.secondary) }
+                        .help(isDefault ? "The default" : "Make the default")
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(signature.name)
+                            Text(signature.fromGmail ? "From Gmail" + (signature.email.map { " · \($0)" } ?? "") : signature.text == nil ? "HTML" : "Text")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Button("Edit") { editing = signature }.buttonStyle(.borderless)
                         Button(role: .destructive) { store.signatures.delete(signature.id) } label: { Image(systemName: "trash") }
                             .buttonStyle(.borderless)
                     }
                 }
-                HStack {
-                    Button("Add Signature") { editing = .plain("Signature \(store.signatures.all.count + 1)", text: "") }
-                    Spacer()
-                    if store.isSignedIn { Button("Import from Gmail") { Task { await store.importGmailSignature() } } }
-                }
-                .buttonStyle(.borderless)
-            } header: {
-                Text("Signatures")
             } footer: {
-                Text("The ticked one is added to new emails; pick another (or none) as you write. Synced to your other devices through iCloud.")
+                Text("The ticked one goes on new emails, and an address's own Gmail signature on emails from that address. Pick another, or none, as you write. Synced to your other devices through iCloud.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Menu("New Signature") {
+                    Button("Text") { editing = .plain("Signature \(store.signatures.all.count + 1)", text: "") }
+                    Button("HTML") { editing = Signature(name: "Signature \(store.signatures.all.count + 1)", html: Self.starterHTML) }
+                }
+                .menuStyle(.button)
+                .buttonStyle(.borderless)
+                .fixedSize()
+                if store.isSignedIn {
+                    Button("Import from Gmail") { Task { await store.importGmailSignature() } }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .sheet(item: $editing) { SignatureEditor(signature: $0) }
+    }
+
+    static let starterHTML = """
+    <div style="font-family:-apple-system,Helvetica,Arial,sans-serif;font-size:13px;color:#333">
+      <b>Your Name</b><br>
+      <span style="color:#777">Job title · Company</span><br>
+      <a href="https://example.com" style="color:#2a6fe8;text-decoration:none">example.com</a>
+    </div>
+    """
+}
+
+private struct PrivacySettings: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Load images in emails", isOn: Bindable(store).loadImages)
+            } footer: {
+                Text("Off: pictures wait until you choose Load images on an email. Either way, nothing in an email can run code.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Block email trackers", isOn: Bindable(store).blockTrackers)
+            } footer: {
+                Text("Takes out the invisible images senders (newsletters, sales tools, other read-receipt apps) use to see when and where you opened their email. Ordinary pictures and logos stay. Each email says how many were blocked.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+private struct TrackingSettings: View {
+    @Environment(MailStore.self) private var store
+    @AppStorage("trackByDefault") private var trackByDefault = false
+    @State private var key = ""
+    @State private var host = ""
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Track new emails by default", isOn: $trackByDefault)
+            } footer: {
+                Text("Turn Track on for an email and you'll see when it's delivered, opened and clicked: hover or tap the drop for every open. Apple Mail's pre-loading shows as Delivered, not Opened, and some company mail systems block it, so treat Opened as \"very likely\". Clicks are certain.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
                 LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }
                 LabeledContent("Key") { SecureField("Paste the key", text: $key).multilineTextAlignment(.trailing).labelsHidden() }
-                Toggle("Track new emails by default", isOn: $trackByDefault)
             } header: {
-                Text("Read tracking")
+                Text("Tracking server")
             } footer: {
-                Text("Turn Track on for an email and you'll see when it's delivered, opened and clicked. Apple Mail's pre-loading shows as Delivered, not Opened, and some company mail systems block it entirely, so treat Opened as \"very likely\". Clicks are certain.")
+                Text("Entered once and synced to your other devices through iCloud.").font(.footnote).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
         .onAppear { key = store.tracker.key; host = store.tracker.host }
         .onChange(of: key) { store.tracker.key = key }
         .onChange(of: host) { store.tracker.host = host.trimmingCharacters(in: .whitespaces) }
-        #if os(macOS)
-        .frame(width: 480, height: 620)
-        #endif
-        .sheet(item: $editing) { SignatureEditor(signature: $0) }
     }
 }
 
-/// Writing or changing a signature. Ones you write are plain text; Gmail's keeps its formatting, with its HTML
-/// editable for small changes.
+private struct ShortcutsSettings: View {
+    private let groups: [(String, [(String, String)])] = [
+        ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Refresh", "⇧⌘R")]),
+        ("Actions", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"), ("Mark as unread", "⇧⌘U")]),
+        ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Cancel", "Esc")]),
+    ]
+
+    var body: some View {
+        Form {
+            ForEach(groups, id: \.0) { group in
+                Section(group.0) {
+                    ForEach(group.1, id: \.0) { item in
+                        LabeledContent(item.0) { Text(item.1).font(.system(.body, design: .rounded)).foregroundStyle(.secondary) }
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Writing or changing a signature: plain text, or HTML with a live preview.
 struct SignatureEditor: View {
     @Environment(MailStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -88,7 +251,7 @@ struct SignatureEditor: View {
     @State private var html = ""
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 10) {
             TextField("Name", text: $signature.name).textFieldStyle(.roundedBorder)
             if signature.text != nil {
                 TextEditor(text: $text)
@@ -98,12 +261,13 @@ struct SignatureEditor: View {
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
             } else {
                 Text("Preview").font(.caption).foregroundStyle(.secondary)
-                ScrollView { HTMLMessage(html: html).padding(10) }
-                    .frame(minHeight: 90)
+                ScrollView { HTMLMessage(html: html, allowRemote: true).padding(10) }
+                    .frame(minHeight: 100, maxHeight: 160)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
                 Text("HTML").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $html)
                     .font(.system(size: 11, design: .monospaced))
+                    .autocorrectionDisabled()
                     .scrollContentBackground(.hidden)
                     .padding(8)
                     .background(Theme.card, in: RoundedRectangle(cornerRadius: 8))
@@ -128,7 +292,7 @@ struct SignatureEditor: View {
         .padding(18)
         .background(Theme.background)
         #if os(macOS)
-        .frame(width: 480, height: 380)
+        .frame(width: 520, height: signature.text == nil ? 480 : 340)
         #endif
         .onAppear { text = signature.text ?? ""; html = signature.html }
     }

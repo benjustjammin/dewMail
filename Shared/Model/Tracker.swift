@@ -59,9 +59,10 @@ final class Tracker {
 
     /// The email to send, as RFC 822: always HTML (your text as paragraphs, your Gmail signature, the quoted email on
     /// a reply) with a plain-text copy. With `trackID`, links are routed through the server and the 1×1 image added.
-    func compose(from: String, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
-                 inReplyTo: String?, trackID: String?, links: [URL]) -> Data {
-        var lines = ["From: \(from)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
+    func compose(from: Person, to: [Person], subject: String, body: String, signature: String?, quote: Quote?,
+                 inReplyTo: String?, trackID: String?, links: [URL], attachments: [Attachment] = []) -> Data {
+        let sender = from.name.isEmpty ? from.email : "\(Self.encodeHeader(from.name)) <\(from.email)>"
+        var lines = ["From: \(sender)", "To: " + to.map(\.email).joined(separator: ", "), "Subject: " + Self.encodeHeader(subject),
                      "MIME-Version: 1.0"]
         if let inReplyTo { lines += ["In-Reply-To: \(inReplyTo)", "References: \(inReplyTo)"] }
 
@@ -83,10 +84,24 @@ final class Tracker {
         let boundary = "dew-" + GoogleAuth.randomString(12)
         let plain = Data(plainText.utf8).base64EncodedString(options: .lineLength76Characters)
         let html = Data(("<div dir=\"ltr\">" + htmlText + "</div>").utf8).base64EncodedString(options: .lineLength76Characters)
-        lines += ["Content-Type: multipart/alternative; boundary=\"\(boundary)\"", "",
+        let alternative = ["Content-Type: multipart/alternative; boundary=\"\(boundary)\"", "",
                   "--\(boundary)", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", plain,
                   "--\(boundary)", "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", html,
                   "--\(boundary)--"]
+        if attachments.isEmpty {
+            lines += alternative
+        } else {
+            // Text and HTML first, then each file.
+            let mixed = "dew-" + GoogleAuth.randomString(12)
+            lines += ["Content-Type: multipart/mixed; boundary=\"\(mixed)\"", "", "--\(mixed)"] + alternative
+            for file in attachments {
+                let name = Self.encodeHeader(file.name).replacingOccurrences(of: "\"", with: "'")
+                lines += ["--\(mixed)", "Content-Type: \(file.type); name=\"\(name)\"",
+                          "Content-Disposition: attachment; filename=\"\(name)\"", "Content-Transfer-Encoding: base64", "",
+                          file.data.base64EncodedString(options: .lineLength76Characters)]
+            }
+            lines.append("--\(mixed)--")
+        }
         return Data(lines.joined(separator: "\r\n").utf8)
     }
 
@@ -146,6 +161,10 @@ final class Tracker {
             guard let trackID = event["id"] as? String, let messageID = byTrackID[trackID], var record = records[messageID] else { continue }
             let at = Date(timeIntervalSince1970: event["at"] as? Double ?? 0)
             let before = record.tracking.status
+            if let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") {
+                let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+                record.tracking.events = Array(((record.tracking.events ?? []) + [TrackEvent(kind: kind, at: at, detail: detail)]).suffix(30))
+            }
             switch event["kind"] as? String {
             case "delivered": record.tracking.status = max(record.tracking.status, .delivered)
             case "opened":
@@ -183,7 +202,7 @@ final class Tracker {
     }
 
     /// Non-ASCII subjects encoded for the header (RFC 2047).
-    private static func encodeHeader(_ text: String) -> String {
+    static func encodeHeader(_ text: String) -> String {
         text.allSatisfy(\.isASCII) ? text : "=?utf-8?B?" + Data(text.utf8).base64EncodedString() + "?="
     }
 

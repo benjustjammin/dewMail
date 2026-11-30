@@ -10,6 +10,8 @@ struct Signature: Codable, Identifiable, Hashable {
     /// Set for signatures written in Dew Mail; `html` is made from it.
     var text: String?
     var fromGmail = false
+    /// For imported ones, the address it belongs to.
+    var email: String?
 
     static func plain(_ name: String, text: String) -> Signature {
         Signature(name: name, html: html(from: text), text: text)
@@ -54,25 +56,36 @@ final class SignatureBook {
     /// `nil` means no signature by default.
     func makeDefault(_ id: Signature.ID?) {
         defaultID = id
+        cloud.set(true, forKey: "signatureDefaultChosen")   // including "none", which imports then leave alone
         store()
     }
 
-    /// Adds Gmail's signature the first time it's seen (as the default if you don't have one). `force` refreshes
-    /// the imported copy from Gmail (Settings → Import from Gmail).
-    func importFromGmail(_ html: String?, force: Bool = false) {
-        guard let html else { return }
-        if let index = all.firstIndex(where: \.fromGmail) {
-            guard force else { return }
-            all[index].html = html
-            all[index].text = nil
-            store()
-        } else if force || !cloud.bool(forKey: "gmailSignatureImported") {
-            cloud.set(true, forKey: "gmailSignatureImported")   // once: deleting it later means you didn't want it
-            let signature = Signature(name: "Gmail", html: html, fromGmail: true)
-            all.insert(signature, at: 0)
-            if defaultID == nil { defaultID = signature.id }
-            store()
+    /// Adds each Gmail address's signature the first time it's seen (the main address's as the default if you don't
+    /// have one). `force` refreshes the imported copies from Gmail (Settings → Import from Gmail).
+    func importFromGmail(_ aliases: [Alias], force: Bool = false) {
+        var imported = Set(cloud.array(forKey: "gmailSignaturesImported") as? [String] ?? [])
+        let main = aliases.first(where: \.isDefault) ?? aliases.first
+        if cloud.bool(forKey: "gmailSignatureImported"), let main { imported.insert(main.id) }   // from before aliases
+        for alias in aliases {
+            guard let html = alias.signature else { continue }
+            if let index = all.firstIndex(where: { $0.fromGmail && ($0.email ?? main?.email)?.lowercased() == alias.id }) {
+                guard force else { continue }
+                all[index].html = html
+                all[index].text = nil
+            } else if force || !imported.contains(alias.id) {   // once: deleting it later means you didn't want it
+                let signature = Signature(name: aliases.count > 1 ? alias.email : "Gmail", html: html, fromGmail: true, email: alias.email)
+                all.append(signature)
+            }
+            imported.insert(alias.id)
         }
+        if defaultID == nil, !cloud.bool(forKey: "signatureDefaultChosen") { defaultID = (main.flatMap { forAddress($0.email) } ?? all.first)?.id }
+        cloud.set(Array(imported), forKey: "gmailSignaturesImported")
+        store()
+    }
+
+    /// The signature imported for an address, to switch to when you change who an email is from.
+    func forAddress(_ email: String) -> Signature? {
+        all.first { $0.fromGmail && $0.email?.lowercased() == email.lowercased() }
     }
 
     private func store() {

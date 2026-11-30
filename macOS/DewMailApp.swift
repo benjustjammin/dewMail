@@ -21,6 +21,7 @@ struct DewMailApp: App {
 /// conversation in a pane beside it.
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         @Bindable var store = store
@@ -59,6 +60,7 @@ struct MailWindow: View {
         }
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
+        .onAppear { if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() } }   // debug: screenshots
         .sheet(isPresented: $store.isComposing) { ComposeView() }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
@@ -78,14 +80,18 @@ struct MailCommands: Commands {
             Button("Refresh") { Task { await store.refresh() } }.keyboardShortcut("r", modifiers: [.command, .shift])
         }
         CommandMenu("Message") {
-            Button("Next") { store.move(1) }.keyboardShortcut("j", modifiers: [])
-            Button("Previous") { store.move(-1) }.keyboardShortcut("k", modifiers: [])
-            Divider()
-            Button("Reply") { if let thread = store.selected { store.compose(replyingTo: thread) } }.keyboardShortcut("r", modifiers: [])
-            Button("Archive") { if let id = store.selectedID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
-            Button("Star") { if let id = store.selectedID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
+            // Single keys are for reading; while you're writing they're just letters.
+            Group {
+                Button("Next") { store.move(1) }.keyboardShortcut("j", modifiers: [])
+                Button("Previous") { store.move(-1) }.keyboardShortcut("k", modifiers: [])
+                Divider()
+                Button("Reply") { if let thread = store.selected { store.compose(replyingTo: thread) } }.keyboardShortcut("r", modifiers: [])
+                Button("Archive") { if let id = store.selectedID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
+                Button("Star") { if let id = store.selectedID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
+            }
+            .disabled(store.draft != nil)
             Button("Mark as Unread") { if let id = store.selectedID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [.shift, .command])
-            Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: [])
+            Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: []).disabled(store.draft != nil)
         }
     }
 }

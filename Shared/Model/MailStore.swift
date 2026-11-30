@@ -8,8 +8,22 @@ final class MailStore {
     var threads: [MailThread] = []
     var mailbox: Mailbox = .inbox
     var selectedID: MailThread.ID?
+    /// The email being written (kept here, so a reply can pop out of the conversation pane without losing a word).
+    var draft: Draft?
+    /// Shown in its own window/sheet; otherwise (Mac replies) at the bottom of the conversation pane.
     var isComposing = false
-    var replyingTo: MailThread?
+    /// Your Gmail address and its "Send mail as" aliases.
+    var aliases: [Alias] = (UserDefaults.standard.data(forKey: "aliases")).flatMap { try? JSONDecoder().decode([Alias].self, from: $0) } ?? [] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(aliases), forKey: "aliases") }
+    }
+    /// Settings → Privacy: remote images load in emails (with trackers taken out), or wait until you ask.
+    var loadImages = UserDefaults.standard.object(forKey: "loadImages") == nil || UserDefaults.standard.bool(forKey: "loadImages") {
+        didSet { UserDefaults.standard.set(loadImages, forKey: "loadImages") }
+    }
+    /// Settings → Privacy: take known tracking images (and other senders' read receipts) out of emails.
+    var blockTrackers = UserDefaults.standard.object(forKey: "blockTrackers") == nil || UserDefaults.standard.bool(forKey: "blockTrackers") {
+        didSet { UserDefaults.standard.set(blockTrackers, forKey: "blockTrackers") }
+    }
     /// Settings: starred conversations pinned above the rest of the inbox (on), or in date order with everything else.
     var starredOnTop = UserDefaults.standard.object(forKey: "starredOnTop") == nil || UserDefaults.standard.bool(forKey: "starredOnTop") {
         didSet { UserDefaults.standard.set(starredOnTop, forKey: "starredOnTop") }
@@ -46,7 +60,10 @@ final class MailStore {
             threads = SampleMail.threads()
             lastSynced = .now
             // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
-            if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
+            if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) {
+                open(thread)
+                if UserDefaults.standard.bool(forKey: "DewMailReply") { compose(replyingTo: thread) }
+            }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load() }
@@ -228,7 +245,10 @@ final class MailStore {
         try await list(.starred)
         if sentInInbox { try await list(.sent) }
         historyID = marker
-        signatures.importFromGmail(try? await gmail.signature())
+        if let found = try? await gmail.aliases(), !found.isEmpty {
+            aliases = found
+            signatures.importFromGmail(found)
+        }
         status = nil
     }
 
@@ -248,7 +268,7 @@ final class MailStore {
     /// Fetches conversations' headers (five at a time) and merges them in, keeping text already loaded where nothing
     /// new arrived. Ones that no longer exist are dropped.
     private func fetch(_ ids: [String]) async throws {
-        let me = auth.email ?? ""
+        let me = myAddresses
         for chunk in stride(from: 0, to: ids.count, by: 5).map({ Array(ids[$0..<min($0 + 5, ids.count)]) }) {
             let results = try await withThrowingTaskGroup(of: (String, MailThread?).self) { group in
                 for id in chunk {
@@ -292,7 +312,7 @@ final class MailStore {
 
     /// Fetches a conversation's full text.
     private func load(_ id: MailThread.ID) async {
-        guard isSignedIn, let thread = try? await gmail.thread(id, full: true, me: auth.email ?? ""),
+        guard isSignedIn, let thread = try? await gmail.thread(id, full: true, me: myAddresses),
               let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads[index] = thread
         applyTracking()
@@ -346,20 +366,61 @@ final class MailStore {
         open(list[min(max(index, 0), list.count - 1)])
     }
 
-    func compose(replyingTo thread: MailThread? = nil) {
-        replyingTo = thread
-        isComposing = true
+    /// Every address that's you (lower case).
+    var myAddresses: Set<String> {
+        Set((aliases.map(\.email) + [auth.email ?? ""]).filter { !$0.isEmpty }.map { $0.lowercased() })
     }
 
-    /// Sends, with tracking if Track was on. Returns an error to show, or nil when it went.
-    /// Settings → Import from Gmail: refreshes the imported copy of your Gmail signature.
+    var defaultAlias: Alias? { aliases.first(where: \.isDefault) ?? aliases.first }
+
+    /// Starts an email. A reply goes to whoever you're talking to, from the address they wrote to, with that
+    /// address's signature; on the Mac it opens at the bottom of the conversation, and new emails in their own window.
+    func compose(replyingTo thread: MailThread? = nil) {
+        var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
+        draft.from = defaultAlias?.id
+        if let thread {
+            draft.replyTo = thread
+            let other = thread.messages.last(where: { !$0.isFromMe })
+            draft.to = (other.map { [$0.from] } ?? thread.latest.to).map(\.email).joined(separator: ", ")
+            draft.subject = thread.subject.lowercased().hasPrefix("re:") ? thread.subject : "Re: " + thread.subject
+            let addressed = Set(thread.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
+            if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
+        }
+        // Your default signature from your main address; an alias's own (imported) signature from that alias.
+        draft.signatureID = draft.from != defaultAlias?.id ? (draft.from.flatMap { signatures.forAddress($0)?.id } ?? signatures.defaultID)
+                                                           : signatures.defaultID
+        self.draft = draft
+        #if os(macOS)
+        isComposing = thread == nil
+        #else
+        isComposing = true
+        #endif
+    }
+
+    /// Mac: moves the reply out of the conversation into its own window.
+    func popOutDraft() { isComposing = true }
+
+    func discardDraft() {
+        draft = nil
+        isComposing = false
+    }
+
+    /// Settings → Import from Gmail: refreshes your addresses and the imported copies of their signatures.
     func importGmailSignature() async {
         guard isSignedIn else { return }
-        do { signatures.importFromGmail(try await gmail.signature(), force: true) } catch { self.error = error.localizedDescription }
+        do {
+            aliases = try await gmail.aliases()
+            signatures.importFromGmail(aliases, force: true)
+        } catch { self.error = error.localizedDescription }
     }
 
-    func send(to: [Person], subject: String, body: String, signature: String?, track: Bool, notify: Bool) async -> String? {
-        let reply = replyingTo
+    /// Sends the draft, with tracking if Track was on. Returns an error to show, or nil when it went.
+    func send(_ draft: Draft) async -> String? {
+        let reply = draft.replyTo
+        let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
+        let subject = draft.subject, body = draft.text, track = draft.track, notify = draft.notify
+        let signature = signatures.all.first { $0.id == draft.signatureID }?.html
+        let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
         guard isSignedIn else {
             // Sample mode: just add it.
             let message = Message(id: UUID().uuidString, from: SampleMail.me, to: to, date: .now, body: body, isFromMe: true,
@@ -381,8 +442,9 @@ final class MailStore {
             let quote = reply.map { thread in
                 Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
             }
-            let raw = tracker.compose(from: auth.email ?? "", to: to, subject: subject, body: body, signature: signature,
-                                      quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links)
+            let raw = tracker.compose(from: from, to: to, subject: subject, body: body, signature: signature, quote: quote,
+                                      inReplyTo: reply?.latest.messageID, trackID: trackID, links: links, attachments: draft.attachments)
+            guard raw.count < 34_000_000 else { throw DraftError.tooBig }
             let sent = try await gmail.send(raw: raw, threadID: reply?.id)
             if let trackID { tracker.remember(messageID: sent.message, trackID: trackID, notify: notify) }
             finishCompose()
@@ -397,7 +459,12 @@ final class MailStore {
 
     private func finishCompose() {
         isComposing = false
-        replyingTo = nil
+        draft = nil
+    }
+
+    enum DraftError: LocalizedError {
+        case tooBig
+        var errorDescription: String? { "Attachments are too big for Gmail (25 MB in all). Try fewer, or share a link instead." }
     }
 
     // MARK: Plumbing
@@ -418,4 +485,17 @@ final class MailStore {
 
 extension GoogleAuth.AuthError: Equatable {
     static func == (a: Self, b: Self) -> Bool { a.localizedDescription == b.localizedDescription }
+}
+
+/// An email being written.
+struct Draft {
+    var replyTo: MailThread?
+    var to = ""
+    var subject = ""
+    var text = ""
+    var from: Alias.ID?
+    var signatureID: Signature.ID?
+    var track = false
+    var notify = true
+    var attachments: [Attachment] = []
 }
