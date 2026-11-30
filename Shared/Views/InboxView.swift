@@ -9,6 +9,7 @@ struct InboxView: View {
     var onOpen: ((MailThread) -> Void)?
     /// iPhone: a button level with the title (settings), with the summary moving to a line beneath.
     var titleAccessory: AnyView?
+    @Environment(\.duoLayout) private var duo
 
     var body: some View {
         ScrollViewReader { scroller in
@@ -85,7 +86,7 @@ struct InboxView: View {
                     Spacer(minLength: 8)
                     syncStatus
                 }
-                SearchField().padding(.top, 6)
+                if store.showsSearch || !store.searchText.isEmpty { OpenSearch().padding(.top, 6) }
             }
             .padding(.horizontal, 4)
         } else {
@@ -129,7 +130,10 @@ struct InboxView: View {
                 syncStatus
             }
             .padding(.horizontal, 4)
-            SearchField().padding(.horizontal, 4).padding(.top, 2)   // the Duo and iPad (the Mac's is in the top bar)
+            // iPad: always there. The Duo: opened from the 🔍 in its side column.
+            if !duo || store.showsSearch || !store.searchText.isEmpty {
+                Group { if duo { OpenSearch() } else { SearchField() } }.padding(.horizontal, 4).padding(.top, 2)
+            }
             #endif
         }
     }
@@ -541,6 +545,8 @@ struct SearchField: View {
     var focus: FocusState<Bool>.Binding?
     /// A key cap at the end while it's empty (the Mac's ⌘K).
     var hint: String?
+    /// Takes the keyboard as it appears (opened from the 🔍 button).
+    var autofocus = false
     @FocusState private var ownFocus: Bool
 
     var body: some View {
@@ -568,6 +574,7 @@ struct SearchField: View {
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5))
             }
         }
+        .onAppear { if autofocus { DispatchQueue.main.async { ownFocus = true } } }
         .padding(.horizontal, 12)
         #if os(macOS)
         .frame(height: 32)
@@ -615,5 +622,25 @@ struct TitleActions: View {
         .buttonStyle(.plain)
         .help(help)
         .accessibilityLabel(help)
+    }
+}
+
+/// iPhone and Duo: the search field opened from its button, with Cancel to close it (and clear the search).
+struct OpenSearch: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        HStack(spacing: 10) {
+            SearchField(autofocus: store.searchText.isEmpty)
+            Button("Cancel") {
+                withAnimation(.snappy(duration: 0.2)) {
+                    store.searchText = ""
+                    store.showsSearch = false
+                }
+            }
+            .font(.system(size: 15))
+            .buttonStyle(.borderless)
+        }
+        .transition(.move(edge: .top).combined(with: .opacity))
     }
 }

@@ -132,12 +132,20 @@ private struct NarrowMail: View {
                 store.open(thread)
                 path = [thread.id]
             }, titleAccessory: isDuo ? nil : AnyView(
-                Button { store.showsSettings = true } label: {
-                    Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                HStack(spacing: 10) {
+                    Button { withAnimation(.snappy(duration: 0.2)) { store.showsSearch.toggle() } } label: {
+                        Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(GlassCapsule())
+                    .accessibilityLabel("Search")
+                    Button { store.showsSettings = true } label: {
+                        Image(systemName: "gearshape").font(.system(size: 17, weight: .medium)).frame(width: 40, height: 40)
+                    }
+                    .buttonStyle(.plain)
+                    .modifier(GlassCapsule())
+                    .accessibilityLabel("Settings")
                 }
-                .buttonStyle(.plain)
-                .modifier(GlassCapsule())
-                .accessibilityLabel("Settings")
             ))
             .modifier(TabsInset(show: false, spacer: isDuo ? 22 : 6))
             // iPhone: the mailboxes in a floating bar at the bottom, with Compose beside it (the Duo has its column).
@@ -254,6 +262,7 @@ private struct DuoColumn: View {
                 }
                 capsule {
                     control("Compose", "square.and.pencil") { store.compose() }
+                    control("Search", "magnifyingglass") { withAnimation(.snappy(duration: 0.2)) { store.showsSearch.toggle() } }
                     control("Refresh", "arrow.clockwise") { Task { await store.refresh() } }
                     control("Settings", "gearshape") { store.showsSettings = true }
                 }

@@ -163,6 +163,8 @@ final class MailStore {
         }
     }
     private(set) var isSearching = false
+    /// iPhone and Duo: search is a button; this is whether its field is open.
+    var showsSearch = false
     /// The matching conversations, in Gmail's order (nil when not searching).
     private var searchIDs: [MailThread.ID]?
     @ObservationIgnored private var searchTask: Task<Void, Never>?
@@ -497,6 +499,7 @@ final class MailStore {
         mailbox = box
         selectedID = nil
         searchText = ""
+        showsSearch = false
         Task { await refresh() }
     }
 

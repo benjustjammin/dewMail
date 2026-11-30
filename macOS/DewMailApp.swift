@@ -73,6 +73,8 @@ struct MailWindow: View {
         .background(Theme.background)
         .ignoresSafeArea(edges: .top)
         .onAppear {
+            // The window shouldn't open typing into search (it's the first text field); ⌘K or a click puts you there.
+            DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
         }
