@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (13)</title>
+      <sparkle:version>13</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Pop an email out into its own window; the actions float at the bottom when you scroll down an email; filter search results by unread, attachments, received or sent; search results stay current.</description>
+      <pubDate>Mon, 30 Nov 2026 18:13:19 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-13/DewMail.dmg" sparkle:edSignature="7810sbQtQJB9E7LcqRU7oPwFWrTHfmtp0nsDxsTR4e+WY2huAoRFiqmbaxvqfM0YoTerYq0L8rhC2u1NcYGaAA==" length="2680446" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (12)</title>
       <sparkle:version>12</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
