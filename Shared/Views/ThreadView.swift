@@ -10,6 +10,16 @@ struct ThreadView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                #if os(macOS)
+                HStack(spacing: 6) {
+                    action("Archive", "archivebox", key: "E") { store.archive(thread.id) }
+                    action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S") { store.toggleStar(thread.id) }
+                    action("Reply", "arrowshape.turn.up.left", key: "R") { store.compose(replyingTo: thread) }
+                    Spacer()
+                    Button { store.selectedID = nil } label: { Image(systemName: "xmark").frame(width: 28, height: 28) }
+                        .buttonStyle(.plain).foregroundStyle(.secondary).help("Close")
+                }
+                #endif
                 HStack(alignment: .firstTextBaseline) {
                     Text(thread.subject).font(.system(size: 22, weight: .semibold)).textSelection(.enabled)
                     Spacer()
@@ -26,6 +36,8 @@ struct ThreadView: View {
             .frame(maxWidth: 760, alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .background(Theme.background)
+        #if os(iOS)
         .toolbar {
             ToolbarItemGroup {
                 Button { store.archive(thread.id) } label: { Label("Archive", systemImage: "archivebox") }
@@ -38,8 +50,27 @@ struct ThreadView: View {
                     .help("Reply (R)")
             }
         }
+        #endif
         .onChange(of: thread.id) { expanded = [] }
     }
+
+    #if os(macOS)
+    /// Orvia-style: each action shows its key.
+    private func action(_ title: String, _ symbol: String, key: String, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                Text(title)
+                KeyHint(key: key)
+            }
+            .font(.system(size: 12.5, weight: .medium))
+            .padding(.horizontal, 11)
+            .frame(height: 30)
+            .background(Theme.card, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+    #endif
 
     private func toggle(_ id: Message.ID) {
         if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
@@ -81,8 +112,8 @@ private struct MessageCard: View {
                 }
             }
         }
-        .padding(14)
-        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(16)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .contentShape(Rectangle())
     }
 }

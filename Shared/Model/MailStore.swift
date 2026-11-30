@@ -13,6 +13,7 @@ final class MailStore {
     /// The inbox's Starred section, folded away or not.
     var starredExpanded = true
     var isLoading = false
+    var lastSynced: Date?
     var error: String?
     var showsSettings = false
 
@@ -29,6 +30,7 @@ final class MailStore {
             startRefreshing()
         } else {
             threads = SampleMail.threads()
+            lastSynced = .now
             // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) { open(thread) }
         }
@@ -63,6 +65,45 @@ final class MailStore {
     }
 
     var unreadCount: Int { threads(in: .inbox).filter(\.isUnread).count + starredThreads.filter(\.isUnread).count }
+
+    struct Section { var title: String; var threads: [MailThread]; var isStarred = false }
+
+    /// The list, as shown: in the inbox Starred comes first, then everything else grouped by day.
+    var sections: [Section] {
+        var result: [Section] = []
+        if mailbox == .inbox, !starredThreads.isEmpty { result.append(Section(title: "Starred", threads: starredThreads, isStarred: true)) }
+        let calendar = Calendar.current
+        func group(_ date: Date) -> String {
+            if calendar.isDateInToday(date) { return "Today" }
+            if calendar.isDateInYesterday(date) { return "Yesterday" }
+            if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 { return "This Week" }
+            return "Earlier"
+        }
+        for thread in threads(in: mailbox) {
+            let title = group(thread.date)
+            if let index = result.firstIndex(where: { $0.title == title && !$0.isStarred }) { result[index].threads.append(thread) }
+            else { result.append(Section(title: title, threads: [thread])) }
+        }
+        return result
+    }
+
+    /// "Today · 11 messages · 6 unread", under the title.
+    var summary: String {
+        let list = mailbox == .inbox ? starredThreads + threads(in: .inbox) : threads(in: mailbox)
+        let today = list.filter { Calendar.current.isDateInToday($0.date) }.count
+        let unread = list.filter(\.isUnread).count
+        var parts = ["\(today) today"]
+        if mailbox == .inbox || unread > 0 { parts.append("\(unread) unread") }
+        if !isSignedIn { parts.append("sample mail") }
+        return parts.joined(separator: " · ")
+    }
+
+    func markAllRead() {
+        for thread in visibleThreads where thread.isUnread {
+            update(thread.id) { $0.isUnread = false }
+            remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
+        }
+    }
 
     // MARK: Account
 
@@ -132,6 +173,7 @@ final class MailStore {
                 }
             }
             threads = fetched
+            lastSynced = .now
             error = nil
             await tracker.refresh()
             applyTracking()

@@ -7,76 +7,43 @@ struct DewMailApp: App {
     var body: some Scene {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
-                .frame(minWidth: 900, minHeight: 560)
+                .frame(minWidth: 760, minHeight: 560)
         }
-        .defaultSize(width: 1240, height: 780)
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1320, height: 820)
         .commands { MailCommands(store: store) }
 
         Settings { SettingsView().environment(store) }
     }
 }
 
-/// Newton's three columns: mailboxes, the list (Starred on top), and the conversation.
+/// The overview (Orvia-style), with the open conversation beside it.
 struct MailWindow: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
         @Bindable var store = store
-        NavigationSplitView {
-            List(selection: Binding(get: { store.mailbox }, set: { if let box = $0 { store.mailbox = box; store.selectedID = nil } })) {
-                ForEach(Mailbox.allCases) { box in
-                    Label(box.title, systemImage: box.symbol)
-                        .badge(box == .inbox ? store.unreadCount : 0)
-                        .tag(box)
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 190, max: 240)
-            .safeAreaInset(edge: .bottom) { AccountFooter() }
-            .toolbar {
-                ToolbarItem {
-                    Button { store.compose() } label: { Label("New Email", systemImage: "square.and.pencil") }
-                        .help("New Email (⌘N)")
-                }
-            }
-        } content: {
-            ThreadList()
-                .navigationSplitViewColumnWidth(min: 300, ideal: 360, max: 480)
-        } detail: {
+        HSplitView {
+            InboxView()
+                .safeAreaPadding(.top, 26)   // clear of the window buttons
+                .frame(minWidth: 520, idealWidth: 760)
             if let thread = store.selected {
                 ThreadView(thread: thread)
-            } else {
-                ContentUnavailableView("No email selected", systemImage: "envelope", description: Text("Pick a conversation, or press J and K to move through them."))
+                    .safeAreaPadding(.top, 20)
+                    .frame(minWidth: 420, idealWidth: 560)
             }
         }
+        .background(Theme.background)
+        .ignoresSafeArea(edges: .top)
+        .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
         .sheet(isPresented: $store.isComposing) { NavigationStack { ComposeView() } }
-        .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+        .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
     }
 }
 
-/// Bottom of the sidebar: who you're signed in as, or a Sign in button (sample mail until then).
-struct AccountFooter: View {
-    @Environment(MailStore.self) private var store
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if store.isSignedIn {
-                HStack(spacing: 6) {
-                    if store.isLoading { ProgressView().controlSize(.mini) }
-                    Text(store.account ?? "").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                }
-            } else {
-                Text("Sample mail").font(.system(size: 11)).foregroundStyle(.secondary)
-                Button("Sign in with Google") { Task { await store.signIn() } }.controlSize(.small)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Orvia-style keys: J/K next/previous, E archive, S star, R reply, ⌘N new.
+/// Orvia-style keys: J/K next/previous, E archive, S star, R reply, C or ⌘N compose.
 struct MailCommands: Commands {
     let store: MailStore
 
@@ -95,6 +62,7 @@ struct MailCommands: Commands {
             Button("Archive") { if let id = store.selectedID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
             Button("Star") { if let id = store.selectedID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
             Button("Mark as Unread") { if let id = store.selectedID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [.shift, .command])
+            Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: [])
         }
     }
 }

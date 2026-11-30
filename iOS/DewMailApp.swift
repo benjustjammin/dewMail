@@ -11,39 +11,26 @@ struct DewMailApp: App {
     }
 }
 
-/// iPhone: the list (Starred on top) with mailboxes in a menu, tapping into the conversation. iPad gets columns.
+/// iPhone and iPad: the same overview; tapping a conversation opens it.
 struct PhoneMail: View {
     @Environment(MailStore.self) private var store
+    @State private var path: [MailThread.ID] = []
 
     var body: some View {
         @Bindable var store = store
-        NavigationSplitView {
-            ThreadList()
-                .toolbar {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Menu {
-                            Picker("Mailbox", selection: $store.mailbox) {
-                                ForEach(Mailbox.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                            }
-                            Divider()
-                            Button("Settings", systemImage: "gearshape") { store.showsSettings = true }
-                        } label: {
-                            Image(systemName: "line.3.horizontal")
-                        }
-                    }
-                    ToolbarItem(placement: .bottomBar) {
-                        HStack {
-                            Spacer()
-                            Button { store.compose() } label: { Image(systemName: "square.and.pencil") }
-                                .accessibilityLabel("New Email")
-                        }
-                    }
+        NavigationStack(path: $path) {
+            InboxView { thread in
+                store.open(thread)
+                path = [thread.id]
+            }
+            .refreshable { await store.refresh() }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { store.showsSettings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("Settings")
                 }
-        } detail: {
-            if let thread = store.selected {
-                ThreadView(thread: thread)
-            } else {
-                ContentUnavailableView("No email selected", systemImage: "envelope")
+            }
+            .navigationDestination(for: MailThread.ID.self) { id in
+                if let thread = store.threads.first(where: { $0.id == id }) { ThreadView(thread: thread) }
             }
         }
         .sheet(isPresented: $store.isComposing) { NavigationStack { ComposeView() } }
@@ -53,8 +40,7 @@ struct PhoneMail: View {
                     .toolbar { Button("Done") { store.showsSettings = false } }
             }
         }
-        .refreshable { await store.refresh() }
-        .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })) {
+        .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
     }

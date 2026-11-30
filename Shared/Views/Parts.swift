@@ -24,16 +24,15 @@ struct TrackingBadge: View {
         Label(text, systemImage: symbol)
             .labelStyle(.titleAndIcon)
             .font(.system(size: long ? 12 : 11, weight: .medium))
-            .foregroundStyle(tracking.status >= .opened ? Color.green : Color.secondary)
+            .foregroundStyle(tracking.status >= .opened ? Theme.opened : Color.secondary)
             .lineLimit(1)
     }
 
     private var symbol: String {
         switch tracking.status {
-        case .sent: "paperplane"
-        case .delivered: "checkmark"
-        case .opened: "eye"
-        case .clicked: "hand.tap"
+        case .sent, .delivered: "drop"
+        case .opened: "drop.fill"
+        case .clicked: "arrow.up.right.circle.fill"
         }
     }
 
