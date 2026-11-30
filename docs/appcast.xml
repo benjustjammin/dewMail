@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (12)</title>
+      <sparkle:version>12</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Handoff: carry on reading a conversation, or writing an email, on your other device. Scheduled replies show in their conversation and the inbox, in blue. Opening an email from a notification marks it read.</description>
+      <pubDate>Mon, 30 Nov 2026 17:29:19 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-12/DewMail.dmg" sparkle:edSignature="C6ZgRX64oHR/ZTOBLgbi7U/q7yYKrAn8JQ81+4nof2XPUA51BB/a+FgT9CzZi9AufGVpqzFmrxz1+5otlBiRCQ==" length="2656788" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (11)</title>
       <sparkle:version>11</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
