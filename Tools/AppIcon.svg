@@ -9,7 +9,9 @@
     <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
     <clipPath id="tile"><rect id="tile-rect" x="100" y="100" width="824" height="824" rx="185"/></clipPath>
     <path id="drop" d="M512 232 C 556 302, 664 386, 664 482 A 152 152 0 0 1 512 634 A 152 152 0 0 1 360 482 C 360 386, 468 302, 512 232 Z"/>
-    <clipPath id="dropclip"><use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470)"/></clipPath>
+    <!-- the ring: the drop's own outline, hollowed by a smaller drop, so the shape and its point stay exact -->
+    <mask id="ring"><use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470)" fill="#fff"/>
+      <use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470) translate(512 500) scale(.5) translate(-512 -500)" fill="#000"/></mask>
   </defs>
   <rect class="mac-only" x="100" y="100" width="824" height="824" rx="185" fill="#f8f6f2" filter="url(#tile-shadow)"/>
   <g clip-path="url(#tile)">

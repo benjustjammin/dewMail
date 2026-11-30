@@ -59,6 +59,7 @@ final class MailStore {
         } else {
             threads = SampleMail.threads()
             lastSynced = .now
+            if UserDefaults.standard.bool(forKey: "DewMailCompose") { compose() }   // debug: screenshots
             // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) {
                 open(thread)

@@ -40,23 +40,39 @@ struct ComposeView: View {
                 .background(inline ? Theme.background.opacity(0.6) : Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
+            // The words get the room; the signature is a short preview underneath (it can be long: contact details,
+            // banners), and the header, fields and Send bar never move.
             VStack(alignment: .leading, spacing: 0) {
                 MailTextEditor(text: draft.text, focusOnAppear: reply != nil)
-                    .frame(minHeight: inline ? 90 : 160, maxHeight: inline ? 220 : .infinity)
+                    .frame(minHeight: inline ? 90 : 150, maxHeight: inline ? 220 : .infinity)
+                if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
+                Divider().opacity(0.6).padding(.top, 8)
                 HStack(spacing: 12) {
                     signaturePicker
+                    Spacer(minLength: 0)
                     if let reply, !inline {
-                        Text("On \(reply.latest.date.formatted(date: .abbreviated, time: .shortened)), \(reply.latest.from.displayName) wrote: …")
+                        Text("Replying to \(reply.latest.from.displayName)'s email of \(reply.latest.date.formatted(date: .abbreviated, time: .omitted))")
                             .font(.system(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }
-                .padding(.leading, 5).padding(.top, 6)
+                .padding(.leading, 5).padding(.top, 8)
                 if let signature, !inline {
-                    HTMLMessage(html: signature.html).opacity(0.75).padding(.leading, 5).padding(.top, 4)
+                    ScrollView {
+                        HTMLMessage(html: signature.html, allowRemote: true)
+                            .allowsHitTesting(false)
+                            .padding(.leading, 5)
+                    }
+                    .scrollIndicators(.never)
+                    .frame(height: 92)
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.75),
+                                                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .opacity(0.8)
+                    .padding(.top, 6)
+                    .help("Your signature, added under what you write")
                 }
-                if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
             }
             .padding(inline ? 10 : 12)
+            .frame(maxHeight: .infinity, alignment: .top)
             .background(inline ? Theme.background.opacity(0.6) : Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(dropping ? 0.6 : 0), lineWidth: 2))
 
@@ -71,7 +87,7 @@ struct ComposeView: View {
         .clipShape(RoundedRectangle(cornerRadius: inline ? 14 : 0, style: .continuous))
         .shadow(color: .black.opacity(inline ? 0.12 : 0), radius: 14, y: 4)
         #if os(macOS)
-        .frame(width: inline ? nil : 640, height: inline ? nil : 580)
+        .frame(width: inline ? nil : 680, height: inline ? nil : 600)
         #else
         .toolbar(.hidden, for: .navigationBar)
         #endif

@@ -9,7 +9,9 @@
     <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
     <clipPath id="tile"><rect id="tile-rect" x="100" y="100" width="824" height="824" rx="185"/></clipPath>
     <path id="drop" d="M512 232 C 556 302, 664 386, 664 482 A 152 152 0 0 1 512 634 A 152 152 0 0 1 360 482 C 360 386, 468 302, 512 232 Z"/>
-    <clipPath id="dropclip"><use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470)"/></clipPath>
+    <!-- the ring: the drop's own outline, hollowed by a smaller drop, so the shape and its point stay exact -->
+    <mask id="ring"><use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470)" fill="#fff"/>
+      <use href="#drop" transform="translate(318 560) scale(0.25) translate(-512 -470) translate(512 500) scale(.5) translate(-512 -500)" fill="#000"/></mask>
   </defs>
   <rect class="mac-only" x="100" y="100" width="824" height="824" rx="185" fill="#2a2a2d" filter="url(#tile-shadow)"/>
   <g clip-path="url(#tile)">
@@ -18,7 +20,7 @@
     <rect x="262" y="300" width="500" height="250" rx="54" fill="#2f2f33" filter="url(#card)" transform="rotate(-6 512 425)"/>
     <!-- the front card: unread (the drop), a subject and a line of the email -->
     <rect x="232" y="410" width="560" height="300" rx="60" fill="#3a3a3f" filter="url(#card)"/>
-    <g clip-path="url(#dropclip)"><g filter="url(#soft)"><path d="M168 680 L552.7 219.6 L555.8 222.2Z" fill="#ff4747"/>
+    <g mask="url(#ring)"><g filter="url(#soft)"><path d="M168 680 L552.7 219.6 L555.8 222.2Z" fill="#ff4747"/>
 <path d="M168 680 L554.8 221.3 L557.9 223.9Z" fill="#ff5147"/>
 <path d="M168 680 L556.9 223.1 L559.9 225.7Z" fill="#ff5b47"/>
 <path d="M168 680 L558.9 224.8 L562.0 227.5Z" fill="#ff6547"/>
@@ -108,7 +110,6 @@
 <path d="M168 680 L699.1 400.9 L701.0 404.5Z" fill="#c647ff"/>
 <path d="M168 680 L700.4 403.3 L702.2 406.9Z" fill="#d047ff"/>
 <path d="M168 680 L701.6 405.7 L703.4 409.3Z" fill="#da47ff"/></g></g>
-    <ellipse cx="452" cy="468" rx="24" ry="48" transform="translate(318 560) scale(0.25) translate(-512 -470) rotate(-24 452 468)" fill="#fff" fill-opacity=".55"/>
     <rect x="404" y="528" width="290" height="40" rx="20" fill="#f2f0ec"/>
     <rect x="404" y="600" width="210" height="30" rx="15" fill="#5d5c60"/>
   </g>

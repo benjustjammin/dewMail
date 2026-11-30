@@ -11,7 +11,7 @@ DX, DY, SCALE = 318, 560, .25
 SPOT = f"translate({DX} {DY}) scale({SCALE}) translate(-512 -470)"
 
 def halo_fill():
-    """A rainbow sweep filling the drop, swept from a point outside it (below and to the left), so the colours run
+    """A rainbow sweep for the drop's outline, swept from a point outside it (below and to the left), so the colours run
     across the drop in smooth bands with no pinched centre. The whole spectrum is spread over just the angle the
     drop covers as seen from that point."""
     cx, cy = DX - 150, DY + 120
@@ -32,8 +32,8 @@ def halo_fill():
 
 def icon(name, tile, back, front, title, line, drop, halo=False, shadow=".22", card_shadow=".12"):
     if halo:
-        mark = f'''<g clip-path="url(#dropclip)"><g filter="url(#soft)">{halo_fill()}</g></g>
-    <ellipse cx="452" cy="468" rx="24" ry="48" transform="{SPOT} rotate(-24 452 468)" fill="#fff" fill-opacity=".55"/>'''
+        # The drop drawn as a thick rainbow outline (the card shows through the middle).
+        mark = f'''<g mask="url(#ring)"><g filter="url(#soft)">{halo_fill()}</g></g>'''
     else:
         mark = f'''<use href="#drop" transform="{SPOT}" fill="url(#water)"/>
     <ellipse cx="452" cy="468" rx="24" ry="48" transform="{SPOT} rotate(-24 452 468)" fill="#fff" fill-opacity=".55"/>'''
@@ -48,7 +48,9 @@ def icon(name, tile, back, front, title, line, drop, halo=False, shadow=".22", c
     <filter id="soft" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur stdDeviation="1.5"/></filter>
     <clipPath id="tile"><rect id="tile-rect" x="100" y="100" width="824" height="824" rx="185"/></clipPath>
     <path id="drop" d="{DROP}"/>
-    <clipPath id="dropclip"><use href="#drop" transform="{SPOT}"/></clipPath>
+    <!-- the ring: the drop's own outline, hollowed by a smaller drop, so the shape and its point stay exact -->
+    <mask id="ring"><use href="#drop" transform="{SPOT}" fill="#fff"/>
+      <use href="#drop" transform="{SPOT} translate(512 500) scale(.5) translate(-512 -500)" fill="#000"/></mask>
   </defs>
   <rect class="mac-only" x="100" y="100" width="824" height="824" rx="185" fill="{tile[0]}" filter="url(#tile-shadow)"/>
   <g clip-path="url(#tile)">

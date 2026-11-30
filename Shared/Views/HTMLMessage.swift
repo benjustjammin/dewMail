@@ -27,6 +27,7 @@ private func page(_ html: String, allowRemote: Bool) -> String {
     <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
       html, body { margin: 0; padding: 0; background: transparent; }
+      body { display: flow-root; }   /* keeps the first and last margins inside, so the measured height is the whole email */
       body { font: 13.5px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #1d1d1f; word-wrap: break-word; }
       img, table { max-width: 100% !important; height: auto; }
       blockquote { margin: 6px 0 6px 2px; padding-left: 10px; border-left: 2px solid #d6d6d6; color: #555; }
@@ -70,10 +71,14 @@ private enum WebBoxSetup {
         let configuration = WKWebViewConfiguration()
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false   // emails never run code
         configuration.websiteDataStore = .nonPersistent()                          // and leave nothing behind
-        let view = WKWebView(frame: .zero, configuration: configuration)
+        let view = MailWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = coordinator
         #if os(macOS)
         view.setValue(false, forKey: "drawsBackground")
+        // Re-measure when the pane is resized (text re-wraps, so the email gets taller or shorter).
+        view.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(coordinator, selector: #selector(Coordinator.resized(_:)),
+                                               name: NSView.frameDidChangeNotification, object: view)
         #endif
         return view
     }
@@ -97,20 +102,48 @@ private enum WebBoxSetup {
     }
 }
 
+/// The email's web view. It's always exactly as tall as the email, so it never scrolls itself: on the Mac, scrolling
+/// over it is handed on to the conversation, which would otherwise stop dead whenever the pointer was over an email.
+final class MailWebView: WKWebView {
+    #if os(macOS)
+    override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) }
+    #endif
+}
+
 private final class Coordinator: NSObject, WKNavigationDelegate {
     var height: Binding<CGFloat>
     var loaded: String?
+    private var lastWidth: CGFloat = 0
 
     init(height: Binding<CGFloat>) { self.height = height }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        // JavaScript numbers come back as NSNumber, which doesn't cast straight to CGFloat.
-        webView.evaluateJavaScript("Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)") { [weak self] result, _ in
+        // Now, and again as images arrive (they change the height after the page has "finished").
+        measure(webView)
+        for delay in [0.3, 1.0, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak webView] in
+                if let webView { self?.measure(webView) }
+            }
+        }
+    }
+
+    /// The content's own height (the body's, not the window's, so it can shrink when the pane gets wider).
+    private func measure(_ webView: WKWebView) {
+        webView.evaluateJavaScript("Math.ceil(document.body.getBoundingClientRect().height)") { [weak self] result, _ in
+            // JavaScript numbers come back as NSNumber, which doesn't cast straight to CGFloat.
             guard let self, let number = result as? NSNumber else { return }
             let value = max(CGFloat(truncating: number), 20)
             if abs(self.height.wrappedValue - value) > 1 { self.height.wrappedValue = value }
         }
     }
+
+    #if os(macOS)
+    @objc func resized(_ note: Notification) {
+        guard let webView = note.object as? WKWebView, abs(webView.frame.width - lastWidth) > 1 else { return }
+        lastWidth = webView.frame.width
+        measure(webView)
+    }
+    #endif
 
     /// Links go to your browser; the email itself never navigates away.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
