@@ -176,7 +176,7 @@ private struct InboxSettings: View {
             Section {
                 Toggle("Starred at the top", isOn: Bindable(store).starredOnTop)
                 Toggle("Sent emails in the inbox", isOn: Bindable(store).sentInInbox)
-                Toggle("Draft marker on emails", isOn: Bindable(store).showDraftsInList)
+                Toggle("Draft and scheduled markers", isOn: Bindable(store).showDraftsInList)
             } header: {
                 Text("The list")
             } footer: {

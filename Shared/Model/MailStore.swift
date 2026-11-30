@@ -78,6 +78,8 @@ final class MailStore {
         } else {
             threads = SampleMail.threads()
             draftList = SampleMail.sampleDrafts
+            scheduled = [ScheduledEmail(id: "s0", sendAt: Self.nextMorning(), to: "Sarah Mitchell <sarah@northfield-build.example>",
+                                        subject: "Re: Signed quote: Grafton Underwood rewire", threadID: "t1")]
             lastSynced = .now
             if UserDefaults.standard.bool(forKey: "DewMailCompose") { compose() }   // debug: screenshots
             // Debug (sample mode, screenshots): `-DewMailDelete t4` deletes one at launch (the Undo bar);
@@ -427,6 +429,7 @@ final class MailStore {
                     } else {
                         threads[index] = fresh
                     }
+                    keepOpenOneRead(id)
                 } else {
                     threads.append(fresh)
                 }
@@ -488,7 +491,16 @@ final class MailStore {
         }
         guard let index = threads.firstIndex(where: { $0.id == id }) else { return }
         threads[index] = thread
+        keepOpenOneRead(id)
         applyTracking()
+    }
+
+    /// The conversation on screen stays read, even if Gmail hasn't caught up with "read" by the time a fetch of it
+    /// comes back (otherwise opening it, from a notification especially, could leave it unread).
+    private func keepOpenOneRead(_ id: MailThread.ID) {
+        guard id == selectedID, let index = threads.firstIndex(where: { $0.id == id }), threads[index].isUnread else { return }
+        threads[index].isUnread = false
+        remote { try await $0.modify(id, remove: ["UNREAD"]) }
     }
 
     // MARK: Actions
@@ -794,9 +806,14 @@ final class MailStore {
         }
     }
 
-    /// Drafts waiting in a conversation (shown at its end, with a pencil to carry on writing).
+    /// Drafts waiting in a conversation (shown at its top, with a pencil to carry on writing).
     func drafts(in threadID: MailThread.ID) -> [DraftSummary] {
         draftList.filter { $0.threadID == threadID }
+    }
+
+    /// Replies scheduled in a conversation (shown at its top, in blue, with when they go).
+    func scheduled(in threadID: MailThread.ID) -> [ScheduledEmail] {
+        scheduled.filter { $0.threadID == threadID }
     }
 
     func deleteGmailDraft(_ id: DraftSummary.ID) {

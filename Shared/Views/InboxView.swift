@@ -335,7 +335,10 @@ struct InboxRow: View {
                     .help(thread.isStarred ? "Unstar (S)" : "Star (S)")
                 }
                 HStack(spacing: 5) {
-                    if store.showDraftsInList, !store.drafts(in: thread.id).isEmpty {
+                    if store.showDraftsInList, !store.scheduled(in: thread.id).isEmpty {
+                        Label("Scheduled", systemImage: "clock").labelStyle(.titleAndIcon)
+                            .font(.dm(size: 11.5, weight: .semibold)).foregroundStyle(Theme.opened)
+                    } else if store.showDraftsInList, !store.drafts(in: thread.id).isEmpty {
                         Text("Draft").font(.dm(size: 11.5, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
                     }
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }

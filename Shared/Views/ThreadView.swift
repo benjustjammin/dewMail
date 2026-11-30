@@ -48,6 +48,7 @@ struct ThreadView: View {
                     }
                     .padding(.bottom, 2)
                     // A reply you started (here or in Gmail), at the top so it isn't missed: carry on writing it.
+                    ForEach(store.scheduled(in: thread.id)) { ScheduledCard(item: $0) }
                     if store.draft?.replyTo?.id != thread.id {
                         ForEach(store.drafts(in: thread.id)) { DraftCard(draft: $0) }
                     }
@@ -423,5 +424,39 @@ struct DraftCard: View {
         .contextMenu {
             Button("Delete Draft", systemImage: "trash", role: .destructive) { store.deleteGmailDraft(draft.id) }
         }
+    }
+}
+
+/// A reply waiting to go at a set time: when, and what it says; Send Now or Cancel. Blue, where a draft is red.
+struct ScheduledCard: View {
+    @Environment(MailStore.self) private var store
+    let item: ScheduledEmail
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "clock").font(.dm(size: 14)).foregroundStyle(Theme.opened)
+                .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Scheduled").font(.dm(size: 13, weight: .semibold)).foregroundStyle(Theme.opened)
+                    Text("sends " + item.sendAt.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                        .font(.dm(size: 11)).foregroundStyle(.secondary)
+                }
+                Text("To " + MailStore.names(item.to)).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Menu {
+                Button("Send Now", systemImage: "paperplane") { store.sendScheduledNow(item.id) }
+                Button("Cancel Sending", systemImage: "xmark", role: .destructive) { store.cancelScheduled(item.id) }
+            } label: {
+                Image(systemName: "ellipsis").font(.dm(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 30).background(Theme.background, in: Circle())
+            }
+            .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        }
+        .padding(14)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .strokeBorder(Theme.opened.opacity(0.35), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
     }
 }
