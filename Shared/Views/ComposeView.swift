@@ -18,6 +18,7 @@ struct ComposeView: View {
     /// iOS: while the keyboard's up there's half the room, so the signature preview steps aside (its menu stays).
     @State private var keyboardUp = false
     @State private var showingLater = false
+    @State private var choosingDay = false
     @State private var pickedTime = Date.now
     @FocusState private var focus: Field?
     private enum Field { case to, subject }
@@ -358,10 +359,9 @@ struct ComposeView: View {
                     }
                 }
             }
-            HStack(spacing: 10) {
-                DatePicker("When", selection: $pickedTime, in: Date.now.addingTimeInterval(60)...)
-                    .labelsHidden()
-                    .datePickerStyle(.compact)
+            HStack(spacing: 8) {
+                dayMenu
+                timeMenu
                 Spacer()
                 Button { schedule(at: pickedTime) } label: {
                     Text("Schedule").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(Theme.composeText)
@@ -378,6 +378,71 @@ struct ComposeView: View {
     }
 
     private static func sameMinute(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) < 60 }
+
+    /// The day as a soft pill: Today, Tomorrow, the next few days, or a calendar.
+    private var dayMenu: some View {
+        let calendar = Calendar.current
+        let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: calendar.startOfDay(for: .now)) }
+        return Menu {
+            ForEach(days, id: \.self) { day in
+                Button(Self.dayName(day)) { pickedTime = Self.combine(day: day, time: pickedTime) }
+            }
+            Divider()
+            Button("Pick a Date…") { choosingDay = true }
+        } label: {
+            pill(Self.dayName(pickedTime), symbol: "calendar")
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+        .popover(isPresented: $choosingDay) {
+            DatePicker("Day", selection: Binding(get: { pickedTime }, set: { pickedTime = Self.combine(day: $0, time: pickedTime) }),
+                       in: Date.now..., displayedComponents: .date)
+                .datePickerStyle(.graphical).labelsHidden().padding(12).frame(width: 300)
+                #if os(iOS)
+                .presentationCompactAdaptation(.popover)
+                #endif
+        }
+    }
+
+    /// The time as a soft pill: every half hour from 7:00 to 20:30.
+    private var timeMenu: some View {
+        let calendar = Calendar.current
+        let times = stride(from: 7 * 60, through: 20 * 60 + 30, by: 30).compactMap {
+            calendar.date(bySettingHour: $0 / 60, minute: $0 % 60, second: 0, of: pickedTime)
+        }.filter { $0 > .now }
+        return Menu {
+            ForEach(times, id: \.self) { time in
+                Button(time.formatted(date: .omitted, time: .shortened)) { pickedTime = time }
+            }
+        } label: {
+            pill(pickedTime.formatted(date: .omitted, time: .shortened), symbol: "clock")
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
+    }
+
+    private func pill(_ title: String, symbol: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.system(size: 11)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 12.5, weight: .medium))
+            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 10).frame(height: 28)
+        .background(Theme.card, in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+    }
+
+    private static func dayName(_ date: Date) -> String {
+        let calendar = Calendar.current
+        if calendar.isDateInToday(date) { return "Today" }
+        if calendar.isDateInTomorrow(date) { return "Tomorrow" }
+        return date.formatted(.dateTime.weekday(.wide).day().month(.abbreviated))
+    }
+
+    /// `day`'s date at `time`'s time of day.
+    private static func combine(day: Date, time: Date) -> Date {
+        let calendar = Calendar.current
+        let parts = calendar.dateComponents([.hour, .minute], from: time)
+        return calendar.date(bySettingHour: parts.hour ?? 8, minute: parts.minute ?? 0, second: 0, of: day) ?? day
+    }
 
     /// In an hour; tomorrow 8:00 and 13:00; Monday 8:00.
     static func laterChoices() -> [(String, Date)] {

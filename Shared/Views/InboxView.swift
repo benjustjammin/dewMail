@@ -115,9 +115,10 @@ struct InboxView: View {
                     .layoutPriority(1)
                     Spacer(minLength: 8)
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 12) { syncStatus; TitleActions(); ComposeButton(large: true) }
+                        HStack(spacing: 12) { syncStatus.fixedSize(); TitleActions(); ComposeButton(large: true) }
                         HStack(spacing: 10) { TitleActions(); ComposeButton(large: true) }
-                        ComposeButton(large: true)
+                        HStack(spacing: 10) { TitleActions(); ComposeButton(iconOnly: true) }
+                        ComposeButton(iconOnly: true)
                     }
                 }
                 MailboxTabs()
@@ -371,16 +372,17 @@ struct ConversationActions: View {
         Button(action: run) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(title)
-                if let key { KeyHint(key: key) }
+                Text(title).lineLimit(1)
             }
             .font(.system(size: 12, weight: .medium))
-            .padding(.horizontal, 9)
+            .padding(.horizontal, 10)
             .frame(height: 26)
             .background(Theme.card, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
+            .fixedSize()
         }
         .buttonStyle(.plain)
+        .help(key.map { "\(title) (\($0))" } ?? title)   // the shortcuts are listed under the keyboard button
     }
 }
 
@@ -572,24 +574,23 @@ struct ComposeButton: View {
     var compact = false
     /// Beside the Mac's title: bigger.
     var large = false
+    /// Just the pencil, in a circle the height of the large one (the Mac's title when a conversation is open).
+    var iconOnly = false
 
     var body: some View {
         Button { store.compose() } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: "square.and.pencil")
-                if !compact {
-                    Text("Compose")
-                    #if os(macOS)
-                    Text("C").font(.system(size: 10.5, weight: .medium, design: .rounded)).opacity(0.5)
-                    #endif
-                }
+                if !compact && !iconOnly { Text("Compose").lineLimit(1) }
             }
-            .font(.system(size: large ? 14 : 12.5, weight: .semibold))
+            .font(.system(size: large || iconOnly ? 14 : 12.5, weight: .semibold))
             .foregroundStyle(Theme.composeText)
-            .padding(.horizontal, compact ? 0 : large ? 18 : 13)
-            .frame(width: compact ? 48 : nil, height: compact ? 48 : large ? 40 : 28)
+            .padding(.horizontal, compact || iconOnly ? 0 : large ? 18 : 13)
+            .frame(width: compact ? 48 : iconOnly ? 40 : nil, height: compact ? 48 : large || iconOnly ? 40 : 28)
             .background(Theme.compose, in: Capsule())
+            .fixedSize()
         }
+        .help("Compose (C)")
         .buttonStyle(.plain)
         .keyboardShortcut(store.draft == nil ? KeyboardShortcut("c", modifiers: []) : nil)
         .accessibilityLabel("Compose")
@@ -699,5 +700,42 @@ struct OpenSearch: View {
             .buttonStyle(.borderless)
         }
         .transition(.move(edge: .top).combined(with: .opacity))
+    }
+}
+
+/// The keyboard shortcuts, from the ⌨ button by Settings (and ⌘/).
+struct ShortcutsList: View {
+    static let groups: [(String, [(String, String)])] = [
+        ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Search", "⌘K"), ("Refresh", "⇧⌘R")]),
+        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"),
+                                                             ("Mark as unread", "U"), ("Delete (to Gmail's Bin)", "⌫")]),
+        ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Bold, italic, underline", "⌘B ⌘I ⌘U"), ("Add link", "⌘K"),
+                     ("Close (keeps the draft)", "Esc")]),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Keyboard shortcuts").font(.system(size: 14, weight: .semibold))
+            ForEach(Self.groups, id: \.0) { group in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(group.0).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+                    ForEach(group.1, id: \.0) { item in
+                        HStack {
+                            Text(item.0).font(.system(size: 12.5))
+                            Spacer(minLength: 16)
+                            HStack(spacing: 3) {
+                                ForEach(item.1.split(separator: " ").map(String.init), id: \.self) { key in
+                                    Text(key).font(.system(size: 11, weight: .medium, design: .rounded))
+                                        .padding(.horizontal, 5).frame(minWidth: 20, minHeight: 20)
+                                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(18)
+        .frame(width: 340)
     }
 }

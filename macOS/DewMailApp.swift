@@ -35,6 +35,7 @@ struct MailWindow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @FocusState private var searchFocused: Bool
+    @State private var showingShortcuts = false
 
     var body: some View {
         @Bindable var store = store
@@ -46,8 +47,14 @@ struct MailWindow: View {
                     .padding(.horizontal, 120)
                 Button("") { searchFocused = true }.keyboardShortcut("k").hidden().frame(width: 0)
                 Button("") { searchFocused = true }.keyboardShortcut("f").hidden().frame(width: 0)
-                HStack {
+                HStack(spacing: 2) {
                     Spacer()
+                    Button { showingShortcuts.toggle() } label: {
+                        Image(systemName: "keyboard").font(.system(size: 13)).frame(width: 30, height: 30)
+                    }
+                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Keyboard shortcuts (⌘/)")
+                    .keyboardShortcut("/", modifiers: .command)
+                    .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) { ShortcutsList() }
                     SettingsLink { Image(systemName: "gearshape").font(.system(size: 13)).frame(width: 30, height: 30) }
                         .buttonStyle(.plain).foregroundStyle(.secondary).help("Settings (⌘,)")
                 }
