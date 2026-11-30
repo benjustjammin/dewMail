@@ -1,0 +1,77 @@
+import SwiftUI
+
+/// Someone an email is from or to.
+struct Person: Hashable, Codable {
+    var name: String
+    var email: String
+
+    var displayName: String { name.isEmpty ? email : name }
+    var initials: String {
+        let words = displayName.split(whereSeparator: { $0 == " " || $0 == "." || $0 == "@" }).prefix(2)
+        return words.compactMap(\.first).map(String.init).joined().uppercased()
+    }
+    /// A soft, steady colour per person (the same everywhere), like Newton's avatars.
+    var color: Color {
+        let palette: [Color] = [.blue, .indigo, .purple, .pink, .orange, .teal, .green, .cyan, .mint, .brown]
+        let hash = email.lowercased().unicodeScalars.reduce(5381) { ($0 &* 33) &+ Int($1.value) }
+        return palette[abs(hash) % palette.count]
+    }
+}
+
+/// Read tracking for one email you sent (per email: only when Track was on).
+struct Tracking: Hashable, Codable {
+    enum Status: Int, Codable, Comparable {
+        case sent, delivered, opened, clicked
+        static func < (a: Status, b: Status) -> Bool { a.rawValue < b.rawValue }
+    }
+    var status: Status = .sent
+    /// When it was first opened by a person (not Apple's pre-loading), and the last link they clicked.
+    var openedAt: Date?
+    var opens = 0
+    var clicked: String?
+    var notify = true
+}
+
+struct Message: Identifiable, Hashable {
+    let id: String
+    var from: Person
+    var to: [Person]
+    var date: Date
+    var body: String
+    var isFromMe = false
+    var tracking: Tracking?
+}
+
+/// A conversation: what the inbox lists and the reading view shows.
+struct MailThread: Identifiable, Hashable {
+    let id: String
+    var subject: String
+    var messages: [Message]
+    var isStarred = false
+    var isUnread = false
+    var isArchived = false
+    var labels: Set<String> = []
+
+    var latest: Message { messages.last! }
+    var date: Date { latest.date }
+    var snippet: String { latest.body.replacingOccurrences(of: "\n", with: " ") }
+    /// Who to show in the list: the other people in the conversation.
+    var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
+    /// The best tracking news on anything you sent in this thread.
+    var tracking: Tracking? { messages.compactMap(\.tracking).max { $0.status < $1.status } }
+}
+
+/// The places in the sidebar.
+enum Mailbox: String, CaseIterable, Identifiable {
+    case inbox, starred, sent, archive
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .starred: "star"
+        case .sent: "paperplane"
+        case .archive: "archivebox"
+        }
+    }
+}

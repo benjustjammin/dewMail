@@ -1,0 +1,50 @@
+import Foundation
+
+/// Made-up mail for judging the design before Gmail is connected (no real people or addresses).
+enum SampleMail {
+    static let me = Person(name: "Ben", email: "ben@example.com")
+
+    static func threads() -> [MailThread] {
+        let now = Date.now
+        func ago(_ hours: Double) -> Date { now.addingTimeInterval(-hours * 3600) }
+        let sarah = Person(name: "Sarah Mitchell", email: "sarah@northfield-build.example")
+        let tom = Person(name: "Tom Hughes", email: "tom@hughes-electrical.example")
+        let priya = Person(name: "Priya Shah", email: "priya@ledgerline.example")
+        let site = Person(name: "Site Bookings", email: "bookings@kettering-depot.example")
+        let james = Person(name: "James Carter", email: "james.carter@example.net")
+        let news = Person(name: "Trade Weekly", email: "news@tradeweekly.example")
+        let anna = Person(name: "Anna Lewis", email: "anna@lewis-homes.example")
+
+        return [
+            MailThread(id: "t1", subject: "Signed quote: Grafton Underwood rewire", messages: [
+                Message(id: "m1", from: me, to: [sarah], date: ago(30),
+                        body: "Hi Sarah,\n\nAttached is the quote for the full rewire, including the new consumer unit and EV charger. Happy to walk through it on site Thursday.\n\nThanks,\nBen",
+                        isFromMe: true, tracking: Tracking(status: .clicked, openedAt: ago(26), opens: 3, clicked: "Quote-1142.pdf")),
+                Message(id: "m2", from: sarah, to: [me], date: ago(2.1),
+                        body: "Hi Ben,\n\nAll looks good, signed copy attached. Can you start on the 8th? The kitchen fitters are in from the 15th so we'd need first fix done by then.\n\nSarah"),
+            ], isStarred: true, isUnread: true),
+            MailThread(id: "t2", subject: "Invoice 3381 overdue", messages: [
+                Message(id: "m3", from: priya, to: [me], date: ago(5),
+                        body: "Hi Ben, a quick reminder that invoice 3381 (£1,240.00) was due last Friday. Could you let me know when we can expect payment? Many thanks, Priya"),
+            ], isStarred: true),
+            MailThread(id: "t3", subject: "Re: Cable for Thursday", messages: [
+                Message(id: "m4", from: me, to: [tom], date: ago(9), body: "Tom, can you bring 2 drums of 2.5mm T&E and the 6mm for the cooker? Cheers", isFromMe: true,
+                        tracking: Tracking(status: .opened, openedAt: ago(8), opens: 1)),
+                Message(id: "m5", from: tom, to: [me], date: ago(1.2), body: "Yep sorted, I'll be there for 7:30. Do you want me to pick up the RCBOs as well?"),
+            ], isUnread: true),
+            MailThread(id: "t4", subject: "Your slot is confirmed: Mon 9:00", messages: [
+                Message(id: "m6", from: site, to: [me], date: ago(3.5), body: "Your collection slot at Kettering depot is confirmed for Monday at 9:00. Bring your booking reference KD-55821."),
+            ]),
+            MailThread(id: "t5", subject: "Fault on the garage circuit", messages: [
+                Message(id: "m7", from: james, to: [me], date: ago(20), body: "Hi, the garage circuit keeps tripping when the freezer kicks in. Any chance you could have a look this week? I'm in most afternoons."),
+            ], isUnread: true),
+            MailThread(id: "t6", subject: "Proposal for the new build, plots 4–7", messages: [
+                Message(id: "m8", from: me, to: [anna], date: ago(28), body: "Hi Anna, as promised here's the proposal for plots 4–7. Let me know if you'd like any changes. Ben", isFromMe: true,
+                        tracking: Tracking(status: .delivered)),
+            ]),
+            MailThread(id: "t7", subject: "This week: price rises on copper cable", messages: [
+                Message(id: "m9", from: news, to: [me], date: ago(40), body: "Copper prices jumped again this month. Here's what it means for your quotes, plus five tools worth a look."),
+            ]),
+        ]
+    }
+}
