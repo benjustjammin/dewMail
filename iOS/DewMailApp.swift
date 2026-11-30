@@ -68,8 +68,8 @@ struct PhoneMail: View {
                 if isDuo {
                     let leading = safe.leading > safe.trailing
                     let strip = leading ? safe.leading : safe.trailing
-                    // Folded, the column is too short for both capsules: the mailboxes go to a bar at the bottom.
-                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil, showsMailboxes: wide) {
+                    // The mailboxes are in a centred bar at the bottom (folded or open); the column has the actions.
+                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil, showsMailboxes: false) {
                         path = []
                         store.selectedID = nil
                     }
@@ -154,9 +154,16 @@ private struct NarrowMail: View {
             // The folded Duo has the bar too (its side column only has room for the actions), without Compose.
             .safeAreaInset(edge: .bottom) {
                 HStack(alignment: .center) {
-                    MailboxBar()
-                    Spacer(minLength: 12)
-                    if !isDuo { ComposeButton(compact: true).shadow(color: .black.opacity(0.2), radius: 8, y: 3) }
+                    if isDuo {
+                        // Centred (Compose is in the side column).
+                        Spacer(minLength: 0)
+                        MailboxBar()
+                        Spacer(minLength: 0)
+                    } else {
+                        MailboxBar()
+                        Spacer(minLength: 12)
+                        ComposeButton(compact: true).shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.bottom, 4)
@@ -186,6 +193,12 @@ private struct WideMail: View {
                 HStack(spacing: 0) {
                     InboxView()
                         .modifier(TabsInset(show: !isDuo))
+                        // The open Duo: the mailboxes in a centred bar at the bottom of the list.
+                        .safeAreaInset(edge: .bottom) {
+                            if isDuo {
+                                HStack { Spacer(minLength: 0); MailboxBar(); Spacer(minLength: 0) }.padding(.bottom, 4)
+                            }
+                        }
                         .refreshable { await store.refresh() }
                         .frame(width: store.selected == nil ? proxy.size.width : max(proxy.size.width * 0.44, 320))
                     if let thread = store.selected {
