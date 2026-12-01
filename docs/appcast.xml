@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (16)</title>
+      <sparkle:version>16</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Forward any email (F, or from the toolbar), with its attachments. HTML emails fit the window and scroll properly; the iPhone gets a wider inbox and conversation.</description>
+      <pubDate>Tue, 01 Dec 2026 11:31:57 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-16/DewMail.dmg" sparkle:edSignature="F7EY30DD8CDGghqfwLSu3dLYBaS/J0qZ/lAc363oBMGm39QoQvqSPUUCYot+pCMy+/VFG8AuMhz2SrZ2S/AACA==" length="2739057" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (15)</title>
       <sparkle:version>15</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
