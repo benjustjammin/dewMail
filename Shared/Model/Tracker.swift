@@ -23,9 +23,29 @@ final class Tracker {
     private(set) var records: [String: Record] = [:]
 
     var host: String {
-        get { cloud.string(forKey: "trackHost") ?? "dewmail.srv1707662.hstgr.cloud" }
+        get { cloud.string(forKey: "trackHost") ?? Self.defaultHost }
         set { cloud.set(newValue, forKey: "trackHost") }
     }
+    static let defaultHost = "dewmail.srv1707662.hstgr.cloud"
+
+    /// A request to the tracking server, with the key (JSON body when there is one).
+    nonisolated private static func serverRequest(host: String, key: String, _ path: String, body: [String: Any]? = nil) -> URLRequest? {
+        guard let url = URL(string: "https://\(host)\(path)") else { return nil }
+        var request = URLRequest(url: url)
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpMethod = "POST"
+            request.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        return request
+    }
+
+    /// Sends it, and whether the server said yes.
+    nonisolated private static func accepted(_ request: URLRequest?) async -> Bool {
+        guard let request, let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        return (response as? HTTPURLResponse)?.statusCode == 200
+    }
+
     /// The server's key: entered once in Settings, then synced to your other devices.
     var key: String {
         get { cloud.string(forKey: "trackKey") ?? "" }
@@ -163,14 +183,9 @@ final class Tracker {
     /// `alert`: the wording for the iPhone's alerts (only when you asked to be told), which the server pushes the
     /// moment the email is first opened or a link first clicked.
     func register(_ trackID: String, links: [URL], alert: [String: String]? = nil) async throws {
-        var request = URLRequest(url: URL(string: "https://\(host)/v1/messages")!)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["id": trackID, "links": links.map(\.absoluteString)]
         if let alert { body["alert"] = alert }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
+        guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/messages", body: body)) else { throw TrackError.server }
     }
 
     func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil,
@@ -201,31 +216,21 @@ final class Tracker {
     /// Turns the server's new-mail alerts on (with a header-only Gmail grant and your addresses, so your own emails
     /// don't alert you) or off.
     func setMailAlerts(grant: String?, me: [String]) async throws {
-        var request = URLRequest(url: URL(string: "https://\(host)/v1/gmail")!)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
         let body: [String: Any] = grant.map { ["refresh": $0, "client": GoogleAuth.clientID, "me": me] } ?? [:]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (_, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
+        guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/gmail", body: body)) else { throw TrackError.server }
     }
 
     /// Gives the tracking server this iPhone's push address, so alerts arrive at once (locked, Dew Mail closed).
     static func registerDevice(_ token: Data) async {
         let cloud = NSUbiquitousKeyValueStore.default
-        let host = cloud.string(forKey: "trackHost") ?? "dewmail.srv1707662.hstgr.cloud"
-        guard let key = cloud.string(forKey: "trackKey"), !key.isEmpty,
-              let url = URL(string: "https://\(host)/v1/devices") else { return }
+        guard let key = cloud.string(forKey: "trackKey"), !key.isEmpty else { return }
         #if DEBUG
         let env = "sandbox"       // run from Xcode
         #else
         let env = "production"
         #endif
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token.map { String(format: "%02x", $0) }.joined(), "env": env])
-        let ok = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode == 200
+        let body = ["token": token.map { String(format: "%02x", $0) }.joined(), "env": env]
+        let ok = await accepted(serverRequest(host: cloud.string(forKey: "trackHost") ?? defaultHost, key: key, "/v1/devices", body: body))
         UserDefaults.standard.set(ok, forKey: "pushRegistered")
     }
 
@@ -248,9 +253,8 @@ final class Tracker {
         let firstTime = local.object(forKey: "trackSince") == nil
         // First check on this device: catch up on history quietly rather than notifying about old opens.
         let since = firstTime ? 0 : local.double(forKey: "trackSince")
-        var request = URLRequest(url: URL(string: "https://\(host)/v1/events?since=\(since)")!)
-        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+        guard let request = Self.serverRequest(host: host, key: key, "/v1/events?since=\(since)"),
+              let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let events = json["events"] as? [[String: Any]] else { return false }
         local.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")

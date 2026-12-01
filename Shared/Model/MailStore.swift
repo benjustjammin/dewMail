@@ -226,7 +226,6 @@ final class MailStore {
     var searchText = "" {
         didSet {
             guard searchText != oldValue else { return }
-            searchTypedAt = .now
             searchTask?.cancel()
             let query = searchText.trimmingCharacters(in: .whitespaces)
             guard !query.isEmpty else { searchIDs = nil; isSearching = false; clearFilters(); return }
@@ -241,7 +240,6 @@ final class MailStore {
     private(set) var searchProblem: String?
     /// Mac: the search field has the keyboard, so the single-key shortcuts stand aside (letters are for typing).
     var searchFocused = false
-    @ObservationIgnored var searchTypedAt = Date.distantPast
 
     /// Takes the keyboard out of the search field (Mac), so the single-key shortcuts work again.
     func leaveSearchField() {
@@ -254,11 +252,6 @@ final class MailStore {
         #endif
     }
 
-    /// Pointing at a result after a pause in typing: you're done typing, so the shortcuts are for the results.
-    func pointedAtResult() {
-        guard searchFocused, searchResults != nil, Date.now.timeIntervalSince(searchTypedAt) > 0.8 else { return }
-        leaveSearchField()
-    }
     /// iPhone and Duo: search is a button; this is whether its field is open.
     var showsSearch = false
     /// The matching conversations, in Gmail's order (nil when not searching).
@@ -635,23 +628,30 @@ final class MailStore {
         remote { thread.isStarred ? try await $0.modify(id, remove: ["STARRED"]) : try await $0.modify(id, add: ["STARRED"]) }
     }
 
-    /// Moves a conversation to Gmail's Bin and goes on to the next one.
+    /// Moves a conversation to Gmail's Bin.
     func delete(_ id: MailThread.ID) {
-        if searchIDs != nil { leftResults.insert(id) }
-        let list = visibleThreads
-        let index = list.firstIndex { $0.id == id }
-        // Off the screen now; into Gmail's Bin once the undo time is up.
+        leave(id, "Deleted", symbol: "trash") { store in
+            store.threads.removeAll { $0.id == id }
+            store.remote { try await $0.trash(id) }
+        }
+        tidyNotifications(gone: [id])
+    }
+
+    /// Delete, Archive and Move to Inbox: the conversation leaves the list at once (and the one open moves on), and
+    /// Gmail is told once the undo time is up; Undo just brings it back.
+    private func leave(_ id: MailThread.ID, _ title: String, symbol: String, searchResult: Bool = true,
+                       then perform: @escaping @MainActor (MailStore) -> Void) {
+        if searchIDs != nil, searchResult { leftResults.insert(id) }
+        let index = visibleThreads.firstIndex { $0.id == id }
         hiddenIDs.insert(id)
-        queue("Deleted", symbol: "trash") { [weak self] in
+        queue(title, symbol: symbol) { [weak self] in
             guard let self else { return }
-            self.threads.removeAll { $0.id == id }
             self.hiddenIDs.remove(id)
-            self.remote { try await $0.trash(id) }
+            perform(self)
         } undo: { [weak self] in
             self?.hiddenIDs.remove(id)
         }
         moveOn(from: id, at: index)
-        tidyNotifications(gone: [id])
     }
 
     /// Shows a mailbox (listing it from Gmail the first time).
@@ -669,38 +669,21 @@ final class MailStore {
     func archive(_ id: MailThread.ID) {
         guard let thread = threads.first(where: { $0.id == id }) else { return }
         if thread.isArchived, !isInInbox(thread) { moveToInbox(id); return }
-        if searchIDs != nil { leftResults.insert(id) }
-        let index = visibleThreads.firstIndex { $0.id == id }
-        // Off the screen now; archived in Gmail once the undo time is up (like Delete).
-        hiddenIDs.insert(id)
-        queue("Archived", symbol: "archivebox") { [weak self] in
-            guard let self else { return }
-            if thread.labels.contains("SENT") || thread.latest.isFromMe { self.markDone(thread) }
-            let alsoRead = self.markReadOnArchive
-            self.update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
-            self.hiddenIDs.remove(id)
-            self.remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
-            self.tidyNotifications()
-        } undo: { [weak self] in
-            self?.hiddenIDs.remove(id)
+        leave(id, "Archived", symbol: "archivebox") { store in
+            if thread.labels.contains("SENT") || thread.latest.isFromMe { store.markDone(thread) }
+            let alsoRead = store.markReadOnArchive
+            store.update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
+            store.remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
+            store.tidyNotifications()
         }
-        moveOn(from: id, at: index)
     }
 
     /// Back to the inbox from Archive (with the same undo time).
     func moveToInbox(_ id: MailThread.ID) {
-        if searchIDs != nil, mailbox != .inbox { leftResults.insert(id) }
-        let index = visibleThreads.firstIndex { $0.id == id }
-        hiddenIDs.insert(id)
-        queue("Moved to Inbox", symbol: "tray.and.arrow.up") { [weak self] in
-            guard let self else { return }
-            self.update(id) { $0.isArchived = false }
-            self.hiddenIDs.remove(id)
-            self.remote { try await $0.modify(id, add: ["INBOX"]) }
-        } undo: { [weak self] in
-            self?.hiddenIDs.remove(id)
+        leave(id, "Moved to Inbox", symbol: "tray.and.arrow.up", searchResult: mailbox != .inbox) { store in
+            store.update(id) { $0.isArchived = false }
+            store.remote { try await $0.modify(id, add: ["INBOX"]) }
         }
-        moveOn(from: id, at: index)
     }
 
     /// iPhone and the folded Duo: after Archive, Delete or Move to Inbox, back to the list (where the Undo bar shows)
