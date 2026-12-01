@@ -27,6 +27,8 @@ struct ComposeView: View {
     @State private var suggestions: [Person] = []
     @State private var suggestedFor: Field?
     @State private var highlight = 0
+    /// An address field's height, so the suggestions open just beneath it.
+    @State private var fieldHeight: CGFloat = 40
 
     private var draft: Binding<Draft> {
         Binding(get: { store.draft ?? Draft() }, set: { store.draft = $0 })
@@ -73,6 +75,7 @@ struct ComposeView: View {
                 // In its own window the fields sit straight on the page, divided by hairlines; the inline reply keeps a
                 // soft panel.
                 .background(inline ? Theme.background.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .zIndex(1)   // address suggestions float over what's below
             }
 
             // The words get the room; the signature is a short preview underneath (it can be long: contact details,
@@ -264,8 +267,15 @@ struct ComposeView: View {
             }
             .padding(.horizontal, inline ? 12 : 2)
             .padding(.vertical, 10)
-            if showing { suggestionList(into: text) }
         }
+        // Floats over the fields below (so the window doesn't grow and push its top out of sight).
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
+        .overlay(alignment: .topLeading) {
+            if showing {
+                suggestionList(into: text).fixedSize(horizontal: false, vertical: true).padding(.top, fieldHeight - 4)
+            }
+        }
+        .zIndex(showing ? 1 : 0)
     }
 
     /// The people to pick from, under the field.
@@ -294,9 +304,12 @@ struct ComposeView: View {
                 #endif
             }
         }
-        .padding(.leading, inline ? 66 : 56)
+        .padding(4)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+        .padding(.leading, inline ? 62 : 52)
         .padding(.trailing, inline ? 12 : 2)
-        .padding(.bottom, 6)
     }
 
     /// What's being typed (after the last comma) against the people you know.
@@ -470,7 +483,8 @@ struct ComposeView: View {
                         .frame(width: 30, height: 28).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Send later")
+                .keyboardShortcut(.return, modifiers: [.command, .shift])
+                .help("Send later (⇧⌘↩)")
                 .accessibilityLabel("Send later")
             }
             .font(.dm(size: 12.5, weight: .semibold))

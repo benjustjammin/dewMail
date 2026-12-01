@@ -997,6 +997,12 @@ final class MailStore {
     /// address's signature; on the Mac it opens at the bottom of the conversation, and new emails in their own window.
     /// `all`: Reply All, to everyone on the email (in To and Cc as they were), less you.
     func compose(replyingTo thread: MailThread? = nil, all: Bool = false) {
+        // A reply already started in this conversation: carry on with it rather than starting a second.
+        if let thread, !all, let existing = drafts(in: thread.id).first {
+            if draft?.replyTo?.id == thread.id { return }   // it's already open
+            Task { await openDraft(existing) }
+            return
+        }
         var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
         draft.from = defaultAlias?.id
         if let thread {
@@ -1107,10 +1113,15 @@ final class MailStore {
     /// Saves the open draft to Gmail a couple of seconds after you stop typing.
     private func scheduleDraftSave() {
         guard isSignedIn, let draft, !draft.isEmpty else { return }
-        saveTask?.cancel()
+        let previous = saveTask
+        previous?.cancel()
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2.5))
-            guard !Task.isCancelled, let self, let current = self.draft else { return }
+            guard !Task.isCancelled else { return }
+            // One save at a time: a save still waiting on Gmail finishes first, so this one updates the draft it made
+            // rather than making a second.
+            await previous?.value
+            guard let self, let current = self.draft else { return }
             await self.saveDraftNow(current)
         }
     }
@@ -1219,9 +1230,12 @@ final class MailStore {
         await saveTask?.value
         let id = draft.gmailDraftID ?? lastSavedDraftID
         lastSavedDraftID = nil
-        guard let id, id != keep else { return }
-        try? await gmail.deleteDraft(id)
-        draftList.removeAll { $0.id == id }
+        // Left-over copies of this reply in the conversation go too (it's been sent or scheduled).
+        let others = draft.replyTo.map { drafts(in: $0.id).map(\.id) } ?? []
+        for old in Set(others + [id].compactMap { $0 }) where old != keep {
+            try? await gmail.deleteDraft(old)
+            draftList.removeAll { $0.id == old }
+        }
     }
 
     /// Settings → Import from Gmail: refreshes your addresses and the imported copies of their signatures.
@@ -1627,7 +1641,7 @@ final class MailStore {
                 } else {
                     id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
                 }
-                lastSavedDraftID = nil
+                await finishedWithDraft(draft, keep: id)   // any other copies of this reply go
                 draftList.removeAll { $0.id == id }
                 item = ScheduledEmail(id: id, sendAt: date, to: draft.to, subject: draft.subject, threadID: draft.replyTo?.id,
                                       trackID: email.trackID, notify: draft.notify)
