@@ -108,7 +108,7 @@ struct PhoneMail: View {
                 }
             }
         }
-        .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 24) }
+        .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 78) }   // above the mailbox bar
         .animation(.snappy(duration: 0.2), value: store.pending.count)
         // Swiping the sheet away keeps the draft, like Close.
         .sheet(isPresented: $store.isComposing, onDismiss: { if store.draft != nil { store.closeDraft() } }) { ComposeView() }
@@ -220,6 +220,10 @@ private struct NarrowMail: View {
             }
         }
         .onChange(of: path) { if path.isEmpty { store.selectedID = nil } }
+        // Archived, deleted or moved: back to the list, where the Undo bar shows.
+        .onChange(of: store.leftConversation) { path = [] }
+        .onAppear { store.advancesAfterAction = false }
+        .onDisappear { store.advancesAfterAction = true }   // opened out (Duo): the next one opens beside the list
     }
 }
 

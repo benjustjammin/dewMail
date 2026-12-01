@@ -687,19 +687,34 @@ final class MailStore {
         moveOn(from: id, at: index)
     }
 
-    /// Back to the inbox from Archive.
+    /// Back to the inbox from Archive (with the same undo time).
     func moveToInbox(_ id: MailThread.ID) {
+        if searchIDs != nil, mailbox != .inbox { leftResults.insert(id) }
         let index = visibleThreads.firstIndex { $0.id == id }
-        update(id) { $0.isArchived = false }
-        remote { try await $0.modify(id, add: ["INBOX"]) }
-        if mailbox != .inbox { moveOn(from: id, at: index) }
+        hiddenIDs.insert(id)
+        queue("Moved to Inbox", symbol: "tray.and.arrow.up") { [weak self] in
+            guard let self else { return }
+            self.update(id) { $0.isArchived = false }
+            self.hiddenIDs.remove(id)
+            self.remote { try await $0.modify(id, add: ["INBOX"]) }
+        } undo: { [weak self] in
+            self?.hiddenIDs.remove(id)
+        }
+        moveOn(from: id, at: index)
     }
 
-    /// The open conversation has left the list: straight on to the next one, like Newton.
+    /// iPhone and the folded Duo: after Archive, Delete or Move to Inbox, back to the list (where the Undo bar shows)
+    /// rather than on to the next email. Beside the list (Mac, iPad, open Duo) the next one opens, like Newton.
+    var advancesAfterAction = true
+    /// Counts conversations left that way, for the iPhone to go back to the list.
+    private(set) var leftConversation = 0
+
+    /// The open conversation has left the list.
     private func moveOn(from id: MailThread.ID, at index: Int?) {
         guard selectedID == id else { return }
         let remaining = visibleThreads.filter { $0.id != id }
         selectedID = nil
+        guard advancesAfterAction else { leftConversation += 1; return }
         if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
     }
 
