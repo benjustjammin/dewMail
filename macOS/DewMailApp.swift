@@ -74,13 +74,15 @@ struct MailWindow: View {
             .background(TitleBarArea())   // drag to move the window; double-click to zoom (as System Settings says)
             GeometryReader { window in
                 HStack(spacing: 0) {
+                    // The list takes its new width at once (animating it re-wraps every row as it goes).
                     InboxView()
+                        .transaction { $0.animation = nil }
                     if let thread = store.selected {
                         Divider()
                         ThreadView(thread: thread)
                             .id(thread.id)   // each conversation starts folded and scrolled to the top
                             .frame(width: min(max(window.size.width * 0.5, 440), window.size.width - 360))
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
+                            .transition(.opacity)
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
@@ -194,7 +196,7 @@ struct MailCommands: Commands {
                 }
                 .keyboardShortcut("r", modifiers: [])
                 Button("Forward") { if let thread = store.actionTarget { store.forward(thread) } }.keyboardShortcut("f", modifiers: [])
-                Button("Archive") { if let id = store.actionTargetID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
+                Button(store.actionTarget.map { store.archiveLabel($0).title } ?? "Archive") { if let id = store.actionTargetID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
                 Button("Star") { if let id = store.actionTargetID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
                 Button("Mark as Unread") { if let id = store.actionTargetID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [])
                 Button("Delete") { if let id = store.actionTargetID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: [])

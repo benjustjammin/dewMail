@@ -134,6 +134,7 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
     init(height: Binding<CGFloat>) { self.height = height }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.evaluateJavaScript(Self.linkify)
         // Now, and again as images arrive (they change the height after the page has "finished").
         measure(webView)
         for delay in [0.3, 1.0, 2.5] {
@@ -160,6 +161,36 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
       return Math.ceil(d.offsetHeight * z);
     })()
     """
+
+    /// Web addresses written out in the text but not made links by the sender's app become links.
+    static let linkify = #"""
+    (function () {
+      var d = document.getElementById('dm');
+      if (!d || d.getAttribute('data-linked')) { return; }
+      d.setAttribute('data-linked', '1');
+      var re = /\b(?:https?:\/\/|www\.)[^\s<>"']*[^\s<>"'.,;:!?)\]]/gi;
+      var walker = document.createTreeWalker(d, NodeFilter.SHOW_TEXT, null), found = [], node;
+      while ((node = walker.nextNode())) {
+        if (node.parentElement && node.parentElement.closest('a, style, script, textarea, title')) { continue; }
+        re.lastIndex = 0;
+        if (re.test(node.nodeValue)) { found.push(node); }
+      }
+      found.forEach(function (text) {
+        var s = text.nodeValue, parts = document.createDocumentFragment(), last = 0, m;
+        re.lastIndex = 0;
+        while ((m = re.exec(s))) {
+          parts.appendChild(document.createTextNode(s.slice(last, m.index)));
+          var a = document.createElement('a');
+          a.href = (/^www\./i.test(m[0]) ? 'https://' : '') + m[0];
+          a.textContent = m[0];
+          parts.appendChild(a);
+          last = m.index + m[0].length;
+        }
+        parts.appendChild(document.createTextNode(s.slice(last)));
+        text.parentNode.replaceChild(parts, text);
+      });
+    })()
+    """#
 
     private func measure(_ webView: WKWebView) {
         webView.evaluateJavaScript(Self.fitAndMeasure) { [weak self] result, _ in

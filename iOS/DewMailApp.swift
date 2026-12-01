@@ -1,8 +1,10 @@
 import SwiftUI
 import BackgroundTasks
+import UserNotifications
 
 @main
 struct DewMailApp: App {
+    @UIApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var store = MailStore()
     @Environment(\.scenePhase) private var phase
     nonisolated static let refreshTask = "com.automate.dewmail.refresh"
@@ -34,6 +36,15 @@ struct DewMailApp: App {
         let request = BGAppRefreshTaskRequest(identifier: refreshTask)
         request.earliestBeginDate = .now.addingTimeInterval(15 * 60)
         try? BGTaskScheduler.shared.submit(request)
+    }
+}
+
+/// Listens for notification taps from the very start: iOS hands over the tap that opened Dew Mail only to a listener
+/// that's there before launching finishes.
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
+        return true
     }
 }
 
@@ -273,7 +284,7 @@ private struct DuoColumn: View {
                     }
                     control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
                     control("Forward", "arrowshape.turn.up.right") { store.forward(thread) }
-                    control("Archive", "archivebox") { store.archive(thread.id) }
+                    control(store.archiveLabel(thread).title, store.archiveLabel(thread).symbol) { store.archive(thread.id) }
                     control(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star",
                             tint: thread.isStarred ? .orange : nil) { store.toggleStar(thread.id) }
                     control("Mark as Unread", "envelope.badge") { store.markUnread(thread.id); back() }

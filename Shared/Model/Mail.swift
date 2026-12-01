@@ -130,9 +130,10 @@ enum SwipeAction: String, CaseIterable, Identifiable {
         case .none: "Nothing"
         }
     }
-    func symbol(for thread: MailThread) -> String {
+    /// `restoring`: archiving would move it back to the inbox (it's in Archive).
+    func symbol(for thread: MailThread, restoring: Bool = false) -> String {
         switch self {
-        case .archive: "archivebox.fill"
+        case .archive: restoring ? "tray.and.arrow.up.fill" : "archivebox.fill"
         case .delete: "trash.fill"
         case .star: thread.isStarred ? "star.slash.fill" : "star.fill"
         case .read: thread.isUnread ? "envelope.open.fill" : "envelope.badge.fill"

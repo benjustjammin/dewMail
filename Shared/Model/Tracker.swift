@@ -316,6 +316,8 @@ final class Tracker {
 /// the conversation when you tap one about an email.
 final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
+    /// A tapped notification not yet shown (Dew Mail was opened by it and is still starting).
+    @MainActor static var waiting: [String: String]?
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
 
@@ -326,7 +328,10 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         if let message = info["message"] as? String { keys["message"] = message }
         guard !keys.isEmpty else { return }
         let found = keys   // a constant, so it can go to the main thread safely
-        await MainActor.run { NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: found) }
+        await MainActor.run {
+            NotificationPresenter.waiting = found   // kept until the store takes it (it may not be listening yet)
+            NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: found)
+        }
     }
 }
 

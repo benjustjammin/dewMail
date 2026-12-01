@@ -75,13 +75,21 @@ final class MailStore {
     init() {
         NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
             let info = note.userInfo as? [String: String] ?? [:]
-            MainActor.assumeIsolated { self?.openFromNotification(thread: info["thread"], message: info["message"]) }
+            MainActor.assumeIsolated {
+                NotificationPresenter.waiting = nil
+                self?.openFromNotification(thread: info["thread"], message: info["message"])
+            }
         }
         // The inbox as it was (kept on this device), so it shows at once; then only what changed is fetched.
         if isSignedIn, threads.isEmpty { threads = Self.loadCache() }
         if isSignedIn {
             Tracker.requestNotifications()   // asks once; after that it just sets up showing them
             startRefreshing()
+            // Opened by tapping a notification, before Dew Mail was listening: show that email now.
+            if let tapped = NotificationPresenter.waiting {
+                NotificationPresenter.waiting = nil
+                openFromNotification(thread: tapped["thread"], message: tapped["message"])
+            }
         } else {
             threads = SampleMail.threads()
             draftList = SampleMail.sampleDrafts
@@ -93,6 +101,9 @@ final class MailStore {
             // `-DewMailScheduled YES` adds a scheduled email to Sent.
             if let id = UserDefaults.standard.string(forKey: "DewMailDelete") {
                 Task { try? await Task.sleep(for: .seconds(1.5)); self.delete(id) }
+            }
+            if let id = UserDefaults.standard.string(forKey: "DewMailArchive") {   // debug: archive (or move back) at launch
+                Task { try? await Task.sleep(for: .seconds(1.5)); self.archive(id) }
             }
             if let query = UserDefaults.standard.string(forKey: "DewMailSearch") { searchText = query }   // debug: screenshots
             if let pose = UserDefaults.standard.string(forKey: "DewMailSwipe"), let colon = pose.firstIndex(of: ":"),   // debug: `t4:-120`
@@ -414,6 +425,7 @@ final class MailStore {
             error = nil
             status = nil
             announceNewMail()
+            tidyNotifications()
             updateBadge()
             // A search on screen stays current (emails read, archived or arriving elsewhere).
             let query = searchText.trimmingCharacters(in: .whitespaces)
@@ -607,6 +619,7 @@ final class MailStore {
         if thread.isUnread {
             update(thread.id) { $0.isUnread = false }
             remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
+            tidyNotifications()
         }
         if !thread.isLoaded { Task { await load(thread.id) } }
     }
@@ -637,11 +650,8 @@ final class MailStore {
         } undo: { [weak self] in
             self?.hiddenIDs.remove(id)
         }
-        if selectedID == id {
-            let remaining = visibleThreads
-            selectedID = nil
-            if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
-        }
+        moveOn(from: id, at: index)
+        tidyNotifications(gone: [id])
     }
 
     /// Shows a mailbox (listing it from Gmail the first time).
@@ -655,20 +665,48 @@ final class MailStore {
         Task { await refresh() }
     }
 
+    /// Archives a conversation, or moves an archived one back to the inbox (the same button and key, E).
     func archive(_ id: MailThread.ID) {
+        guard let thread = threads.first(where: { $0.id == id }) else { return }
+        if thread.isArchived, !isInInbox(thread) { moveToInbox(id); return }
         if searchIDs != nil { leftResults.insert(id) }
-        let list = visibleThreads
-        let index = list.firstIndex { $0.id == id }
-        if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }
-        let alsoRead = markReadOnArchive
-        update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
-        remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
-        // Straight on to the next one, like Newton.
-        if selectedID == id, let index {
-            let remaining = visibleThreads
-            selectedID = remaining.isEmpty ? nil : remaining[min(index, remaining.count - 1)].id
-            if let next = selected { open(next) }
+        let index = visibleThreads.firstIndex { $0.id == id }
+        // Off the screen now; archived in Gmail once the undo time is up (like Delete).
+        hiddenIDs.insert(id)
+        queue("Archived", symbol: "archivebox") { [weak self] in
+            guard let self else { return }
+            if thread.labels.contains("SENT") || thread.latest.isFromMe { self.markDone(thread) }
+            let alsoRead = self.markReadOnArchive
+            self.update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
+            self.hiddenIDs.remove(id)
+            self.remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
+            self.tidyNotifications()
+        } undo: { [weak self] in
+            self?.hiddenIDs.remove(id)
         }
+        moveOn(from: id, at: index)
+    }
+
+    /// Back to the inbox from Archive.
+    func moveToInbox(_ id: MailThread.ID) {
+        let index = visibleThreads.firstIndex { $0.id == id }
+        update(id) { $0.isArchived = false }
+        remote { try await $0.modify(id, add: ["INBOX"]) }
+        if mailbox != .inbox { moveOn(from: id, at: index) }
+    }
+
+    /// The open conversation has left the list: straight on to the next one, like Newton.
+    private func moveOn(from id: MailThread.ID, at index: Int?) {
+        guard selectedID == id else { return }
+        let remaining = visibleThreads.filter { $0.id != id }
+        selectedID = nil
+        if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
+    }
+
+    /// The label and symbol for the archive button: Move to Inbox for one already archived (and not in the inbox
+    /// anyway, as your sent emails can be).
+    func archiveLabel(_ thread: MailThread) -> (title: String, symbol: String) {
+        thread.isArchived && !isInInbox(thread) ? ("Move to Inbox", "tray.and.arrow.up") : ("Archive", "archivebox")
     }
 
     func markUnread(_ id: MailThread.ID) {
@@ -681,6 +719,7 @@ final class MailStore {
         if thread.isUnread {
             update(id) { $0.isUnread = false }
             remote { try await $0.modify(id, remove: ["UNREAD"]) }
+            tidyNotifications()
         } else {
             markUnread(id)
         }
@@ -1233,6 +1272,24 @@ final class MailStore {
                 Tracker.notify(id: "mail.\(thread.latest.id)", title: thread.correspondent.displayName, subtitle: thread.subject,
                                body: thread.latest.body.replacingOccurrences(of: "\n", with: " "), thread: thread.id)
             }
+        }
+    }
+
+    /// Takes away new-mail notifications for conversations you've since read, archived or deleted (here, in Gmail or
+    /// on another device), so the lock screen only shows what still needs you. `gone`: just deleted.
+    func tidyNotifications(gone: Set<MailThread.ID> = []) {
+        let waiting = Set(threads.filter { $0.isUnread && !$0.isArchived && !hiddenIDs.contains($0.id) }.map(\.id))
+        let known = Set(threads.map(\.id)).union(gone)
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let delivered = await center.deliveredNotifications()
+            let old = delivered.filter { note in
+                let id = note.request.identifier
+                if id.hasPrefix("mail.summary") { return waiting.isEmpty }   // "5 new emails", once they're all dealt with
+                guard let thread = note.request.content.userInfo["thread"] as? String else { return false }
+                return known.contains(thread) && !waiting.contains(thread)
+            }.map(\.request.identifier)
+            if !old.isEmpty { center.removeDeliveredNotifications(withIdentifiers: old) }
         }
     }
 

@@ -150,7 +150,7 @@ struct ThreadView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if !inPane && !duo { ToolbarItemGroup(placement: .bottomBar) {
-                Button { store.archive(thread.id) } label: { Label("Archive", systemImage: "archivebox") }
+                Button { store.archive(thread.id) } label: { Label(store.archiveLabel(thread).title, systemImage: store.archiveLabel(thread).symbol) }
                 Spacer()
                 Button { store.toggleStar(thread.id) } label: { Label("Star", systemImage: thread.isStarred ? "star.fill" : "star") }
                 Spacer()
@@ -168,6 +168,23 @@ struct ThreadView: View {
 /// One message on its card. Folded: who, a line of it, when. Open: who it's to, the email (HTML as designed, with
 /// trackers taken out), and on what you sent, the read status (tap or hover for every open and click).
 struct MessageCard: View {
+    /// Plain-text email with its web links, email addresses and phone numbers clickable.
+    static func linked(_ text: String) -> AttributedString {
+        var out = AttributedString(text)
+        let types: NSTextCheckingResult.CheckingType = [.link, .phoneNumber]
+        guard let detector = try? NSDataDetector(types: types.rawValue) else { return out }
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text),
+                  let lower = AttributedString.Index(range.lowerBound, within: out),
+                  let upper = AttributedString.Index(range.upperBound, within: out) else { continue }
+            let url = match.url ?? match.phoneNumber.flatMap { URL(string: "tel:" + $0.filter { "+0123456789".contains($0) }) }
+            guard let url else { continue }
+            out[lower..<upper].link = url
+            out[lower..<upper].foregroundColor = Color(red: 0.16, green: 0.44, blue: 0.91)
+        }
+        return out
+    }
+
     @Environment(MailStore.self) private var store
     let message: Message
     let open: Bool
@@ -223,7 +240,7 @@ struct MessageCard: View {
                     if quoted { quoteToggle }
                 } else {
                     let split = QuoteTrimmer.split(text: message.body)
-                    Text(showQuoted || !split.trimmed ? message.body : split.main)
+                    Text(Self.linked(showQuoted || !split.trimmed ? message.body : split.main))
                         .font(.dm(size: 13.5))
                         .lineSpacing(2.5)
                         .textSelection(.enabled)
