@@ -24,15 +24,34 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     // MARK: Signing in
 
     func signIn() async throws {
+        let tokens = try await authorize(scopes: Self.scopes)
+        guard let refresh = tokens.refresh_token else { throw AuthError.noRefreshToken }
+        Keychain.write("refreshToken", refresh)
+        store(tokens)
+        email = tokens.id_token.flatMap(Self.emailInIDToken)
+        UserDefaults.standard.set(email, forKey: "accountEmail")
+    }
+
+    /// A separate grant that can only see emails' headers (who from, subject, labels; never what they say), for the
+    /// tracking server to spot new mail and alert the iPhone at once. It doesn't touch this device's own sign-in.
+    func headerOnlyGrant() async throws -> String {
+        let tokens = try await authorize(scopes: "https://www.googleapis.com/auth/gmail.metadata", hint: email, ownSignIn: false)
+        guard let refresh = tokens.refresh_token else { throw AuthError.noRefreshToken }
+        return refresh
+    }
+
+    /// Google's sign-in page, then the code swapped for tokens.
+    private func authorize(scopes: String, hint: String? = nil, ownSignIn: Bool = true) async throws -> Tokens {
         let verifier = Self.randomString()
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
         var parts = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
         parts.queryItems = [
             .init(name: "client_id", value: Self.clientID), .init(name: "redirect_uri", value: Self.redirect),
-            .init(name: "response_type", value: "code"), .init(name: "scope", value: Self.scopes),
+            .init(name: "response_type", value: "code"), .init(name: "scope", value: scopes),
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
             .init(name: "access_type", value: "offline"), .init(name: "prompt", value: "consent"),
         ]
+        if let hint { parts.queryItems?.append(.init(name: "login_hint", value: hint)) }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
             let session = ASWebAuthenticationSession(url: parts.url!, callback: .customScheme(Self.scheme)) { url, error in
                 if let url { continuation.resume(returning: url) } else { continuation.resume(throwing: error ?? AuthError.cancelled) }
@@ -43,13 +62,8 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         }
         guard let code = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "code" })?.value
         else { throw AuthError.cancelled }
-        let tokens = try await tokenRequest(["code": code, "code_verifier": verifier, "grant_type": "authorization_code",
-                                            "redirect_uri": Self.redirect])
-        guard let refresh = tokens.refresh_token else { throw AuthError.noRefreshToken }
-        Keychain.write("refreshToken", refresh)
-        store(tokens)
-        email = tokens.id_token.flatMap(Self.emailInIDToken)
-        UserDefaults.standard.set(email, forKey: "accountEmail")
+        return try await tokenRequest(["code": code, "code_verifier": verifier, "grant_type": "authorization_code",
+                                       "redirect_uri": Self.redirect], ownSignIn: ownSignIn)
     }
 
     func signOut() {
@@ -93,7 +107,8 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         }
     }
 
-    private func tokenRequest(_ fields: [String: String]) async throws -> Tokens {
+    /// `ownSignIn`: a failure means this device's sign-in was withdrawn (not so for the server's header grant).
+    private func tokenRequest(_ fields: [String: String], ownSignIn: Bool = true) async throws -> Tokens {
         var request = URLRequest(url: URL(string: "https://oauth2.googleapis.com/token")!)
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -102,7 +117,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
         let (data, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            if (response as? HTTPURLResponse)?.statusCode == 400 { Keychain.delete("refreshToken") }   // revoked
+            if ownSignIn, (response as? HTTPURLResponse)?.statusCode == 400 { Keychain.delete("refreshToken") }   // revoked
             throw AuthError.google(String(data: data, encoding: .utf8) ?? "Google sign-in failed.")
         }
         return try JSONDecoder().decode(Tokens.self, from: data)

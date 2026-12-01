@@ -5,12 +5,17 @@
   GET  /c/<id>/<n>          a tracked link: logs a click, then sends the reader on to the link the app registered
   POST /v1/messages         (app, with the key) registers a tracked email, its links, and (to be told) its alerts
   POST /v1/devices          (app, with the key) an iPhone's push address, for those alerts
+  POST /v1/gmail            (app, with the key) turns new-mail alerts on (a header-only Gmail grant) or off
   GET  /v1/events?since=t   (app, with the key) opens and clicks since t (seconds since 1970)
   GET  /v1/health
 
 Alerts: when an email you asked to be told about is first opened, or a link in it first clicked, every registered
 iPhone gets a push at once (through Apple's push service, with the team's key in APNS_KEY_FILE), even when locked and
 with Dew Mail closed. The wording comes from the app, so the server never needs to know more than that.
+
+New mail: with new-mail alerts on, the server asks Gmail every 20 seconds what's arrived (with a grant that can only
+see headers: who from, the subject, labels; never what an email says) and pushes each new unread inbox email that
+isn't from you. Nothing about the emails is kept, beyond which ones it has already told you about.
 
 Opens are graded, so the app can say how sure it is: Gmail fetches the image through Google's proxy only when someone
 opens the email (real open); Apple Mail's privacy protection pre-loads every image with a bare "Mozilla/5.0" (only
@@ -23,6 +28,8 @@ servers, so for those the device stays hidden ("gmail", "apple-private"); clicks
 """
 from __future__ import annotations
 import json, os, re, sqlite3, time, hmac, base64, threading
+from email.utils import parseaddr
+from email.header import decode_header, make_header
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -37,6 +44,8 @@ if "alert" not in [row[1] for row in DB.execute("PRAGMA table_info(messages)")]:
     DB.execute("ALTER TABLE messages ADD COLUMN alert TEXT")   # {"opened": "...", "clicked": "..."} if you're told
 DB.execute("CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, env TEXT, added REAL)")
 DB.execute("CREATE TABLE IF NOT EXISTS pushed (id TEXT, kind TEXT, PRIMARY KEY (id, kind))")
+DB.execute("CREATE TABLE IF NOT EXISTS gmail (one INTEGER PRIMARY KEY CHECK (one = 1), client TEXT, refresh TEXT, "
+           "me TEXT, history TEXT)")
 LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -63,21 +72,25 @@ def apns_token() -> str:
 
 
 def push(message: str, kind: str, body: str):
-    """Sends the alert to every registered iPhone; forgets ones Apple says are gone."""
+    """A tracking alert: an email of yours opened, or a link in it clicked."""
+    send_push({"aps": {"alert": {"title": "Link clicked" if kind == "clicked" else "Email read", "body": body},
+                       "sound": "default", "thread-id": "tracking"}, "track": message}, f"{message}.{kind}")
+
+
+def send_push(payload: dict, collapse: str):
+    """Sends an alert to every registered iPhone; forgets ones Apple says are gone."""
     if not (APNS_KEY_FILE and APNS_KEY_ID and APNS_TEAM_ID):
         return
     import httpx                         # HTTP/2, which Apple's push service requires
     with LOCK:
         devices = DB.execute("SELECT token, env FROM devices").fetchall()
-    payload = {"aps": {"alert": {"title": "Link clicked" if kind == "clicked" else "Email read", "body": body},
-                       "sound": "default", "thread-id": "tracking"}, "track": message}
     try:
         with httpx.Client(http2=True, timeout=10) as client:
             for token, env in devices:
                 host = "api.sandbox.push.apple.com" if env == "sandbox" else "api.push.apple.com"
                 reply = client.post(f"https://{host}/3/device/{token}", json=payload, headers={
                     "authorization": f"bearer {apns_token()}", "apns-topic": APNS_TOPIC, "apns-push-type": "alert",
-                    "apns-priority": "10", "apns-collapse-id": f"{message}.{kind}"})
+                    "apns-priority": "10", "apns-collapse-id": collapse[:64]})
                 if reply.status_code == 410 or (reply.status_code == 400 and "BadDeviceToken" in reply.text):
                     with LOCK:
                         DB.execute("DELETE FROM devices WHERE token = ?", (token,))
@@ -85,6 +98,102 @@ def push(message: str, kind: str, body: str):
                     print("push", reply.status_code, reply.text[:200])
     except Exception as error:           # never let a push problem get in the way of tracking
         print("push failed:", error)
+
+
+# New mail: Gmail asked every 20 seconds, with a header-only grant.
+GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
+_google = {"token": "", "until": 0.0}
+
+
+def gmail_get(client, path: str, params=None):
+    with LOCK:
+        row = DB.execute("SELECT client, refresh FROM gmail").fetchone()
+    if not row:
+        return None
+    if time.time() > _google["until"]:
+        reply = client.post("https://oauth2.googleapis.com/token", data={
+            "client_id": row[0], "refresh_token": row[1], "grant_type": "refresh_token"})
+        if reply.status_code != 200:
+            print("gmail sign-in:", reply.status_code, reply.text[:200])
+            if "invalid_grant" in reply.text:   # withdrawn: stop until the app turns it on again
+                with LOCK:
+                    DB.execute("DELETE FROM gmail")
+            return None
+        _google["token"] = reply.json()["access_token"]
+        _google["until"] = time.time() + reply.json().get("expires_in", 3600) - 120
+    return client.get(GMAIL + path, params=params, headers={"authorization": "Bearer " + _google["token"]})
+
+
+def header(message: dict, name: str) -> str:
+    for h in message.get("payload", {}).get("headers", []):
+        if h.get("name", "").lower() == name.lower():
+            try:
+                return str(make_header(decode_header(h.get("value", ""))))
+            except Exception:
+                return h.get("value", "")
+    return ""
+
+
+def check_mail(client):
+    with LOCK:
+        row = DB.execute("SELECT me, history FROM gmail").fetchone()
+    if not row:
+        return
+    me = set(json.loads(row[0] or "[]"))
+    if not row[1]:                       # first time: start from now, without telling you about old mail
+        profile = gmail_get(client, "/profile")
+        if profile is not None and profile.status_code == 200:
+            with LOCK:
+                DB.execute("UPDATE gmail SET history = ?", (profile.json()["historyId"],))
+        return
+    reply = gmail_get(client, "/history", {"startHistoryId": row[1], "historyTypes": "messageAdded", "labelId": "INBOX"})
+    if reply is None:
+        return
+    if reply.status_code == 404:         # too far back for Gmail: start again from now
+        with LOCK:
+            DB.execute("UPDATE gmail SET history = NULL")
+        return
+    if reply.status_code != 200:
+        print("gmail history:", reply.status_code, reply.text[:200])
+        return
+    data = reply.json()
+    added = [m["message"] for h in data.get("history", []) for m in h.get("messagesAdded", [])]
+    for new in added:
+        labels = set(new.get("labelIds", []))
+        if "INBOX" not in labels or "UNREAD" not in labels or labels & {"SENT", "DRAFT", "SPAM", "TRASH"}:
+            continue
+        with LOCK:
+            fresh = DB.execute("INSERT OR IGNORE INTO pushed (id, kind) VALUES (?, 'mail')", (new["id"],)).rowcount == 1
+        if not fresh:
+            continue
+        full = gmail_get(client, f"/messages/{new['id']}", [("format", "metadata"), ("metadataHeaders", "From"),
+                                                             ("metadataHeaders", "Subject")])
+        if full is None or full.status_code != 200:
+            continue
+        message = full.json()
+        name, address = parseaddr(header(message, "From"))
+        if address.lower() in me:
+            continue
+        alert = {"title": name or address or "New email", "body": header(message, "Subject") or "(No subject)"}
+        snippet = message.get("snippet")
+        if snippet:
+            alert["subtitle"], alert["body"] = alert["body"], snippet[:180]
+        thread = message.get("threadId", new.get("threadId", ""))
+        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread}, "thread": thread}, "mail." + new["id"])
+    if data.get("historyId"):
+        with LOCK:
+            DB.execute("UPDATE gmail SET history = ?", (data["historyId"],))
+
+
+def watch_mail():
+    import httpx
+    with httpx.Client(timeout=20) as client:
+        while True:
+            try:
+                check_mail(client)
+            except Exception as error:   # keep going: a bad moment with Gmail shouldn't stop the alerts
+                print("gmail check failed:", error)
+            time.sleep(20)
 
 
 def grade(agent: str, since_send: float) -> str | None:
@@ -184,7 +293,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/v1/messages", "/v1/devices"):
+        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
@@ -192,6 +301,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200_000)))
         except Exception:
             return self.send(400, b'{"error":"bad request"}')
+        if self.path == "/v1/gmail":
+            with LOCK:
+                DB.execute("DELETE FROM gmail")
+                _google["until"] = 0
+                if body.get("refresh") and body.get("client"):
+                    me = [str(a).lower() for a in body.get("me", []) if isinstance(a, str)][:50]
+                    DB.execute("INSERT INTO gmail (one, client, refresh, me, history) VALUES (1, ?, ?, ?, NULL)",
+                               (str(body["client"]), str(body["refresh"]), json.dumps(me)))
+            return self.send(200, b'{"ok":true}')
         if self.path == "/v1/devices":
             token, env = str(body.get("token", "")).lower(), body.get("env")
             if not TOKEN.match(token) or env not in ("sandbox", "production"):
@@ -214,4 +332,5 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=watch_mail, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

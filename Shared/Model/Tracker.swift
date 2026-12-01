@@ -198,6 +198,18 @@ final class Tracker {
 
     // MARK: Push (iPhone)
 
+    /// Turns the server's new-mail alerts on (with a header-only Gmail grant and your addresses, so your own emails
+    /// don't alert you) or off.
+    func setMailAlerts(grant: String?, me: [String]) async throws {
+        var request = URLRequest(url: URL(string: "https://\(host)/v1/gmail")!)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        let body: [String: Any] = grant.map { ["refresh": $0, "client": GoogleAuth.clientID, "me": me] } ?? [:]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
+    }
+
     /// Gives the tracking server this iPhone's push address, so alerts arrive at once (locked, Dew Mail closed).
     static func registerDevice(_ token: Data) async {
         let cloud = NSUbiquitousKeyValueStore.default

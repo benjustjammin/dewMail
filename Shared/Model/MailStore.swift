@@ -1255,6 +1255,29 @@ final class MailStore {
         didSet { UserDefaults.standard.set(notifyNewMail, forKey: "notifyNewMail") }
     }
 
+    /// iPhone: new-mail alerts come from the tracking server the moment mail arrives (this device's own checks only
+    /// run when iOS lets them, often not until you unlock). Kept per device.
+    var instantMail = UserDefaults.standard.bool(forKey: "instantMail") {
+        didSet { UserDefaults.standard.set(instantMail, forKey: "instantMail") }
+    }
+
+    /// Turns the server's new-mail alerts on (Google asks you to allow header-only access) or off.
+    func setInstantMail(_ on: Bool) async {
+        do {
+            guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
+            if on {
+                let grant = try await auth.headerOnlyGrant()
+                try await tracker.setMailAlerts(grant: grant, me: Array(myAddresses))
+            } else {
+                try await tracker.setMailAlerts(grant: nil, me: [])
+            }
+            instantMail = on
+        } catch GoogleAuth.AuthError.cancelled {
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     /// Notifies about unread inbox emails newer than the last ones this device told you about (the first time, it
     /// just takes note). More than a handful at once become one summary.
     private func announceNewMail() {
@@ -1264,6 +1287,9 @@ final class MailStore {
         let newest = inbox.map { $0.latest.date.timeIntervalSince1970 }.max() ?? Date().timeIntervalSince1970
         defer { defaults.set(max(seen, newest), forKey: "mailSeenUpTo") }
         guard seen > 0, notifyNewMail else { return }
+        #if os(iOS)
+        if instantMail, UserDefaults.standard.bool(forKey: "pushRegistered") { return }   // the server already told you
+        #endif
         let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen }
             .sorted { $0.date > $1.date }
         guard !fresh.isEmpty else { return }

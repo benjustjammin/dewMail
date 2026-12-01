@@ -223,12 +223,12 @@ private struct WritingSettings: View {
         Form {
             Section {
                 Toggle("Track new emails", isOn: $trackByDefault)
-                Picker("Undo send and delete", selection: Bindable(store).undoSeconds) {
+                Picker("Undo send, archive and delete", selection: Bindable(store).undoSeconds) {
                     Text("Off").tag(0)
                     ForEach([5, 10, 20, 30], id: \.self) { Text("\($0) seconds").tag($0) }
                 }
             } footer: {
-                Text("Track starts on for each new email (you can turn it off as you write). Undo: Gmail isn't told about a send or delete until the time's up.")
+                Text("Track starts on for each new email (you can turn it off as you write). Undo: Gmail isn't told about a send, archive or delete until the time's up.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             SignaturesSections()
@@ -244,9 +244,19 @@ private struct NotificationSettings: View {
         Form {
             Section {
                 Toggle("New emails", isOn: Bindable(store).notifyNewMail)
+                #if os(iOS)
+                if store.notifyNewMail {
+                    Toggle("Straight away", isOn: Binding(get: { store.instantMail }, set: { on in Task { await store.setInstantMail(on) } }))
+                }
+                #endif
             } footer: {
+                #if os(iOS)
+                Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them. Straight away: your tracking server checks for new mail every 20 seconds and alerts this iPhone, even when it's locked. Google asks you to let it see emails' headers only (who from, the subject), never what they say.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #else
                 Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them.")
                     .font(.footnote).foregroundStyle(.secondary)
+                #endif
             }
             Section {
                 Picker("App icon number", selection: Bindable(store).badgeCount) {
