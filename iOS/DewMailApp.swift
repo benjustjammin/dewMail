@@ -73,7 +73,7 @@ struct PhoneMail: View {
                     let leading = safe.leading > safe.trailing
                     let strip = leading ? safe.leading : safe.trailing
                     // The mailboxes are in a centred bar at the bottom (folded or open); the column has the actions.
-                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil, showsMailboxes: false) {
+                    DuoColumn(thread: wide || !path.isEmpty ? store.selected : nil, showsMailboxes: false, canPopOut: wide) {
                         path = []
                         store.selectedID = nil
                     }
@@ -216,15 +216,18 @@ private struct WideMail: View {
                             }
                         }
                         .refreshable { await store.refresh() }
-                        .frame(width: store.selected == nil ? proxy.size.width : max(proxy.size.width * 0.44, 320))
+                        .frame(width: store.selected == nil ? proxy.size.width
+                               : store.poppedOut ? 0 : max(proxy.size.width * 0.44, 320))
+                        .opacity(store.selected != nil && store.poppedOut ? 0 : 1)
                     if let thread = store.selected {
-                        Divider()
-                        ThreadView(thread: thread, inPane: true)
+                        if !store.poppedOut { Divider() }
+                        ThreadView(thread: thread, inPane: true, inWindow: store.poppedOut)
                             .id(thread.id)
                             .transition(.move(edge: .trailing).combined(with: .opacity))
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
+                .animation(.snappy(duration: 0.25), value: store.poppedOut)
             }
             .background(Theme.background.ignoresSafeArea())
             .toolbar {
@@ -250,6 +253,8 @@ private struct DuoColumn: View {
     let thread: MailThread?
     /// The open Duo has room for the mailboxes here; folded, they're in a bar at the bottom of the screen.
     var showsMailboxes = true
+    /// Open Duo: the conversation can fill the screen.
+    var canPopOut = false
     let back: () -> Void
 
     var body: some View {
@@ -260,6 +265,12 @@ private struct DuoColumn: View {
                     .frame(width: 52, height: 52)
                     .modifier(GlassCapsule())
                 capsule {
+                    if canPopOut {
+                        control(store.poppedOut ? "Show the List" : "Pop Out", store.poppedOut
+                                ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+                            store.poppedOut.toggle()
+                        }
+                    }
                     control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
                     control("Forward", "arrowshape.turn.up.right") { store.forward(thread) }
                     control("Archive", "archivebox") { store.archive(thread.id) }

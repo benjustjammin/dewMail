@@ -8,7 +8,12 @@ import UserNotifications
 final class MailStore {
     var threads: [MailThread] = []
     var mailbox: Mailbox = .inbox
-    var selectedID: MailThread.ID?
+    var selectedID: MailThread.ID? {
+        didSet { if selectedID != oldValue { poppedOut = false } }
+    }
+    /// Open Duo and iPad: the conversation fills the screen (just the current email), the list out of the way. The
+    /// iPhone can't open a second window, so this is its pop-out.
+    var poppedOut = false
     /// The email being written (kept here, so a reply can pop out of the conversation pane without losing a word).
     var draft: Draft? {
         didSet { if draft != nil, !suppressAutosave { scheduleDraftSave() } }
@@ -101,6 +106,7 @@ final class MailStore {
                 requestedThread = thread.id   // iPhone: full screen
                 if UserDefaults.standard.bool(forKey: "DewMailReply") { compose(replyingTo: thread) }
                 if UserDefaults.standard.bool(forKey: "DewMailForward") { forward(thread) }   // debug: screenshots
+                if UserDefaults.standard.bool(forKey: "DewMailPoppedOut") { poppedOut = true }   // debug: screenshots
             }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in

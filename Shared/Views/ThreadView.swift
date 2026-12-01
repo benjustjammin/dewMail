@@ -8,7 +8,7 @@ struct ThreadView: View {
     let thread: MailThread
     /// Beside the list (Mac, open iPhone Duo, iPad): the actions sit above the subject, with a close button.
     var inPane = false
-    /// Mac: popped out into its own window (its ✕ closes the window).
+    /// Popped out: on the Mac its own window (its ✕ closes the window); on the open Duo and iPad, the whole screen.
     var inWindow = false
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
@@ -53,6 +53,14 @@ struct ThreadView: View {
                                 .buttonStyle(.plain).foregroundStyle(.secondary).help("Open in its own window")
                                 .accessibilityLabel("Open in its own window")
                             }
+                            #else
+                            // No second window on iOS: fill the screen instead (and back).
+                            Button { store.poppedOut.toggle() } label: {
+                                Image(systemName: store.poppedOut ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                                    .frame(width: 26, height: 26).contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).foregroundStyle(.secondary)
+                            .accessibilityLabel(store.poppedOut ? "Show the list" : "Pop out")
                             #endif
                             Button {
                                 #if os(macOS)
