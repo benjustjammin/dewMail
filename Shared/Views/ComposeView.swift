@@ -372,7 +372,21 @@ struct ComposeView: View {
     }
 
     private var bottomBar: some View {
+        HStack(spacing: 8) {
+            // Narrow (the folded Duo, an iPhone): Track and Notify as icons only, so Send keeps its size.
+            ViewThatFits(in: .horizontal) {
+                tools(words: true)
+                tools(words: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)   // everything Send doesn't need
+            sendButton.fixedSize()
+        }
+    }
+
+    /// Discard (well away from Send), attach, Track and Notify.
+    private func tools(words: Bool) -> some View {
         let track = store.draft?.track ?? false
+        let notify = store.draft?.notify ?? false
         return HStack(spacing: 8) {
             Button {
                 store.discardDraft()
@@ -393,38 +407,47 @@ struct ComposeView: View {
             }
             .buttonStyle(.plain)
             .help("Attach files (or drop them here)")
-            Button { store.draft?.track.toggle() } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: track ? "drop.fill" : "drop")
-                    Text("Track")
-                }
-                .font(.dm(size: 12, weight: .medium))
-                .foregroundStyle(track ? Theme.opened : Color.secondary)
-                .padding(.horizontal, 10).frame(height: 26)
-                .background(track ? Theme.opened.opacity(0.12) : Theme.card, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(track ? 0 : 0.08)))
+            .accessibilityLabel("Attach files")
+            pill(words ? "Track" : nil, track ? "drop.fill" : "drop", on: track) { store.draft?.track.toggle() }
+                .help("Know when this email is opened and its links are clicked")
+                .accessibilityLabel("Track")
+            if track {
+                pill(words ? "Notify" : nil, notify ? "bell.fill" : "bell", on: notify) { store.draft?.notify.toggle() }
+                    .help("Tell me when it's opened")
+                    .accessibilityLabel("Notify me")
             }
-            .buttonStyle(.plain)
-            .help("Know when this email is opened and its links are clicked")
             // A tracked group email: tracked per person, or how to get that.
-            if let current = store.draft, store.tracksEachPerson(current) {
+            if words, let current = store.draft, store.tracksEachPerson(current) {
                 Label("Each person", systemImage: "person.2").font(.dm(size: 11)).foregroundStyle(Theme.opened)
                     .help("Each person gets their own copy (everyone still sees the same To and Cc), so you'll see who opened it")
-            } else if let current = store.draft, store.couldTrackEachPerson(current) {
+            } else if words, let current = store.draft, store.couldTrackEachPerson(current) {
                 Text("Sign in again to track each person").font(.dm(size: 11)).foregroundStyle(.orange)
                     .help("Settings → Account → Sign Out, then Sign in with Google, to allow Gmail's sending server")
             }
-            if track {
-                Toggle("Notify me", isOn: draft.notify)
-                    .font(.dm(size: 12))
-                    #if os(macOS)
-                    .toggleStyle(.checkbox)
-                    #endif
+        }
+        .fixedSize()
+    }
+
+    /// Track and Notify: a capsule, blue when on.
+    private func pill(_ title: String?, _ symbol: String, on: Bool, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                if let title { Text(title) }
             }
-            Spacer()
-            // Send, with an arrow for Send Later (one black capsule).
+            .font(.dm(size: 12, weight: .medium))
+            .foregroundStyle(on ? Theme.opened : Color.secondary)
+            .padding(.horizontal, title == nil ? 8 : 10).frame(height: 26)
+            .background(on ? Theme.opened.opacity(0.12) : Theme.card, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(on ? 0 : 0.08)))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Send, with an arrow for Send Later (one black capsule).
+    private var sendButton: some View {
             let unsendable = sending || (store.draft?.to.trimmingCharacters(in: .whitespaces).isEmpty ?? true) || (store.draft?.text.isEmpty ?? true)
-            HStack(spacing: 0) {
+            return HStack(spacing: 0) {
                 Button(action: send) {
                     HStack(spacing: 6) {
                         Text(sending ? "Sending…" : "Send")
@@ -455,7 +478,6 @@ struct ComposeView: View {
             .background(Theme.compose, in: Capsule())
             .opacity(unsendable ? 0.45 : 1)
             .disabled(unsendable)
-        }
     }
 
     // MARK: Actions
