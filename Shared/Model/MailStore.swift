@@ -102,6 +102,9 @@ final class MailStore {
             if let id = UserDefaults.standard.string(forKey: "DewMailDelete") {
                 Task { try? await Task.sleep(for: .seconds(1.5)); self.delete(id) }
             }
+            if let ids = UserDefaults.standard.string(forKey: "DewMailPick") {   // debug: `t2,t5` picks several at launch
+                picked = Set(ids.split(separator: ",").map(String.init))
+            }
             if let id = UserDefaults.standard.string(forKey: "DewMailArchive") {   // debug: archive (or move back) at launch
                 Task { try? await Task.sleep(for: .seconds(1.5)); self.archive(id) }
             }
@@ -144,6 +147,7 @@ final class MailStore {
     /// In Gmail's inbox, or (with Sent in the inbox) a conversation where you sent the last email and haven't marked
     /// it done. A reply puts it back in Gmail's inbox; sending again on one you'd marked done brings it back too.
     func isInInbox(_ thread: MailThread) -> Bool {
+        if thread.isInBin || thread.isSpam { return false }
         if !thread.isArchived { return true }
         guard sentInInbox, thread.latest.isFromMe, thread.labels.contains("SENT"),
               !thread.labels.contains("TRASH"), !thread.labels.contains("SPAM") else { return false }
@@ -167,13 +171,16 @@ final class MailStore {
 
     func threads(in mailbox: Mailbox) -> [MailThread] {
         let list: [MailThread]
-        let threads = self.threads.filter { !hiddenIDs.contains($0.id) }
+        let all = self.threads.filter { !hiddenIDs.contains($0.id) }
+        let threads = all.filter { !$0.isInBin && !$0.isSpam }   // the Bin and Spam only show in theirs
         switch mailbox {
         case .inbox: list = threads.filter { isInInbox($0) && (!$0.isStarred || !starredOnTop) }
         case .starred: list = threads.filter(\.isStarred)
         case .sent: list = threads.filter { $0.messages.contains(where: \.isFromMe) }
         case .archive: list = threads.filter { $0.isArchived && !isInInbox($0) }
         case .drafts: list = []   // Drafts shows Gmail's drafts and scheduled emails instead
+        case .spam: list = all.filter(\.isSpam)
+        case .trash: list = all.filter(\.isInBin)
         }
         return list.sorted { $0.date > $1.date }
     }
@@ -451,7 +458,7 @@ final class MailStore {
         loadedMailboxes = []
         var listed = Set<String>()
         for box in [Mailbox.inbox, .starred] + (sentInInbox ? [.sent] : []) {
-            let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30)
+            let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
             try await fetch(ids)
             listed.formUnion(ids)
             loadedMailboxes.insert(box)
@@ -473,12 +480,14 @@ final class MailStore {
         case .sent: "in:sent"
         case .archive: "-in:inbox -in:sent -in:spam -in:trash"
         case .drafts: ""
+        case .spam: "in:spam"
+        case .trash: "in:trash"
         }
     }
 
     private func list(_ box: Mailbox) async throws {
         if box == .drafts { await loadDrafts(); return }
-        let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30)
+        let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
         try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
         loadedMailboxes.insert(box)
     }
@@ -622,42 +631,50 @@ final class MailStore {
         if selectedID == thread.id { selectedID = nil } else { open(thread) }
     }
 
-    func toggleStar(_ id: MailThread.ID) {
-        guard let thread = threads.first(where: { $0.id == id }) else { return }
-        update(id) { $0.isStarred.toggle() }
-        remote { thread.isStarred ? try await $0.modify(id, remove: ["STARRED"]) : try await $0.modify(id, add: ["STARRED"]) }
-    }
+    func toggleStar(_ id: MailThread.ID) { toggleStar([id]) }
 
-    /// Moves a conversation to Gmail's Bin.
-    func delete(_ id: MailThread.ID) {
-        leave(id, "Deleted", symbol: "trash") { store in
-            store.threads.removeAll { $0.id == id }
+    /// Moves conversations to Gmail's Bin; from the Bin (or Spam), deletes them for good.
+    func delete(_ id: MailThread.ID) { delete([id]) }
+
+    func delete(_ ids: [MailThread.ID]) {
+        let forever = ids.filter { id in threads.first { $0.id == id }.map { $0.isInBin || $0.isSpam } ?? false }
+        let binned = ids.filter { !forever.contains($0) }
+        leave(binned, binned.count == 1 ? "Deleted" : "Deleted \(binned.count)", symbol: "trash") { store, id in
+            store.update(id) { $0.labels.insert("TRASH"); $0.labels.remove("INBOX"); $0.isArchived = true }
             store.remote { try await $0.trash(id) }
         }
-        tidyNotifications(gone: [id])
+        leave(forever, forever.count == 1 ? "Deleted for good" : "Deleted \(forever.count) for good", symbol: "trash.slash") { store, id in
+            store.threads.removeAll { $0.id == id }
+            store.remote { try await $0.deleteForever(id) }
+        }
+        tidyNotifications(gone: Set(ids))
     }
 
     /// Delete, Archive and Move to Inbox: the conversation leaves the list at once (and the one open moves on), and
     /// Gmail is told once the undo time is up; Undo just brings it back.
-    private func leave(_ id: MailThread.ID, _ title: String, symbol: String, searchResult: Bool = true,
-                       then perform: @escaping @MainActor (MailStore) -> Void) {
-        if searchIDs != nil, searchResult { leftResults.insert(id) }
-        let index = visibleThreads.firstIndex { $0.id == id }
-        hiddenIDs.insert(id)
+    private func leave(_ ids: [MailThread.ID], _ title: String, symbol: String, searchResult: Bool = true,
+                       then perform: @escaping @MainActor (MailStore, MailThread.ID) -> Void) {
+        guard !ids.isEmpty else { return }
+        if searchIDs != nil, searchResult { leftResults.formUnion(ids) }
+        let open = selectedID.flatMap { ids.contains($0) ? $0 : nil }
+        let index = open.flatMap { open in visibleThreads.firstIndex { $0.id == open } }
+        hiddenIDs.formUnion(ids)
+        picked.subtract(ids)
         queue(title, symbol: symbol) { [weak self] in
             guard let self else { return }
-            self.hiddenIDs.remove(id)
-            perform(self)
+            self.hiddenIDs.subtract(ids)
+            for id in ids { perform(self, id) }
         } undo: { [weak self] in
-            self?.hiddenIDs.remove(id)
+            self?.hiddenIDs.subtract(ids)
         }
-        moveOn(from: id, at: index)
+        if let open { moveOn(from: open, at: index) }
     }
 
     /// Shows a mailbox (listing it from Gmail the first time).
     func show(_ box: Mailbox) {
         mailbox = box
         selectedID = nil
+        clearPicked()
         if box == .drafts { Task { await loadDrafts() } }
         searchText = ""
         showsSearch = false
@@ -665,24 +682,101 @@ final class MailStore {
         Task { await refresh() }
     }
 
-    /// Archives a conversation, or moves an archived one back to the inbox (the same button and key, E).
-    func archive(_ id: MailThread.ID) {
-        guard let thread = threads.first(where: { $0.id == id }) else { return }
-        if thread.isArchived, !isInInbox(thread) { moveToInbox(id); return }
-        leave(id, "Archived", symbol: "archivebox") { store in
+    /// What the archive button (E) does for a conversation: archive it, or bring it back from wherever it's been put.
+    enum Filing { case archive, toInbox, restore, notSpam }
+
+    func filing(_ thread: MailThread) -> Filing {
+        if thread.isInBin { return .restore }
+        if thread.isSpam { return .notSpam }
+        return thread.isArchived && !isInInbox(thread) ? .toInbox : .archive
+    }
+
+    /// Archives conversations, or brings them back: from Archive to the inbox, out of the Bin, or out of Spam.
+    func archive(_ id: MailThread.ID) { archive([id]) }
+
+    func archive(_ ids: [MailThread.ID]) {
+        let found = ids.compactMap { id in threads.first { $0.id == id } }
+        func ones(_ kind: Filing) -> [MailThread.ID] { found.filter { filing($0) == kind }.map(\.id) }
+        func title(_ word: String, _ count: Int) -> String { count == 1 ? word : "\(word) \(count)" }
+        let archiving = ones(.archive)
+        leave(archiving, title("Archived", archiving.count), symbol: "archivebox") { store, id in
+            guard let thread = store.threads.first(where: { $0.id == id }) else { return }
             if thread.labels.contains("SENT") || thread.latest.isFromMe { store.markDone(thread) }
             let alsoRead = store.markReadOnArchive
-            store.update(id) { $0.isArchived = true; $0.isStarred = false; if alsoRead { $0.isUnread = false } }
+            store.update(id) { $0.isArchived = true; $0.isStarred = false; $0.labels.remove("INBOX"); if alsoRead { $0.isUnread = false } }
             store.remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
             store.tidyNotifications()
         }
+        let toInbox = ones(.toInbox)
+        leave(toInbox, title("Moved to Inbox", toInbox.count), symbol: "tray.and.arrow.up", searchResult: mailbox != .inbox) { store, id in
+            store.update(id) { $0.isArchived = false; $0.labels.insert("INBOX") }
+            store.remote { try await $0.modify(id, add: ["INBOX"]) }
+        }
+        let restoring = ones(.restore)
+        leave(restoring, title("Restored", restoring.count), symbol: "arrow.uturn.backward") { store, id in
+            store.update(id) { $0.labels.remove("TRASH") }
+            store.remote { try await $0.untrash(id) }
+        }
+        let notSpam = ones(.notSpam)
+        leave(notSpam, title("Moved to Inbox", notSpam.count), symbol: "checkmark.shield") { store, id in
+            store.update(id) { $0.labels.remove("SPAM"); $0.labels.insert("INBOX"); $0.isArchived = false }
+            store.remote { try await $0.modify(id, add: ["INBOX"], remove: ["SPAM"]) }
+        }
     }
 
-    /// Back to the inbox from Archive (with the same undo time).
-    func moveToInbox(_ id: MailThread.ID) {
-        leave(id, "Moved to Inbox", symbol: "tray.and.arrow.up", searchResult: mailbox != .inbox) { store in
-            store.update(id) { $0.isArchived = false }
-            store.remote { try await $0.modify(id, add: ["INBOX"]) }
+    /// Into Spam (Gmail learns from it).
+    func reportSpam(_ ids: [MailThread.ID]) {
+        leave(ids, ids.count == 1 ? "Reported as spam" : "Reported \(ids.count) as spam", symbol: "exclamationmark.octagon") { store, id in
+            store.update(id) { $0.labels.insert("SPAM"); $0.labels.remove("INBOX"); $0.isArchived = true }
+            store.remote { try await $0.modify(id, add: ["SPAM"], remove: ["INBOX"]) }
+        }
+    }
+
+    // MARK: Picking several
+
+    /// Conversations picked to act on together (⌘-click or Shift-click on the Mac; Select on iPhone).
+    var picked: Set<MailThread.ID> = []
+    /// Where a Shift-click range starts.
+    @ObservationIgnored private var pickAnchor: MailThread.ID?
+
+    func pick(_ id: MailThread.ID, range: Bool = false) {
+        let list = visibleThreads.map(\.id)
+        if range, let anchor = pickAnchor ?? selectedID, let from = list.firstIndex(of: anchor), let to = list.firstIndex(of: id) {
+            picked.formUnion(list[min(from, to)...max(from, to)])
+        } else if picked.contains(id) {
+            picked.remove(id)
+        } else {
+            picked.insert(id)
+        }
+        pickAnchor = id
+    }
+
+    func pickAll() { picked = Set(visibleThreads.map(\.id)) }
+
+    func clearPicked() {
+        picked = []
+        pickAnchor = nil
+    }
+
+    /// What the keys and menu act on: the picked ones, else the one under the pointer or open.
+    var actionIDs: [MailThread.ID] { picked.isEmpty ? actionTargetID.map { [$0] } ?? [] : visibleThreads.map(\.id).filter(picked.contains) }
+
+    /// Read if any are unread, else unread.
+    func toggleRead(_ ids: [MailThread.ID]) {
+        let anyUnread = ids.contains { id in threads.first { $0.id == id }?.isUnread ?? false }
+        for id in ids {
+            update(id) { $0.isUnread = !anyUnread }
+            remote { anyUnread ? try await $0.modify(id, remove: ["UNREAD"]) : try await $0.modify(id, add: ["UNREAD"]) }
+        }
+        if anyUnread { tidyNotifications() }
+    }
+
+    /// Starred if any aren't, else unstarred.
+    func toggleStar(_ ids: [MailThread.ID]) {
+        let anyUnstarred = ids.contains { id in !(threads.first { $0.id == id }?.isStarred ?? true) }
+        for id in ids {
+            update(id) { $0.isStarred = anyUnstarred }
+            remote { anyUnstarred ? try await $0.modify(id, add: ["STARRED"]) : try await $0.modify(id, remove: ["STARRED"]) }
         }
     }
 
@@ -701,10 +795,17 @@ final class MailStore {
         if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
     }
 
-    /// The label and symbol for the archive button: Move to Inbox for one already archived (and not in the inbox
-    /// anyway, as your sent emails can be).
+    /// From the Bin or Spam, Delete is for good.
+    func deleteLabel(_ thread: MailThread) -> String { thread.isInBin || thread.isSpam ? "Delete Forever" : "Delete" }
+
+    /// The label and symbol for the archive button.
     func archiveLabel(_ thread: MailThread) -> (title: String, symbol: String) {
-        thread.isArchived && !isInInbox(thread) ? ("Move to Inbox", "tray.and.arrow.up") : ("Archive", "archivebox")
+        switch filing(thread) {
+        case .archive: ("Archive", "archivebox")
+        case .toInbox: ("Move to Inbox", "tray.and.arrow.up")
+        case .restore: ("Restore", "arrow.uturn.backward")
+        case .notSpam: ("Not Spam", "checkmark.shield")
+        }
     }
 
     func markUnread(_ id: MailThread.ID) {
@@ -712,16 +813,7 @@ final class MailStore {
         remote { try await $0.modify(id, add: ["UNREAD"]) }
     }
 
-    func toggleRead(_ id: MailThread.ID) {
-        guard let thread = threads.first(where: { $0.id == id }) else { return }
-        if thread.isUnread {
-            update(id) { $0.isUnread = false }
-            remote { try await $0.modify(id, remove: ["UNREAD"]) }
-            tidyNotifications()
-        } else {
-            markUnread(id)
-        }
-    }
+    func toggleRead(_ id: MailThread.ID) { toggleRead([id]) }
 
     // MARK: Swipes
 
@@ -801,13 +893,19 @@ final class MailStore {
 
     /// Starts an email. A reply goes to whoever you're talking to, from the address they wrote to, with that
     /// address's signature; on the Mac it opens at the bottom of the conversation, and new emails in their own window.
-    func compose(replyingTo thread: MailThread? = nil) {
+    /// `all`: Reply All, to everyone on the email (in To and Cc as they were), less you.
+    func compose(replyingTo thread: MailThread? = nil, all: Bool = false) {
         var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
         draft.from = defaultAlias?.id
         if let thread {
             draft.replyTo = thread
             let other = thread.messages.last(where: { !$0.isFromMe })
             draft.to = (other.map { [$0.from] } ?? thread.latest.to).map(\.email).joined(separator: ", ")
+            if all {
+                let (to, cc) = replyAllPeople(thread)
+                draft.to = to.map(\.email).joined(separator: ", ")
+                draft.cc = cc.map(\.email).joined(separator: ", ")
+            }
             draft.subject = thread.subject.lowercased().hasPrefix("re:") ? thread.subject : "Re: " + thread.subject
             let addressed = Set(thread.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
             if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
@@ -821,6 +919,27 @@ final class MailStore {
         #else
         isComposing = true
         #endif
+    }
+
+    /// Everyone on the email you're answering, less you: its sender and To in To, its Cc in Cc (each person once).
+    func replyAllPeople(_ thread: MailThread) -> (to: [Person], cc: [Person]) {
+        let me = myAddresses.union(thread.messages.filter(\.isFromMe).map { $0.from.email.lowercased() })
+        var seen = Set<String>()
+        func keep(_ people: [Person]) -> [Person] {
+            people.filter { person in
+                let key = person.email.lowercased()
+                return !key.isEmpty && !me.contains(key) && seen.insert(key).inserted
+            }
+        }
+        let answering = thread.messages.last(where: { !$0.isFromMe }) ?? thread.latest
+        let to = keep((answering.isFromMe ? [] : [answering.from]) + answering.to)
+        return (to, keep(answering.cc ?? []))
+    }
+
+    /// Whether Reply All would reach more than one person.
+    func canReplyAll(_ thread: MailThread) -> Bool {
+        let (to, cc) = replyAllPeople(thread)
+        return to.count + cc.count > 1
     }
 
     /// Forwards a conversation's newest email: its full text (fetched if needed) and its attachments come along; you
@@ -1204,7 +1323,17 @@ final class MailStore {
     }
 
     /// Settings (iPhone): the mailboxes left out of the bottom bar (Inbox is always there).
-    var hiddenMailboxes: Set<Mailbox> = Set((UserDefaults.standard.stringArray(forKey: "hiddenMailboxes") ?? []).compactMap(Mailbox.init(rawValue:))) {
+    /// Spam and Bin start out of the bar (turn them on here); they're always in the Mac's tabs.
+    var hiddenMailboxes: Set<Mailbox> = {
+        let defaults = UserDefaults.standard
+        var hidden = defaults.stringArray(forKey: "hiddenMailboxes") ?? []
+        if !defaults.bool(forKey: "binAndSpamAdded") {
+            hidden += ["spam", "trash"]
+            defaults.set(hidden, forKey: "hiddenMailboxes")
+            defaults.set(true, forKey: "binAndSpamAdded")
+        }
+        return Set(hidden.compactMap(Mailbox.init(rawValue:)))
+    }() {
         didSet {
             UserDefaults.standard.set(hiddenMailboxes.map(\.rawValue), forKey: "hiddenMailboxes")
             if hiddenMailboxes.contains(mailbox) { show(.inbox) }

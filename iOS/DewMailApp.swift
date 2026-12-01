@@ -300,13 +300,21 @@ private struct DuoColumn: View {
                             store.poppedOut.toggle()
                         }
                     }
-                    control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
+                    // Tap to reply; hold for Reply All.
+                    Menu {
+                        if store.canReplyAll(thread) {
+                            Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { store.compose(replyingTo: thread, all: true) }
+                        }
+                    } label: {
+                        Image(systemName: "arrowshape.turn.up.left").frame(width: 44, height: 44).contentShape(Rectangle())
+                    } primaryAction: { store.compose(replyingTo: thread) }
+                    .buttonStyle(.plain).foregroundStyle(.primary).accessibilityLabel("Reply")
                     control("Forward", "arrowshape.turn.up.right") { store.forward(thread) }
                     control(store.archiveLabel(thread).title, store.archiveLabel(thread).symbol) { store.archive(thread.id) }
                     control(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star",
                             tint: thread.isStarred ? .orange : nil) { store.toggleStar(thread.id) }
                     control("Mark as Unread", "envelope.badge") { store.markUnread(thread.id); back() }
-                    control("Delete", "trash", tint: .red) { store.delete(thread.id) }
+                    control(store.deleteLabel(thread), "trash", tint: .red) { store.delete(thread.id) }
                 }
             } else {
                 if showsMailboxes { capsule {

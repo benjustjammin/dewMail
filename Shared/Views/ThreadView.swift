@@ -154,11 +154,16 @@ struct ThreadView: View {
                 Spacer()
                 Button { store.toggleStar(thread.id) } label: { Label("Star", systemImage: thread.isStarred ? "star.fill" : "star") }
                 Spacer()
-                Button(role: .destructive) { store.delete(thread.id) } label: { Label("Delete", systemImage: "trash") }
+                Button(role: .destructive) { store.delete(thread.id) } label: { Label(store.deleteLabel(thread), systemImage: "trash") }
                 Spacer()
                 Button { store.forward(thread) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
                 Spacer()
-                Button { store.compose(replyingTo: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                // Tap to reply; hold for Reply All.
+                Menu {
+                    if store.canReplyAll(thread) {
+                        Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { store.compose(replyingTo: thread, all: true) }
+                    }
+                } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") } primaryAction: { store.compose(replyingTo: thread) }
             } }
         }
         #endif

@@ -124,7 +124,9 @@ extension MailWindow {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             let handled = MainActor.assumeIsolated { () -> Bool in
                 guard event.keyCode == 53, event.modifierFlags.intersection(.deviceIndependentFlagsMask).isEmpty,
-                      store.draft == nil, store.selectedID != nil,
+                      store.draft == nil else { return false }
+                if !store.picked.isEmpty { store.clearPicked(); return true }   // Esc: stop picking first
+                guard store.selectedID != nil,
                       let window = event.window, window.attachedSheet == nil, window.sheetParent == nil,
                       !(window.firstResponder is NSTextView) else { return false }   // typing: Esc is the field's
                 withAnimation(.snappy(duration: 0.2)) { store.selectedID = nil }
@@ -195,11 +197,22 @@ struct MailCommands: Commands {
                     store.compose(replyingTo: thread)
                 }
                 .keyboardShortcut("r", modifiers: [])
+                Button("Reply All") {
+                    guard let thread = store.actionTarget else { return }
+                    if store.selectedID != thread.id { store.open(thread) }
+                    store.compose(replyingTo: thread, all: true)
+                }
+                .keyboardShortcut("a", modifiers: [])
                 Button("Forward") { if let thread = store.actionTarget { store.forward(thread) } }.keyboardShortcut("f", modifiers: [])
-                Button(store.actionTarget.map { store.archiveLabel($0).title } ?? "Archive") { if let id = store.actionTargetID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
-                Button("Star") { if let id = store.actionTargetID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
-                Button("Mark as Unread") { if let id = store.actionTargetID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [])
-                Button("Delete") { if let id = store.actionTargetID { store.delete(id) } }.keyboardShortcut(.delete, modifiers: [])
+                // With several picked, these act on them all.
+                Button(store.actionTarget.map { store.archiveLabel($0).title } ?? "Archive") { store.archive(store.actionIDs) }.keyboardShortcut("e", modifiers: [])
+                Button("Star") { store.toggleStar(store.actionIDs) }.keyboardShortcut("s", modifiers: [])
+                Button("Mark as Unread") {
+                    if store.picked.isEmpty { if let id = store.actionTargetID { store.markUnread(id) } } else { store.toggleRead(store.actionIDs) }
+                }
+                .keyboardShortcut("u", modifiers: [])
+                Button("Report Spam") { store.reportSpam(store.actionIDs) }
+                Button(store.actionTarget.map { store.deleteLabel($0) } ?? "Delete") { store.delete(store.actionIDs) }.keyboardShortcut(.delete, modifiers: [])
             }
             .disabled(store.draft != nil || store.searchFocused)   // writing or searching: letters are for typing
             Button("Close Conversation") { store.selectedID = nil }.keyboardShortcut(.escape, modifiers: [])

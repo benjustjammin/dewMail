@@ -257,15 +257,18 @@ struct MailThread: Identifiable, Hashable, Codable {
     var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
     /// The newest email you sent with tracking on (the inbox shows how that one's doing, as Newton does).
     var tracking: Tracking? { messages.last { $0.tracking != nil }?.tracking }
+    /// In Gmail's Bin or Spam: shown only there.
+    var isInBin: Bool { labels.contains("TRASH") }
+    var isSpam: Bool { labels.contains("SPAM") }
     /// A paperclip in the list.
     var hasAttachments: Bool { messages.contains { $0.hasAttachments || $0.attachments.contains { $0.contentID == nil } } }
 }
 
 /// The places in the sidebar.
 enum Mailbox: String, CaseIterable, Identifiable {
-    case inbox, starred, sent, drafts, archive
+    case inbox, starred, sent, drafts, archive, spam, trash
     var id: String { rawValue }
-    var title: String { rawValue.capitalized }
+    var title: String { self == .trash ? "Bin" : rawValue.capitalized }
     var symbol: String {
         switch self {
         case .inbox: "tray"
@@ -273,6 +276,8 @@ enum Mailbox: String, CaseIterable, Identifiable {
         case .sent: "paperplane"
         case .drafts: "doc.text"
         case .archive: "archivebox"
+        case .spam: "exclamationmark.octagon"
+        case .trash: "trash"
         }
     }
 }

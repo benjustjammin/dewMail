@@ -48,10 +48,7 @@ struct InboxView: View {
                                     InboxRow(thread: thread, isOpen: onOpen == nil && store.selectedID == thread.id)
                                         .swipeable(thread)
                                         .id(thread.id)
-                                        .onTapGesture {
-                                            store.leaveSearchField()   // clicking an email (a search result too) leaves the field
-                                            if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
-                                        }
+                                        .onTapGesture { tapped(thread) }
                                     if index < section.threads.count - 1 {
                                         let next = section.threads[index + 1].id
                                         Divider().padding(.leading, 56)
@@ -90,6 +87,27 @@ struct InboxView: View {
             .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
         }
         .background(Theme.background.ignoresSafeArea().onTapGesture { store.leaveSearchField() })
+        .overlay(alignment: .bottom) {
+            if !store.picked.isEmpty { PickedBar().padding(.bottom, 12).transition(.move(edge: .bottom).combined(with: .opacity)) }
+        }
+        .animation(.snappy(duration: 0.2), value: store.picked.isEmpty)
+    }
+
+    /// A click or tap on a row: opens it, or (picking several) picks it. Mac: ⌘-click picks one, Shift-click a run.
+    private func tapped(_ thread: MailThread) {
+        store.leaveSearchField()   // clicking an email (a search result too) leaves the field
+        #if os(macOS)
+        let keys = NSEvent.modifierFlags
+        if keys.contains(.command) || keys.contains(.shift) {
+            if store.picked.isEmpty, let open = store.selectedID, open != thread.id, keys.contains(.command) { store.pick(open) }
+            store.pick(thread.id, range: keys.contains(.shift))
+            return
+        }
+        store.clearPicked()
+        #else
+        if !store.picked.isEmpty { store.pick(thread.id); return }
+        #endif
+        if let onOpen { onOpen(thread) } else { store.toggleOpen(thread) }
     }
 
     /// "Inbox", the one-line summary, and when it last synced.
@@ -316,8 +334,14 @@ struct InboxRow: View {
 
     var body: some View {
         let unread = thread.isUnread
+        let picked = store.picked.contains(thread.id)
         HStack(alignment: .top, spacing: 10) {
-            Avatar(person: thread.correspondent, size: 30)
+            if picked {
+                Image(systemName: "checkmark.circle.fill").font(.dm(size: 26)).foregroundStyle(Theme.opened)
+                    .frame(width: 30, height: 30)
+            } else {
+                Avatar(person: thread.correspondent, size: 30)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(thread.correspondent.displayName)
@@ -380,7 +404,7 @@ struct InboxRow: View {
         }
         .padding(.horizontal, narrow ? 12 : 16)
         .padding(.vertical, 10)
-        .background(isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
+        .background(picked ? Theme.opened.opacity(0.14) : isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
         .contentShape(Rectangle())
         .accessibilityValue(thread.isUnread ? "Unread" : "")   // the dot used to say this
         .onHover { inside in
@@ -388,41 +412,65 @@ struct InboxRow: View {
             if inside { store.hoveredID = thread.id } else if store.hoveredID == thread.id { store.hoveredID = nil }
         }
         .contextMenu {
-            Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
-            Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
-            Button("Forward", systemImage: "arrowshape.turn.up.right") { store.forward(thread) }
-            Button(store.archiveLabel(thread).title, systemImage: store.archiveLabel(thread).symbol) { store.archive(thread.id) }
-            Button("Delete", systemImage: "trash", role: .destructive) { store.delete(thread.id) }
+            if store.picked.isEmpty {
+                Button("Select", systemImage: "checkmark.circle") { store.pick(thread.id) }
+                Divider()
+                if store.canReplyAll(thread) {
+                    Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { store.compose(replyingTo: thread, all: true) }
+                }
+                Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
+                Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
+                Button("Forward", systemImage: "arrowshape.turn.up.right") { store.forward(thread) }
+                Button(store.archiveLabel(thread).title, systemImage: store.archiveLabel(thread).symbol) { store.archive(thread.id) }
+                if !thread.isSpam, !thread.isInBin {
+                    Button("Report Spam", systemImage: "exclamationmark.octagon") { store.reportSpam([thread.id]) }
+                }
+                Button(store.deleteLabel(thread), systemImage: "trash", role: .destructive) { store.delete(thread.id) }
+            }
         }
     }
 }
 
-/// Reply, Archive, Star, Unread: each with its key (Mac).
+/// Reply, Archive, Star, Unread: each with its key (Mac). Too narrow for the words, just the icons (with tooltips).
 struct ConversationActions: View {
     @Environment(MailStore.self) private var store
     let thread: MailThread
 
     var body: some View {
+        ViewThatFits(in: .horizontal) {
+            buttons(words: true, keys: true)
+            buttons(words: true, keys: false)
+            buttons(words: false, keys: true)
+            buttons(words: false, keys: false)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func buttons(words: Bool, keys: Bool) -> some View {
         HStack(spacing: 6) {
-            action("Reply", "arrowshape.turn.up.left", key: "R") { store.compose(replyingTo: thread) }
-            action("Forward", "arrowshape.turn.up.right", key: "F") { store.forward(thread) }
-            action(store.archiveLabel(thread).title, store.archiveLabel(thread).symbol, key: "E") { store.archive(thread.id) }
-            action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S") { store.toggleStar(thread.id) }
-            action("Unread", "envelope.badge", key: nil) { store.markUnread(thread.id); store.selectedID = nil }
-            action("Delete", "trash", key: "⌫") { store.delete(thread.id) }
-            Spacer()
+            action("Reply", "arrowshape.turn.up.left", key: "R", words, keys) { store.compose(replyingTo: thread) }
+            if store.canReplyAll(thread) {
+                action("Reply All", "arrowshape.turn.up.left.2", key: "A", words, keys) { store.compose(replyingTo: thread, all: true) }
+            }
+            action("Forward", "arrowshape.turn.up.right", key: "F", words, keys) { store.forward(thread) }
+            action(store.archiveLabel(thread).title, store.archiveLabel(thread).symbol, key: "E", words, keys) { store.archive(thread.id) }
+            action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S", words, keys) { store.toggleStar(thread.id) }
+            action("Unread", "envelope.badge", key: nil, words, keys) { store.markUnread(thread.id); store.selectedID = nil }
+            action(store.deleteLabel(thread), "trash", key: "⌫", words, keys) { store.delete(thread.id) }
         }
     }
 
-    private func action(_ title: String, _ symbol: String, key: String?, run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+    private func action(_ title: String, _ symbol: String, key: String?, _ words: Bool, _ keys: Bool,
+                        run: @escaping () -> Void) -> some View {
+        let hint = keys && store.showKeyHints && key != nil
+        return Button(action: run) {
             HStack(spacing: 5) {
                 Image(systemName: symbol)
-                Text(title).lineLimit(1)
-                if store.showKeyHints, let key { KeyHint(key: key) }
+                if words { Text(title).lineLimit(1) }
+                if hint, let key { KeyHint(key: key) }
             }
             .font(.dm(size: 12, weight: .medium))
-            .padding(.horizontal, store.showKeyHints && key != nil ? 7 : 10)
+            .padding(.horizontal, hint ? 7 : words ? 10 : 8)
             .frame(height: 26)
             .background(Theme.card, in: Capsule())
             .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08)))
@@ -854,7 +902,7 @@ struct OpenSearch: View {
 struct ShortcutsList: View {
     static let groups: [(String, [(String, String)])] = [
         ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Search", "⌘K"), ("Refresh", "⇧⌘R")]),
-        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Forward", "F"), ("Archive / Move to Inbox", "E"), ("Star / unstar", "S"),
+        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Reply All", "A"), ("Forward", "F"), ("Archive / Move to Inbox", "E"), ("Star / unstar", "S"),
                                                              ("Mark as unread", "U"), ("Delete (to Gmail's Bin)", "⌫")]),
         ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Bold, italic, underline", "⌘B ⌘I ⌘U"), ("Bulleted list", "⇧⌘8"), ("Numbered list", "⇧⌘7"),
                      ("Add link", "⌘K"), ("Clear formatting", "⌘\\"),
@@ -1002,5 +1050,48 @@ struct SearchFilters: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Picking several emails: how many, and what to do with them all (Esc or ✕ to stop picking).
+struct PickedBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let ids = store.actionIDs
+        let threads = ids.compactMap { id in store.threads.first { $0.id == id } }
+        let filing = threads.first.map { store.archiveLabel($0) } ?? ("Archive", "archivebox")
+        let anyUnread = threads.contains(where: \.isUnread)
+        HStack(spacing: 4) {
+            Button { store.clearPicked() } label: { Image(systemName: "xmark").frame(width: 30, height: 30).contentShape(Rectangle()) }
+                .accessibilityLabel("Stop selecting")
+            Text("\(ids.count) selected").font(.dm(size: 13, weight: .medium)).monospacedDigit().padding(.trailing, 6)
+            if ids.count < store.visibleThreads.count {
+                button("All", "checklist") { store.pickAll() }
+            }
+            button(filing.0, filing.1) { store.archive(ids) }
+            button(anyUnread ? "Read" : "Unread", anyUnread ? "envelope.open" : "envelope.badge") { store.toggleRead(ids) }
+            button("Star", "star") { store.toggleStar(ids) }
+            if store.mailbox != .spam, store.mailbox != .trash {
+                button("Spam", "exclamationmark.octagon") { store.reportSpam(ids) }
+            }
+            button(store.mailbox == .spam || store.mailbox == .trash ? "Delete Forever" : "Delete", "trash", tint: .red) { store.delete(ids) }
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.regularMaterial, in: Capsule())
+        .overlay(Capsule().strokeBorder(.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
+        .fixedSize()
+    }
+
+    private func button(_ title: String, _ symbol: String, tint: Color? = nil, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            Image(systemName: symbol).frame(width: 36, height: 32).contentShape(Rectangle())
+        }
+        .font(.dm(size: 13))
+        .foregroundStyle(tint ?? .primary)
+        .help(title)
+        .accessibilityLabel(title)
     }
 }

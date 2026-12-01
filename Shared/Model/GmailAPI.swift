@@ -8,8 +8,11 @@ struct GmailAPI {
     private static let base = "https://gmail.googleapis.com/gmail/v1/users/me/"
 
     /// Conversation IDs matching a Gmail search (e.g. "in:inbox").
-    func threadIDs(_ query: String, max: Int = 50) async throws -> [String] {
-        let json = try await get("threads", ["q": query, "maxResults": String(max)])
+    /// `binAndSpam`: Gmail leaves those out unless asked.
+    func threadIDs(_ query: String, max: Int = 50, binAndSpam: Bool = false) async throws -> [String] {
+        var parameters = ["q": query, "maxResults": String(max)]
+        if binAndSpam { parameters["includeSpamTrash"] = "true" }
+        let json = try await get("threads", parameters)
         return (json["threads"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
     }
 
@@ -175,6 +178,18 @@ struct GmailAPI {
     /// Moves a conversation to Gmail's Bin (it stays there for 30 days).
     func trash(_ threadID: String) async throws {
         _ = try await send("threads/\(threadID)/trash", [:])
+    }
+
+    /// Out of the Bin, back where it was.
+    func untrash(_ threadID: String) async throws {
+        _ = try await send("threads/\(threadID)/untrash", [:])
+    }
+
+    /// Gone for good (from the Bin or Spam).
+    func deleteForever(_ threadID: String) async throws {
+        var request = URLRequest(url: URL(string: Self.base + "threads/\(threadID)")!)
+        request.httpMethod = "DELETE"
+        _ = try await perform(request)
     }
 
     /// Adds and removes labels on every message in a conversation (STARRED, UNREAD, INBOX…).
