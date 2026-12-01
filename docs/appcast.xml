@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (17)</title>
+      <sparkle:version>17</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Suggestions as you type an address, from the people in your email and (if you allow it) your Contacts.</description>
+      <pubDate>Tue, 01 Dec 2026 11:46:53 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-17/DewMail.dmg" sparkle:edSignature="7TVrZl9mm1BWl/Dob+6kAOD5h9IPA31t9VCBZMu6cNOQ/LMKbamBFKB8TZjUcJhcYbE1JjkIh+gZ1QPMSG0MAQ==" length="2772634" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (16)</title>
       <sparkle:version>16</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
