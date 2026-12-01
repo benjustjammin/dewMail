@@ -181,15 +181,11 @@ struct ComposeView: View {
                 Text(reply != nil ? "Reply" : store.draft?.forwardOf != nil ? "Forward" : "New Email").font(.dm(size: 15, weight: .semibold))
             }
             Spacer()
+            // Discard is at the bottom left, well away from Close (and from Send).
             if inline {
                 Button { store.popOutDraft() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
                     .buttonStyle(.plain).foregroundStyle(.secondary).help("Open in its own window")
-                Button { store.discardDraft() } label: { Image(systemName: "trash") }
-                    .buttonStyle(.plain).foregroundStyle(.secondary).help("Discard")
             } else {
-                Button { store.discardDraft(); dismiss() } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).foregroundStyle(.secondary).help("Discard this draft")
-                    .accessibilityLabel("Discard draft")
                 Button("Close") { close() }.buttonStyle(.borderless).foregroundStyle(.secondary)
                     .keyboardShortcut(.cancelAction)
                     .help("Close; the draft is kept in Drafts")
@@ -378,6 +374,17 @@ struct ComposeView: View {
     private var bottomBar: some View {
         let track = store.draft?.track ?? false
         return HStack(spacing: 8) {
+            Button {
+                store.discardDraft()
+                if !inline { dismiss() }
+            } label: {
+                Image(systemName: "trash").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Discard this draft (you can undo)")
+            .accessibilityLabel("Discard draft")
+            Divider().frame(height: 16).padding(.horizontal, 2)
             Button { attaching = true } label: {
                 Image(systemName: "paperclip").font(.dm(size: 12, weight: .medium)).foregroundStyle(.secondary)
                     .frame(width: 26, height: 26)

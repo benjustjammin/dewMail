@@ -1070,17 +1070,20 @@ final class MailStore {
     /// Mac: moves the reply out of the conversation into its own window.
     func popOutDraft() { isComposing = true }
 
-    /// Closes the draft, deleting it from Gmail (the bin).
+    /// Closes the draft and, once the undo time is up, deletes it from Gmail. Undo brings it back.
     func discardDraft() {
-        let id = draft?.gmailDraftID
+        guard let discarded = draft else { return finishCompose() }
+        let id = discarded.gmailDraftID
         saveTask?.cancel()
         finishCompose()
-        Task { [weak self] in
+        queue("Draft discarded", symbol: "trash") { [weak self] in
             await self?.saveTask?.value   // a save already under way finishes first, so it can be deleted too
             guard let self, let id = id ?? self.lastSavedDraftID else { return }
             self.lastSavedDraftID = nil
             try? await self.gmail.deleteDraft(id)
             self.draftList.removeAll { $0.id == id }
+        } undo: { [weak self] in
+            self?.restore(discarded)
         }
     }
 
