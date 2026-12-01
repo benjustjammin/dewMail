@@ -174,7 +174,7 @@ struct ComposeView: View {
                         .help("Copy people in, openly (Cc) or privately (Bcc)")
                 }
             } else {
-                Text(reply == nil ? "New Email" : "Reply").font(.dm(size: 15, weight: .semibold))
+                Text(reply != nil ? "Reply" : store.draft?.forwardOf != nil ? "Forward" : "New Email").font(.dm(size: 15, weight: .semibold))
             }
             Spacer()
             if inline {

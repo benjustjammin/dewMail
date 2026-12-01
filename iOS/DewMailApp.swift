@@ -261,6 +261,7 @@ private struct DuoColumn: View {
                     .modifier(GlassCapsule())
                 capsule {
                     control("Reply", "arrowshape.turn.up.left") { store.compose(replyingTo: thread) }
+                    control("Forward", "arrowshape.turn.up.right") { store.forward(thread) }
                     control("Archive", "archivebox") { store.archive(thread.id) }
                     control(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star",
                             tint: thread.isStarred ? .orange : nil) { store.toggleStar(thread.id) }

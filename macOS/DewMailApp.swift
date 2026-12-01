@@ -193,6 +193,7 @@ struct MailCommands: Commands {
                     store.compose(replyingTo: thread)
                 }
                 .keyboardShortcut("r", modifiers: [])
+                Button("Forward") { if let thread = store.actionTarget { store.forward(thread) } }.keyboardShortcut("f", modifiers: [])
                 Button("Archive") { if let id = store.actionTargetID { store.archive(id) } }.keyboardShortcut("e", modifiers: [])
                 Button("Star") { if let id = store.actionTargetID { store.toggleStar(id) } }.keyboardShortcut("s", modifiers: [])
                 Button("Mark as Unread") { if let id = store.actionTargetID { store.markUnread(id) } }.keyboardShortcut("u", modifiers: [])

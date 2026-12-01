@@ -390,6 +390,7 @@ struct InboxRow: View {
         .contextMenu {
             Button(thread.isStarred ? "Unstar" : "Star", systemImage: "star") { store.toggleStar(thread.id) }
             Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
+            Button("Forward", systemImage: "arrowshape.turn.up.right") { store.forward(thread) }
             Button("Archive", systemImage: "archivebox") { store.archive(thread.id) }
             Button("Delete", systemImage: "trash", role: .destructive) { store.delete(thread.id) }
         }
@@ -404,6 +405,7 @@ struct ConversationActions: View {
     var body: some View {
         HStack(spacing: 6) {
             action("Reply", "arrowshape.turn.up.left", key: "R") { store.compose(replyingTo: thread) }
+            action("Forward", "arrowshape.turn.up.right", key: "F") { store.forward(thread) }
             action("Archive", "archivebox", key: "E") { store.archive(thread.id) }
             action(thread.isStarred ? "Unstar" : "Star", thread.isStarred ? "star.fill" : "star", key: "S") { store.toggleStar(thread.id) }
             action("Unread", "envelope.badge", key: nil) { store.markUnread(thread.id); store.selectedID = nil }
@@ -852,7 +854,7 @@ struct OpenSearch: View {
 struct ShortcutsList: View {
     static let groups: [(String, [(String, String)])] = [
         ("Reading", [("Next / previous email", "J  K"), ("Close the conversation", "Esc"), ("Search", "⌘K"), ("Refresh", "⇧⌘R")]),
-        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Archive", "E"), ("Star / unstar", "S"),
+        ("On the email under the pointer, or the open one", [("Reply", "R"), ("Forward", "F"), ("Archive", "E"), ("Star / unstar", "S"),
                                                              ("Mark as unread", "U"), ("Delete (to Gmail's Bin)", "⌫")]),
         ("Writing", [("New email", "C  ⌘N"), ("Send", "⌘↩"), ("Bold, italic, underline", "⌘B ⌘I ⌘U"), ("Bulleted list", "⇧⌘8"), ("Numbered list", "⇧⌘7"),
                      ("Add link", "⌘K"), ("Clear formatting", "⌘\\"),

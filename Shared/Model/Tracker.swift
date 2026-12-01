@@ -58,6 +58,10 @@ final class Tracker {
         var from: Person
         var html: String?
         var text: String
+        /// Forwarding: Gmail's "Forwarded message" block (with who it was to and the subject) instead of "wrote:".
+        var forwarded = false
+        var subject = ""
+        var to: [Person] = []
     }
 
     /// The email to send, as RFC 822: always HTML (your text as paragraphs, your Gmail signature, the quoted email on
@@ -89,7 +93,18 @@ final class Tracker {
             htmlText = htmlBody(body, trackID: trackID, links: links)
         }
         if let signature { htmlText += "<div class=\"gmail_signature\" style=\"margin-top:14px\">\(signature)</div>" }
-        if let quote {
+        if let quote, quote.forwarded {
+            let when = quote.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute())
+            let original = quote.html.map { TrackerFilter.clean($0, blockTrackers: false, ownHost: host).html }
+                ?? Self.escape(quote.text).replacingOccurrences(of: "\n", with: "<br>")
+            let toList = quote.to.map { "\($0.displayName) <\($0.email)>" }.joined(separator: ", ")
+            plainText += "\n\n---------- Forwarded message ---------\nFrom: \(quote.from.displayName) <\(quote.from.email)>\nDate: \(when)\n"
+                + "Subject: \(quote.subject)\nTo: \(toList)\n\n" + quote.text
+            htmlText += "<br><div class=\"gmail_quote\"><div>---------- Forwarded message ---------<br>"
+                + "From: <b>\(Self.escape(quote.from.displayName))</b> &lt;\(Self.escape(quote.from.email))&gt;<br>"
+                + "Date: \(when)<br>Subject: \(Self.escape(quote.subject))<br>To: \(Self.escape(toList))<br></div><br>"
+                + original + "</div>"
+        } else if let quote {
             let when = quote.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).year().hour().minute())
             let who = "\(quote.from.displayName) &lt;\(quote.from.email)&gt;"
             plainText += "\n\nOn \(when), \(quote.from.displayName) <\(quote.from.email)> wrote:\n"

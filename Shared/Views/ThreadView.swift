@@ -148,6 +148,8 @@ struct ThreadView: View {
                 Spacer()
                 Button(role: .destructive) { store.delete(thread.id) } label: { Label("Delete", systemImage: "trash") }
                 Spacer()
+                Button { store.forward(thread) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                Spacer()
                 Button { store.compose(replyingTo: thread) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             } }
         }

@@ -100,6 +100,7 @@ final class MailStore {
                 open(thread)
                 requestedThread = thread.id   // iPhone: full screen
                 if UserDefaults.standard.bool(forKey: "DewMailReply") { compose(replyingTo: thread) }
+                if UserDefaults.standard.bool(forKey: "DewMailForward") { forward(thread) }   // debug: screenshots
             }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
@@ -770,6 +771,29 @@ final class MailStore {
         #endif
     }
 
+    /// Forwards a conversation's newest email: its full text (fetched if needed) and its attachments come along; you
+    /// choose who it goes to.
+    func forward(_ thread: MailThread) {
+        Task {
+            if !thread.isLoaded { await load(thread.id) }
+            guard let current = threads.first(where: { $0.id == thread.id }) ?? Optional(thread) else { return }
+            var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
+            draft.forwardOf = current
+            draft.from = defaultAlias?.id
+            let addressed = Set(current.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
+            if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
+            draft.subject = current.subject.lowercased().hasPrefix("fwd:") ? current.subject : "Fwd: " + current.subject
+            draft.signatureID = signatures.defaultID
+            for file in current.latest.attachments where file.contentID == nil {
+                var data = file.data
+                if data == nil, isSignedIn { data = try? await gmail.attachment(file) }
+                if let data { draft.attachments.append(Attachment(name: file.name, type: file.type, data: data)) }
+            }
+            self.draft = draft
+            isComposing = true   // its own window (or sheet): there's a recipient to choose
+        }
+    }
+
     /// Mac: moves the reply out of the conversation into its own window.
     func popOutDraft() { isComposing = true }
 
@@ -984,6 +1008,9 @@ final class MailStore {
         }
         let quote = reply.map { thread in
             Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
+        } ?? draft.forwardOf.map { thread in
+            Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body,
+                          forwarded: true, subject: thread.subject, to: thread.latest.to + (thread.latest.cc ?? []))
         }
         let raw = tracker.compose(from: from, to: to, cc: cc, bcc: bcc, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
                                   quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
@@ -1433,6 +1460,8 @@ extension GoogleAuth.AuthError: Equatable {
 /// An email being written.
 struct Draft {
     var replyTo: MailThread?
+    /// Forwarding this conversation's newest email (its text and attachments come along).
+    var forwardOf: MailThread?
     var to = ""
     var cc = ""
     var bcc = ""
