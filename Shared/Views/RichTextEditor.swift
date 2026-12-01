@@ -287,8 +287,13 @@ struct MailTextEditor: NSViewRepresentable {
         return scroll
     }
 
+    /// Only a change from outside (a draft opened, a signature, sending) replaces what's in the view: what you typed
+    /// is already there, and replacing it mid-word would throw away a suggestion or accent being composed (AppKit
+    /// crashes tidying up an inline suggestion whose text has gone).
     func updateNSView(_ scroll: NSScrollView, context: Context) {
-        guard let view = scroll.documentView as? NSTextView, !view.attributedString().isEqual(to: text) else { return }
+        guard let view = scroll.documentView as? NSTextView, text !== context.coordinator.pushed,
+              !view.attributedString().isEqual(to: text) else { return }
+        if view.hasMarkedText() { view.unmarkText() }   // settle a suggestion or composed character first
         view.textStorage?.setAttributedString(text)
         if text.length == 0 { view.typingAttributes = RichText.baseAttributes }
     }
@@ -296,9 +301,15 @@ struct MailTextEditor: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var text: Binding<NSAttributedString>
         let controller: RichTextController
+        /// The text last sent up from the view (so it isn't sent back down).
+        var pushed: NSAttributedString?
         init(text: Binding<NSAttributedString>, controller: RichTextController) { self.text = text; self.controller = controller }
 
-        func push(_ view: NSTextView) { text.wrappedValue = view.attributedString().copy() as! NSAttributedString }
+        func push(_ view: NSTextView) {
+            let copy = view.attributedString().copy() as! NSAttributedString
+            pushed = copy
+            text.wrappedValue = copy
+        }
 
         func textDidChange(_ notification: Notification) {
             guard let view = notification.object as? NSTextView else { return }
@@ -380,8 +391,10 @@ struct MailTextEditor: UIViewRepresentable {
         return view
     }
 
+    /// Only a change from outside replaces what's in the view (see the Mac's): never mid-word.
     func updateUIView(_ view: UITextView, context: Context) {
-        guard !view.attributedText.isEqual(to: text) else { return }
+        guard text !== context.coordinator.pushed, !view.attributedText.isEqual(to: text) else { return }
+        if view.markedTextRange != nil { view.unmarkText() }
         view.attributedText = text
         if text.length == 0 { view.typingAttributes = RichText.baseAttributes }
     }
@@ -389,9 +402,15 @@ struct MailTextEditor: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var text: Binding<NSAttributedString>
         let controller: RichTextController
+        /// The text last sent up from the view (so it isn't sent back down).
+        var pushed: NSAttributedString?
         init(text: Binding<NSAttributedString>, controller: RichTextController) { self.text = text; self.controller = controller }
 
-        func push(_ view: UITextView) { text.wrappedValue = view.attributedText.copy() as! NSAttributedString }
+        func push(_ view: UITextView) {
+            let copy = view.attributedText.copy() as! NSAttributedString
+            pushed = copy
+            text.wrappedValue = copy
+        }
 
         func textViewDidChange(_ textView: UITextView) {
             push(textView)
