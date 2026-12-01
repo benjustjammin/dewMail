@@ -235,6 +235,9 @@ struct MessageCard: View {
                 Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
             }
             if open, showDetails { details.transition(.opacity.combined(with: .move(edge: .top))) }
+            if open, !message.isFromMe, let invite = message.calendar.flatMap(Invite.init) {
+                InviteCard(invite: invite, message: message)
+            }
             if open {
                 if let html = message.html {
                     let page = cleaned?.html ?? html
@@ -623,3 +626,71 @@ struct ConversationWindow: View {
     }
 }
 #endif
+
+/// A calendar invitation: what, when, where and who from, with Accept, Maybe and Decline (your answer shows once
+/// given, and can be changed). A cancelled event just says so.
+struct InviteCard: View {
+    @Environment(MailStore.self) private var store
+    let invite: Invite
+    let message: Message
+    @State private var sending: Invite.Answer?
+
+    var body: some View {
+        let answered = store.answer(for: invite)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: invite.kind == .cancelled ? "calendar.badge.minus" : "calendar")
+                    .font(.dm(size: 18)).foregroundStyle(invite.kind == .cancelled ? Color.red : Theme.opened)
+                    .frame(width: 24)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(invite.summary).font(.dm(size: 14, weight: .semibold))
+                        .strikethrough(invite.kind == .cancelled)
+                    if !invite.when.isEmpty { Text(invite.when).font(.dm(size: 12.5)) }
+                    if let location = invite.location {
+                        Label(location, systemImage: "mappin.and.ellipse").font(.dm(size: 12)).foregroundStyle(.secondary)
+                            .lineLimit(2).textSelection(.enabled)
+                    }
+                    if let organizer = invite.organizer {
+                        Text("From \(organizer.displayName)").font(.dm(size: 12)).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+                if invite.kind == .cancelled {
+                    Text("Cancelled").font(.dm(size: 12, weight: .semibold)).foregroundStyle(.red)
+                } else if let answered, sending == nil {
+                    Label(answered.done, systemImage: answered.symbol).font(.dm(size: 12, weight: .semibold))
+                        .foregroundStyle(answered == .declined ? Color.secondary : Theme.opened)
+                }
+            }
+            if invite.kind == .request {
+                HStack(spacing: 6) {
+                    ForEach(Invite.Answer.allCases) { answer in
+                        Button {
+                            sending = answer
+                            Task {
+                                _ = await store.answer(invite, in: message, with: answer)
+                                sending = nil
+                            }
+                        } label: {
+                            HStack(spacing: 5) {
+                                if sending == answer { ProgressView().controlSize(.mini) } else { Image(systemName: answer.symbol) }
+                                Text(answer.title)
+                            }
+                            .font(.dm(size: 12, weight: .medium))
+                            .padding(.horizontal, 12).frame(height: 28)
+                            .background(answered == answer ? Theme.opened.opacity(0.16) : Color.primary.opacity(0.05), in: Capsule())
+                            .foregroundStyle(answered == answer ? Theme.opened : Color.primary)
+                            .contentShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(sending != nil)
+                    }
+                }
+                .padding(.leading, 34)
+            }
+        }
+        .padding(12)
+        .background(Theme.opened.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(0.15)))
+    }
+}

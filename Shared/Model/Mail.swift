@@ -213,6 +213,8 @@ struct Message: Identifiable, Hashable, Codable {
     /// Whether it has files, known even from the light listing (Gmail packs emails with attachments as
     /// multipart/mixed). Pictures shown inside an email don't count.
     var hasAttachments = false
+    /// A calendar invitation's details (iCalendar), when it is one.
+    var calendar: String?
 }
 
 /// A file someone sent. Downloaded from Gmail when you open it; small ones arrive with the email.

@@ -311,7 +311,8 @@ struct GmailAPI {
                        isFromMe: labels.contains("SENT") || me.contains(from.email.lowercased()),
                        subject: headers["subject"], html: html, messageID: headers["message-id"],
                        attachments: full ? attachments(in: payload, messageID: id) : [],
-                       hasAttachments: (payload["mimeType"] as? String)?.lowercased() == "multipart/mixed")
+                       hasAttachments: (payload["mimeType"] as? String)?.lowercased() == "multipart/mixed",
+                       calendar: full ? findPart(payload, "text/calendar") : nil)
     }
 
     /// "Name <address>" or a bare address.

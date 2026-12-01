@@ -159,7 +159,73 @@ final class MailStore {
     @ObservationIgnored private let cloud = NSUbiquitousKeyValueStore.default
     private var done: [String: String] = NSUbiquitousKeyValueStore.default.dictionary(forKey: "done") as? [String: String] ?? [:]
 
-    private func loadDone() { done = cloud.dictionary(forKey: "done") as? [String: String] ?? [:] }
+    private func loadDone() {
+        done = cloud.dictionary(forKey: "done") as? [String: String] ?? [:]
+        inviteAnswers = cloud.dictionary(forKey: "inviteAnswers") as? [String: String] ?? [:]
+    }
+
+    // MARK: Invitations
+
+    /// Your answers to invitations (by the event's ID), shared with your other devices.
+    private(set) var inviteAnswers: [String: String] = [:]
+
+    func answer(for invite: Invite) -> Invite.Answer? { inviteAnswers[invite.uid].flatMap(Invite.Answer.init(rawValue:)) }
+
+    /// Answers an invitation: on your Google Calendar when it's there (Google tells the organizer), else by email to
+    /// the organizer, as other calendar apps do. Whether it went.
+    func answer(_ invite: Invite, in message: Message, with answer: Invite.Answer) async -> Bool {
+        if isSignedIn {
+            do {
+                var onCalendar = false
+                do {
+                    onCalendar = try await CalendarAPI(auth: auth).answer(invite, answer)
+                } catch GoogleAuth.AuthError.cancelled {
+                    return false   // you backed out of Google's page: nothing sent
+                } catch {
+                    onCalendar = false   // not on your Google Calendar, or Google said no: answer by email
+                }
+                if !onCalendar { try await emailAnswer(invite, answer, message: message) }
+            } catch {
+                self.error = "Couldn't answer the invitation: \(error.localizedDescription)"
+                return false
+            }
+        }
+        inviteAnswers[invite.uid] = answer.rawValue
+        if inviteAnswers.count > 300 { inviteAnswers.removeValue(forKey: inviteAnswers.keys.first!) }
+        cloud.set(inviteAnswers, forKey: "inviteAnswers")
+        return true
+    }
+
+    /// The answer as an email to the organizer (iCalendar REPLY), from the address the invitation came to.
+    private func emailAnswer(_ invite: Invite, _ answer: Invite.Answer, message: Message) async throws {
+        guard let organizer = invite.organizer, !organizer.email.isEmpty else { throw CalendarAPI.CalendarError.unavailable }
+        let addressed = Set((message.to + (message.cc ?? [])).map { $0.email.lowercased() })
+        let me = (aliases.first { addressed.contains($0.id) } ?? defaultAlias)?.person ?? Person(name: "", email: auth.email ?? "")
+        let boundary = "dew-" + GoogleAuth.randomString(12)
+        let domain = me.email.split(separator: "@").last.map(String.init) ?? "dewmail"
+        let who = me.name.isEmpty ? me.email : me.name
+        let words = "\(who) has \(answer == .tentative ? "tentatively accepted" : answer == .accepted ? "accepted" : "declined") the invitation: \(invite.summary)"
+        let raw = [
+            "From: \(me.name.isEmpty ? me.email : "\(Tracker.encodeHeader(me.name)) <\(me.email)>")",
+            "To: \(organizer.email)",
+            "Subject: \(Tracker.encodeHeader("\(answer.subjectWord): \(invite.summary)"))",
+            "Message-ID: <dew.\(GoogleAuth.randomString(18))@\(domain)>",
+            "MIME-Version: 1.0",
+            "Content-Type: multipart/alternative; boundary=\"\(boundary)\"",
+            "",
+            "--\(boundary)",
+            "Content-Type: text/plain; charset=UTF-8",
+            "",
+            words,
+            "--\(boundary)",
+            "Content-Type: text/calendar; charset=UTF-8; method=REPLY",
+            "",
+            invite.reply(answer, from: me),
+            "--\(boundary)--",
+            "",
+        ].joined(separator: "\r\n")
+        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil)
+    }
 
     private func markDone(_ thread: MailThread) {
         done[thread.id] = thread.latest.id
@@ -886,7 +952,7 @@ final class MailStore {
 
     /// Every address that's you (lower case).
     var myAddresses: Set<String> {
-        Set((aliases.map(\.email) + [auth.email ?? ""]).filter { !$0.isEmpty }.map { $0.lowercased() })
+        Set((aliases.map(\.email) + [auth.email ?? "", isSignedIn ? "" : SampleMail.me.email]).filter { !$0.isEmpty }.map { $0.lowercased() })
     }
 
     var defaultAlias: Alias? { aliases.first(where: \.isDefault) ?? aliases.first }

@@ -40,6 +40,31 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         return refresh
     }
 
+    /// A separate grant to answer invitations on your Google Calendar (events only), asked for the first time you
+    /// answer one. Kept apart from the Gmail sign-in, which it never changes.
+    private var calendarAccess: String?
+    private var calendarExpiry = Date.distantPast
+
+    func calendarToken() async throws -> String {
+        if let calendarAccess, calendarExpiry.timeIntervalSinceNow > 60 { return calendarAccess }
+        let tokens: Tokens
+        if let refresh = Keychain.read("calendarRefreshToken") {
+            do {
+                tokens = try await tokenRequest(["refresh_token": refresh, "grant_type": "refresh_token"], ownSignIn: false)
+            } catch {
+                Keychain.delete("calendarRefreshToken")   // withdrawn: ask again next time
+                throw error
+            }
+        } else {
+            tokens = try await authorize(scopes: "https://www.googleapis.com/auth/calendar.events", hint: email, ownSignIn: false)
+            guard let refresh = tokens.refresh_token else { throw AuthError.noRefreshToken }
+            Keychain.write("calendarRefreshToken", refresh)
+        }
+        calendarAccess = tokens.access_token
+        calendarExpiry = Date().addingTimeInterval(tokens.expires_in)
+        return tokens.access_token
+    }
+
     /// Google's sign-in page, then the code swapped for tokens.
     private func authorize(scopes: String, hint: String? = nil, ownSignIn: Bool = true) async throws -> Tokens {
         let verifier = Self.randomString()
@@ -68,6 +93,8 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
 
     func signOut() {
         Keychain.delete("refreshToken")
+        Keychain.delete("calendarRefreshToken")
+        calendarAccess = nil
         accessToken = nil
         email = nil
         UserDefaults.standard.removeObject(forKey: "accountEmail")
