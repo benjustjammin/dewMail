@@ -10,6 +10,12 @@ struct InboxView: View {
     /// iPhone: a button level with the title (settings), with the summary moving to a line beneath.
     var titleAccessory: AnyView?
     @Environment(\.duoLayout) private var duo
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compactPadding: Bool { sizeClass == .compact }
+    #else
+    private let compactPadding = false
+    #endif
     /// Mac: the header's width, which decides how much of the toolbar shows.
     @State private var headerWidth: CGFloat = 900
 
@@ -75,7 +81,7 @@ struct InboxView: View {
                         }
                     }
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, compactPadding ? 10 : 22)
                 .padding(.top, 10)
                 .padding(.bottom, 30)
                 .frame(maxWidth: 980)
@@ -298,6 +304,12 @@ struct MailboxTabs: View {
 /// line of the latest message. Unread ones are bold and full strength (with a blue time); read ones are lighter.
 struct InboxRow: View {
     @Environment(MailStore.self) private var store
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var narrow: Bool { sizeClass == .compact }
+    #else
+    private let narrow = false
+    #endif
     let thread: MailThread
     var isOpen = false
     @State private var hovering = false
@@ -344,16 +356,29 @@ struct InboxRow: View {
                         Text("Draft").font(.dm(size: 11.5, weight: .semibold)).foregroundStyle(.red.opacity(0.85))
                     }
                     if let tracking = thread.tracking { ReadDrop(tracking: tracking) }
-                    (Text(thread.subject)
-                        .fontWeight(unread ? .semibold : .regular)
-                        .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.62))
-                     + Text("  " + thread.snippet).foregroundStyle(unread ? Color.secondary : Color.secondary.opacity(0.8)))
-                        .font(.dm(size: 12.5))
+                    if narrow {
+                        // Narrow screens: the subject on its own line, the start of the email underneath.
+                        Text(thread.subject)
+                            .fontWeight(unread ? .semibold : .regular)
+                            .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.62))
+                            .font(.dm(size: 12.5)).lineLimit(1)
+                    } else {
+                        (Text(thread.subject)
+                            .fontWeight(unread ? .semibold : .regular)
+                            .foregroundStyle(unread ? Color.primary : Color.primary.opacity(0.62))
+                         + Text("  " + thread.snippet).foregroundStyle(unread ? Color.secondary : Color.secondary.opacity(0.8)))
+                            .font(.dm(size: 12.5))
+                            .lineLimit(1)
+                    }
+                }
+                if narrow {
+                    Text(thread.snippet)
+                        .font(.dm(size: 12)).foregroundStyle(unread ? Color.secondary : Color.secondary.opacity(0.8))
                         .lineLimit(1)
                 }
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, narrow ? 12 : 16)
         .padding(.vertical, 10)
         .background(isOpen ? Theme.opened.opacity(0.09) : hovering ? Color.primary.opacity(0.03) : .clear)
         .contentShape(Rectangle())

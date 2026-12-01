@@ -17,6 +17,12 @@ struct ThreadView: View {
     /// iPhone Duo: Back and the actions live in the side column instead.
     @Environment(\.duoLayout) private var duo
     @State private var expanded: Set<Message.ID> = []
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var compactPadding: Bool { sizeClass == .compact }
+    #else
+    private let compactPadding = false
+    #endif
     /// The actions at the top are out of sight: they float at the bottom instead.
     @State private var actionsBelow = false
 
@@ -93,7 +99,7 @@ struct ThreadView: View {
                     if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
                     Color.clear.frame(height: 1).id("end")
                 }
-                .padding(.horizontal, 22)
+                .padding(.horizontal, compactPadding ? 8 : 22)
                 .padding(.vertical, 16)
                 .padding(.top, duo ? 22 : 0)   // no top bar on the Duo: room from the screen's edge
                 .frame(maxWidth: 780, alignment: .leading)
@@ -158,6 +164,12 @@ struct MessageCard: View {
     @State private var allowImages: Bool?
     @State private var showQuoted = false
     @State private var showDetails = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    private var cardPadding: CGFloat { sizeClass == .compact ? 11 : 14 }
+    #else
+    private let cardPadding: CGFloat = 14
+    #endif
     @State private var cleaned: (html: String, removed: Int)?
 
     var body: some View {
@@ -217,7 +229,7 @@ struct MessageCard: View {
                 }
             }
         }
-        .padding(14)
+        .padding(cardPadding)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .shadow(color: .black.opacity(0.03), radius: 5, y: 1)
         .contentShape(Rectangle())

@@ -98,6 +98,7 @@ final class MailStore {
             // Debug: `-DewMailOpen t1` opens a sample thread at launch (screenshots).
             if let id = UserDefaults.standard.string(forKey: "DewMailOpen"), let thread = threads.first(where: { $0.id == id }) {
                 open(thread)
+                requestedThread = thread.id   // iPhone: full screen
                 if UserDefaults.standard.bool(forKey: "DewMailReply") { compose(replyingTo: thread) }
             }
         }

@@ -25,19 +25,29 @@ private let blockRemote = """
 @MainActor private var remoteBlocker: WKContentRuleList?
 
 /// Light styling so plain HTML reads like the rest of the app; designed emails keep their own look.
-private func page(_ html: String, allowRemote: Bool, hideQuotes: Bool) -> String {
-    """
+/// The app's text size goes into the page's own styling (not a zoom, which would throw the measured height out and
+/// push text past the edge). Emails designed wider than the view are scaled down to fit (see `fitAndMeasure`).
+@MainActor private func page(_ html: String, allowRemote: Bool, hideQuotes: Bool) -> String {
+    let scale = TextScale.shared.factor
+    return """
     <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>
-      html, body { margin: 0; padding: 0; background: transparent; }
-      body { display: flow-root; }   /* keeps the first and last margins inside, so the measured height is the whole email */
-      body { font: 13.5px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #1d1d1f; word-wrap: break-word; }
+      html, body { margin: 0; padding: 0; background: transparent; overflow-x: hidden; }
+      html { -webkit-text-size-adjust: \(Int((scale * 100).rounded()))%; }
+      #dm { display: flow-root; }   /* keeps the first and last margins inside, so the measured height is the whole email */
+      body { font: \(String(format: "%.1f", 13.5 * scale))px/1.55 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif; color: #1d1d1f; word-wrap: break-word; overflow-wrap: anywhere; }
+      pre { white-space: pre-wrap; }
       img, table { max-width: 100% !important; height: auto; }
+      /* Fixed-width layouts (newsletters' 600px tables) reflow to the width first; shrinking is the last resort. */
+      table[width], td[width], th[width] { width: auto !important; }
+      table { max-width: 100% !important; table-layout: auto; }
+      td, th { word-break: break-word; }
+      div[style*="width"] { max-width: 100% !important; }
       blockquote { margin: 6px 0 6px 2px; padding-left: 10px; border-left: 2px solid #d6d6d6; color: #555; }
       a { color: #2a6fe8; }
       \(allowRemote ? "" : "img[src^=\"http\"], img[src^=\"//\"] { display: none !important; }")
       \(hideQuotes ? QuoteTrimmer.hiddenCSS : "")
-    </style></head><body>\(html)</body></html>
+    </style></head><body><div id="dm">\(html)</div></body></html>
     """
 }
 
@@ -90,7 +100,6 @@ private enum WebBoxSetup {
     }
 
     static func load(_ view: WKWebView, html: String, allowRemote: Bool, hideQuotes: Bool, coordinator: Coordinator) {
-        if abs(view.pageZoom - TextScale.shared.factor) > 0.01 { view.pageZoom = TextScale.shared.factor }   // the app's text size
         let key = "\(allowRemote)|\(hideQuotes)|\(TextScale.shared.factor)|\(html.hashValue)"
         guard coordinator.loaded != key else { return }
         coordinator.loaded = key
@@ -135,8 +144,25 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
     }
 
     /// The content's own height (the body's, not the window's, so it can shrink when the pane gets wider).
+    /// Scales an email designed wider than the view down to fit (like Apple Mail), and returns its height as shown.
+    static let fitAndMeasure = """
+    (function () {
+      var d = document.getElementById('dm');
+      if (!d) { return Math.ceil(document.body.getBoundingClientRect().height); }
+      d.style.transform = ''; d.style.width = '';
+      var w = document.documentElement.clientWidth, sw = d.scrollWidth, z = 1;
+      if (sw > w + 2) {
+        z = w / sw;
+        d.style.width = sw + 'px';
+        d.style.transformOrigin = '0 0';
+        d.style.transform = 'scale(' + z + ')';
+      }
+      return Math.ceil(d.offsetHeight * z);
+    })()
+    """
+
     private func measure(_ webView: WKWebView) {
-        webView.evaluateJavaScript("Math.ceil(document.body.getBoundingClientRect().height)") { [weak self] result, _ in
+        webView.evaluateJavaScript(Self.fitAndMeasure) { [weak self] result, _ in
             // JavaScript numbers come back as NSNumber, which doesn't cast straight to CGFloat.
             guard let self, let number = result as? NSNumber else { return }
             let value = max(CGFloat(truncating: number), 20)

@@ -94,6 +94,10 @@ struct PhoneMail: View {
             }
         }
         .onChange(of: store.unreadCount) { store.updateBadge() }
+        .onAppear {   // one asked for at launch (sample mode's -DewMailOpen)
+            if let id = store.requestedThread, sizeClass != .regular { path = [id] }
+            store.requestedThread = nil
+        }
         // A notification was tapped: show its conversation (full screen on the iPhone and folded Duo).
         .onChange(of: store.requestedThread) {
             guard let id = store.requestedThread else { return }
