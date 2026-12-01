@@ -41,6 +41,8 @@ targets:
         CFBundleDisplayName: Dew Mail
         # Handoff: the conversation you're reading, or the draft you're writing.
         NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
+        # Suggestions as you type an address.
+        NSContactsUsageDescription: Dew Mail suggests people from your contacts as you type an email address.
         LSApplicationCategoryType: public.app-category.productivity
         # Keeps the chosen app icon in the Dock while Dew Mail is closed (macOSDockTile/).
         NSDockTilePlugIn: DewMailDock.docktileplugin
@@ -68,6 +70,8 @@ targets:
         # Downloaded attachments: your Downloads folder, or a folder you choose (remembered as a bookmark).
         com.apple.security.files.downloads.read-write: true
         com.apple.security.files.bookmarks.app-scope: true
+        # Contacts, for suggestions as you type an address (only if you allow it).
+        com.apple.security.personal-information.addressbook: true
         # Sparkle's installer runs outside the sandbox and talks to Dew Mail through these two services.
         com.apple.security.temporary-exception.mach-lookup.global-name:
           - $(PRODUCT_BUNDLE_IDENTIFIER)-spks
@@ -110,6 +114,8 @@ targets:
         CFBundleDisplayName: Dew Mail
         # Handoff: the conversation you're reading, or the draft you're writing.
         NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
+        # Suggestions as you type an address.
+        NSContactsUsageDescription: Dew Mail suggests people from your contacts as you type an email address.
         UILaunchScreen: {}
         # dewmail://setup links (the QR code in the Mac's Settings) open Dew Mail to copy the Mac's settings.
         CFBundleURLTypes:

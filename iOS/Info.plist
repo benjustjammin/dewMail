@@ -37,6 +37,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSContactsUsageDescription</key>
+	<string>Dew Mail suggests people from your contacts as you type an email address.</string>
 	<key>NSUserActivityTypes</key>
 	<array>
 		<string>com.automate.dewmail.conversation</string>

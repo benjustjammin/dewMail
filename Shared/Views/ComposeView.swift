@@ -23,6 +23,10 @@ struct ComposeView: View {
     @FocusState private var focus: Field?
     private enum Field { case to, cc, bcc, subject }
     @State private var showingCopies = false
+    /// People matching what you're typing in To, Cc or Bcc, and the one Return or Tab would pick.
+    @State private var suggestions: [Person] = []
+    @State private var suggestedFor: Field?
+    @State private var highlight = 0
 
     private var draft: Binding<Draft> {
         Binding(get: { store.draft ?? Draft() }, set: { store.draft = $0 })
@@ -48,11 +52,11 @@ struct ComposeView: View {
                     }
                     if !inline {
                         field("To", text: draft.to, prompt: "name@example.com", focus: .to)
-                            .overlay(alignment: .trailing) {
+                            .overlay(alignment: .topTrailing) {   // on the To line, clear of any suggestions
                                 if !copiesShown {
                                     Button("Cc Bcc") { withAnimation(.snappy(duration: 0.18)) { showingCopies = true } }
                                         .buttonStyle(.borderless).font(.dm(size: 11.5)).foregroundStyle(.secondary)
-                                        .padding(.trailing, 4)
+                                        .padding(.trailing, 4).padding(.top, 10)
                                 }
                             }
                         Divider()
@@ -225,19 +229,99 @@ struct ComposeView: View {
     }
 
     private func field(_ label: String, text: Binding<String>, prompt: String, focus field: Field) -> some View {
-        HStack(spacing: 10) {
-            Text(label).font(.dm(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
-            TextField(prompt, text: text)
-                .textFieldStyle(.plain).font(.dm(size: 13))
-                .focused($focus, equals: field)
-                #if os(iOS)
-                .keyboardType(field == .subject ? .default : .emailAddress)
-                .textInputAutocapitalization(field == .subject ? .sentences : .never)
-                #endif
-                .autocorrectionDisabled(field != .subject)
+        let address = field != .subject
+        let showing = address && suggestedFor == field && focus == field && !suggestions.isEmpty
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(label).font(.dm(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
+                TextField(prompt, text: text)
+                    .textFieldStyle(.plain).font(.dm(size: 13))
+                    .focused($focus, equals: field)
+                    #if os(iOS)
+                    .keyboardType(field == .subject ? .default : .emailAddress)
+                    .textInputAutocapitalization(field == .subject ? .sentences : .never)
+                    #endif
+                    .autocorrectionDisabled(address)
+                    .onChange(of: text.wrappedValue) { _, typed in if address { suggest(typed, for: field) } }
+                    // Return or Tab picks the highlighted person; the arrows move between them.
+                    .onSubmit { if showing { pick(suggestions[min(highlight, suggestions.count - 1)], into: text) } }
+                    .onKeyPress(.tab) {
+                        guard showing else { return .ignored }
+                        pick(suggestions[min(highlight, suggestions.count - 1)], into: text)
+                        return .handled
+                    }
+                    .onKeyPress(.downArrow) {
+                        guard showing else { return .ignored }
+                        highlight = min(highlight + 1, suggestions.count - 1)
+                        return .handled
+                    }
+                    .onKeyPress(.upArrow) {
+                        guard showing else { return .ignored }
+                        highlight = max(highlight - 1, 0)
+                        return .handled
+                    }
+                    .onKeyPress(.escape) {
+                        guard showing else { return .ignored }
+                        suggestions = []
+                        return .handled
+                    }
+            }
+            .padding(.horizontal, inline ? 12 : 2)
+            .padding(.vertical, 10)
+            if showing { suggestionList(into: text) }
         }
-        .padding(.horizontal, inline ? 12 : 2)
-        .padding(.vertical, 10)
+    }
+
+    /// The people to pick from, under the field.
+    private func suggestionList(into text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            ForEach(Array(suggestions.enumerated()), id: \.element.email) { index, person in
+                Button { pick(person, into: text) } label: {
+                    HStack(spacing: 9) {
+                        Avatar(person: person, size: 24)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(person.displayName).font(.dm(size: 12.5, weight: .medium)).lineLimit(1)
+                            if !person.name.isEmpty {
+                                Text(person.email).font(.dm(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .background(index == highlight ? Theme.opened.opacity(0.12) : .clear,
+                                in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                #if os(macOS)
+                .onHover { if $0 { highlight = index } }
+                #endif
+            }
+        }
+        .padding(.leading, inline ? 66 : 56)
+        .padding(.trailing, inline ? 12 : 2)
+        .padding(.bottom, 6)
+    }
+
+    /// What's being typed (after the last comma) against the people you know.
+    private func suggest(_ typed: String, for field: Field) {
+        let current = typed.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard current.count >= 1, !current.contains("<") else { suggestions = []; return }
+        let already = Set(MailStore.people(typed).map { $0.email.lowercased() })
+        suggestions = store.suggestPeople(current, excluding: already)
+        suggestedFor = field
+        highlight = 0
+    }
+
+    /// Puts the person in place of what was being typed, ready for the next.
+    private func pick(_ person: Person, into text: Binding<String>) {
+        var parts = text.wrappedValue.components(separatedBy: ",").dropLast()
+            .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let name = person.name.replacingOccurrences(of: ",", with: " ").replacingOccurrences(of: "\"", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        parts.append(name.isEmpty ? person.email : "\(name) <\(person.email)>")
+        suggestions = []
+        text.wrappedValue = parts.joined(separator: ", ") + ", "
     }
 
     /// Cc and Bcc show once asked for, or when a draft already has them.

@@ -24,6 +24,8 @@
 	<false/>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.productivity</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Dew Mail suggests people from your contacts as you type an email address.</string>
 	<key>NSDockTilePlugIn</key>
 	<string>DewMailDock.docktileplugin</string>
 	<key>NSUserActivityTypes</key>

@@ -60,6 +60,8 @@ final class MailStore {
 
     @ObservationIgnored let auth = GoogleAuth()
     @ObservationIgnored let tracker = Tracker()
+    /// Who you might be writing to (suggested in To, Cc and Bcc).
+    @ObservationIgnored let people = People(keeps: !MailStore.sampleOnly)
     @ObservationIgnored private var refreshLoop: Task<Void, Never>?
     private var gmail: GmailAPI { GmailAPI(auth: auth) }
 
@@ -746,6 +748,13 @@ final class MailStore {
         open(list[min(max(index, 0), list.count - 1)])
     }
 
+    /// People to suggest for what you've typed in an address field (catching up on the conversations loaded since).
+    func suggestPeople(_ typed: String, excluding: Set<String>) -> [Person] {
+        people.learn(from: threads, me: myAddresses)
+        people.useContacts()
+        return people.suggestions(for: typed, excluding: excluding)
+    }
+
     /// Every address that's you (lower case).
     var myAddresses: Set<String> {
         Set((aliases.map(\.email) + [auth.email ?? ""]).filter { !$0.isEmpty }.map { $0.lowercased() })
@@ -967,6 +976,7 @@ final class MailStore {
     /// Sends the draft. With undo on (Settings), the window closes and "Sending… Undo" shows for a few seconds before
     /// Gmail is told; Undo brings the draft back. Returns an error to show in the window, or nil.
     func send(_ draft: Draft) async -> String? {
+        people.wroteTo(Self.people(draft.to) + Self.people(draft.cc) + Self.people(draft.bcc), me: myAddresses)
         guard isSignedIn else {
             // Sample mode: just add it.
             let to = draft.to.split(separator: ",").map { GmailAPI.person(String($0)) }.filter { !$0.email.isEmpty }
