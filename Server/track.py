@@ -3,9 +3,14 @@
 
   GET  /o/<id>.gif          the invisible image in a tracked email: logs an open
   GET  /c/<id>/<n>          a tracked link: logs a click, then sends the reader on to the link the app registered
-  POST /v1/messages         (app, with the key) registers a tracked email and its links
+  POST /v1/messages         (app, with the key) registers a tracked email, its links, and (to be told) its alerts
+  POST /v1/devices          (app, with the key) an iPhone's push address, for those alerts
   GET  /v1/events?since=t   (app, with the key) opens and clicks since t (seconds since 1970)
   GET  /v1/health
+
+Alerts: when an email you asked to be told about is first opened, or a link in it first clicked, every registered
+iPhone gets a push at once (through Apple's push service, with the team's key in APNS_KEY_FILE), even when locked and
+with Dew Mail closed. The wording comes from the app, so the server never needs to know more than that.
 
 Opens are graded, so the app can say how sure it is: Gmail fetches the image through Google's proxy only when someone
 opens the email (real open); Apple Mail's privacy protection pre-loads every image with a bare "Mozilla/5.0" (only
@@ -17,7 +22,7 @@ worked out from the User-Agent, which itself is never stored. Gmail and Apple Ma
 servers, so for those the device stays hidden ("gmail", "apple-private"); clicks come from the reader's own browser.
 """
 from __future__ import annotations
-import json, os, re, sqlite3, time, hmac, base64
+import json, os, re, sqlite3, time, hmac, base64, threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
@@ -28,8 +33,58 @@ DB.execute("CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, sent REAL,
 DB.execute("CREATE TABLE IF NOT EXISTS events (seq INTEGER PRIMARY KEY, id TEXT, kind TEXT, at REAL, detail TEXT)")
 if "device" not in [row[1] for row in DB.execute("PRAGMA table_info(events)")]:
     DB.execute("ALTER TABLE events ADD COLUMN device TEXT")
+if "alert" not in [row[1] for row in DB.execute("PRAGMA table_info(messages)")]:
+    DB.execute("ALTER TABLE messages ADD COLUMN alert TEXT")   # {"opened": "...", "clicked": "..."} if you're told
+DB.execute("CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, env TEXT, added REAL)")
+DB.execute("CREATE TABLE IF NOT EXISTS pushed (id TEXT, kind TEXT, PRIMARY KEY (id, kind))")
+LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+
+
+# Apple's push service: the team's key signs a short-lived token for each batch of pushes.
+APNS_KEY_FILE = os.environ.get("APNS_KEY_FILE", "")
+APNS_KEY_ID = os.environ.get("APNS_KEY_ID", "")
+APNS_TEAM_ID = os.environ.get("APNS_TEAM_ID", "")
+APNS_TOPIC = os.environ.get("APNS_TOPIC", "com.automate.dewmail")
+TOKEN = re.compile(r"^[0-9a-f]{64,200}$")
+_jwt = {"value": "", "made": 0.0}
+
+
+def apns_token() -> str:
+    import jwt                           # PyJWT (with cryptography for ES256)
+    if time.time() - _jwt["made"] > 40 * 60:   # Apple wants a fresh one at least hourly, and not more than every 20 min
+        with open(APNS_KEY_FILE) as f:
+            secret = f.read()
+        _jwt["value"] = jwt.encode({"iss": APNS_TEAM_ID, "iat": int(time.time())}, secret, algorithm="ES256",
+                                   headers={"kid": APNS_KEY_ID})
+        _jwt["made"] = time.time()
+    return _jwt["value"]
+
+
+def push(message: str, kind: str, body: str):
+    """Sends the alert to every registered iPhone; forgets ones Apple says are gone."""
+    if not (APNS_KEY_FILE and APNS_KEY_ID and APNS_TEAM_ID):
+        return
+    import httpx                         # HTTP/2, which Apple's push service requires
+    with LOCK:
+        devices = DB.execute("SELECT token, env FROM devices").fetchall()
+    payload = {"aps": {"alert": {"title": "Link clicked" if kind == "clicked" else "Email read", "body": body},
+                       "sound": "default", "thread-id": "tracking"}, "track": message}
+    try:
+        with httpx.Client(http2=True, timeout=10) as client:
+            for token, env in devices:
+                host = "api.sandbox.push.apple.com" if env == "sandbox" else "api.push.apple.com"
+                reply = client.post(f"https://{host}/3/device/{token}", json=payload, headers={
+                    "authorization": f"bearer {apns_token()}", "apns-topic": APNS_TOPIC, "apns-push-type": "alert",
+                    "apns-priority": "10", "apns-collapse-id": f"{message}.{kind}"})
+                if reply.status_code == 410 or (reply.status_code == 400 and "BadDeviceToken" in reply.text):
+                    with LOCK:
+                        DB.execute("DELETE FROM devices WHERE token = ?", (token,))
+                elif reply.status_code != 200:
+                    print("push", reply.status_code, reply.text[:200])
+    except Exception as error:           # never let a push problem get in the way of tracking
+        print("push failed:", error)
 
 
 def grade(agent: str, since_send: float) -> str | None:
@@ -83,22 +138,33 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(given, KEY)
 
     def event(self, message, kind, detail=""):
-        DB.execute("INSERT INTO events (id, kind, at, detail, device) VALUES (?, ?, ?, ?, ?)",
-                   (message, kind, time.time(), detail, device(self.headers.get("User-Agent", ""))))
+        with LOCK:
+            DB.execute("INSERT INTO events (id, kind, at, detail, device) VALUES (?, ?, ?, ?, ?)",
+                       (message, kind, time.time(), detail, device(self.headers.get("User-Agent", ""))))
+            if kind not in ("opened", "clicked"):
+                return
+            row = DB.execute("SELECT alert FROM messages WHERE id = ?", (message,)).fetchone()
+            alert = json.loads(row[0]) if row and row[0] else {}
+            # Told once per email: its first open and its first click.
+            first = alert.get(kind) and DB.execute("INSERT OR IGNORE INTO pushed (id, kind) VALUES (?, ?)", (message, kind)).rowcount == 1
+        if first:
+            threading.Thread(target=push, args=(message, kind, alert[kind]), daemon=True).start()
 
     def do_GET(self):
         url = urlparse(self.path)
         parts = url.path.strip("/").split("/")
         if parts[0] == "o" and len(parts) == 2 and parts[1].endswith(".gif"):
             message = parts[1][:-4]
-            row = DB.execute("SELECT sent FROM messages WHERE id = ?", (message,)).fetchone() if ID.match(message) else None
+            with LOCK:
+                row = DB.execute("SELECT sent FROM messages WHERE id = ?", (message,)).fetchone() if ID.match(message) else None
             if row:
                 kind = grade(self.headers.get("User-Agent", ""), time.time() - row[0])
                 if kind:
                     self.event(message, kind)
             return self.send(200, GIF, "image/gif")
         if parts[0] == "c" and len(parts) == 3 and ID.match(parts[1]) and parts[2].isdigit():
-            row = DB.execute("SELECT links FROM messages WHERE id = ?", (parts[1],)).fetchone()
+            with LOCK:
+                row = DB.execute("SELECT links FROM messages WHERE id = ?", (parts[1],)).fetchone()
             links = json.loads(row[0]) if row else []
             index = int(parts[2])
             if index < len(links):
@@ -111,24 +177,39 @@ class Handler(BaseHTTPRequestHandler):
             if not self.authorised():
                 return self.send(401, b'{"error":"key"}')
             since = float(parse_qs(url.query).get("since", ["0"])[0])
-            rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
+            with LOCK:
+                rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
             events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3], "device": r[4]} for r in rows]
             return self.send(200, json.dumps({"events": events, "now": time.time()}).encode())
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path != "/v1/messages":
+        if self.path not in ("/v1/messages", "/v1/devices"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
         try:
             body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200_000)))
+        except Exception:
+            return self.send(400, b'{"error":"bad request"}')
+        if self.path == "/v1/devices":
+            token, env = str(body.get("token", "")).lower(), body.get("env")
+            if not TOKEN.match(token) or env not in ("sandbox", "production"):
+                return self.send(400, b'{"error":"bad request"}')
+            with LOCK:
+                DB.execute("INSERT OR REPLACE INTO devices (token, env, added) VALUES (?, ?, ?)", (token, env, time.time()))
+            return self.send(200, b'{"ok":true}')
+        try:
             message, links = body["id"], body.get("links", [])
             if not ID.match(message) or not all(isinstance(l, str) and l.startswith(("http://", "https://")) for l in links):
                 raise ValueError
+            alert = body.get("alert") or {}
+            alert = {k: str(v)[:300] for k, v in alert.items() if k in ("opened", "clicked") and v} if isinstance(alert, dict) else {}
         except Exception:
             return self.send(400, b'{"error":"bad request"}')
-        DB.execute("INSERT OR REPLACE INTO messages (id, sent, links) VALUES (?, ?, ?)", (message, time.time(), json.dumps(links[:200])))
+        with LOCK:
+            DB.execute("INSERT OR REPLACE INTO messages (id, sent, links, alert) VALUES (?, ?, ?, ?)",
+                       (message, time.time(), json.dumps(links[:200]), json.dumps(alert) if alert else None))
         self.send(200, b'{"ok":true}')
 
 

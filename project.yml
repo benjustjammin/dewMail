@@ -133,6 +133,8 @@ targets:
       path: iOS/DewMail.entitlements
       properties:
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
+        # Alerts pushed by the tracking server (Xcode switches this to production for App Store builds).
+        aps-environment: development
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"

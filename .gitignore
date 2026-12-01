@@ -3,3 +3,6 @@ build/
 xcuserdata/
 .DS_Store
 .env
+# Push keys (Apple): never in git
+secrets/
+*.p8

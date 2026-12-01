@@ -1,4 +1,5 @@
-# Dew Mail read tracking, behind the server's Traefik (Let's Encrypt). Set TRACK_HOSTNAME and DEWMAIL_KEY in .env.
+# Dew Mail read tracking, behind the server's Traefik (Let's Encrypt). Set TRACK_HOSTNAME and DEWMAIL_KEY in .env, and
+# for iPhone alerts APNS_KEY_ID and APNS_TEAM_ID, with the team's push key at secrets/apns.p8 (readable by uid 10001).
 services:
   track:
     build: .
@@ -6,8 +7,11 @@ services:
     container_name: dewmail-track
     restart: unless-stopped
     env_file: .env
+    environment:
+      APNS_KEY_FILE: /secrets/apns.p8
     volumes:
       - data:/data
+      - ./secrets/apns.p8:/secrets/apns.p8:ro
     labels:
       - traefik.enable=true
       - traefik.http.routers.dewmail.rule=Host(`${TRACK_HOSTNAME}`)

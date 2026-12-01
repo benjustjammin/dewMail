@@ -77,7 +77,7 @@ final class MailStore {
             let info = note.userInfo as? [String: String] ?? [:]
             MainActor.assumeIsolated {
                 NotificationPresenter.waiting = nil
-                self?.openFromNotification(thread: info["thread"], message: info["message"])
+                self?.openFromNotification(thread: info["thread"], message: info["message"] ?? info["track"].flatMap { self?.tracker.messageID(forTrack: $0) })
             }
         }
         // The inbox as it was (kept on this device), so it shows at once; then only what changed is fetched.
@@ -88,7 +88,7 @@ final class MailStore {
             // Opened by tapping a notification, before Dew Mail was listening: show that email now.
             if let tapped = NotificationPresenter.waiting {
                 NotificationPresenter.waiting = nil
-                openFromNotification(thread: tapped["thread"], message: tapped["message"])
+                openFromNotification(thread: tapped["thread"], message: tapped["message"] ?? tapped["track"].flatMap { tracker.messageID(forTrack: $0) })
             }
         } else {
             threads = SampleMail.threads()
@@ -1059,7 +1059,8 @@ final class MailStore {
         if draft.track, !forDraft, trackID == nil {   // drafts get their tracking when they're sent
             guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
             trackID = GoogleAuth.randomString(16)
-            try await tracker.register(trackID!, links: links)
+            try await tracker.register(trackID!, links: links,
+                                       alert: draft.notify ? Tracker.alertText(subject: draft.subject, to: Self.names(draft.to)) : nil)
         }
         let quote = reply.map { thread in
             Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
@@ -1143,7 +1144,9 @@ final class MailStore {
         if !bcc.isEmpty { groups.append((name: bcc.count == 1 ? bcc[0].displayName : "Bcc (\(bcc.count))", emails: bcc.map(\.email))) }
         for group in groups {
             let trackID = GoogleAuth.randomString(16)
-            try await tracker.register(trackID, links: links)
+            let person = group.name.isEmpty ? group.emails.joined(separator: ", ") : group.name
+            try await tracker.register(trackID, links: links,
+                                       alert: draft.notify ? Tracker.alertText(subject: draft.subject, to: "", person: person) : nil)
             let raw = try await prepare(draft, fixedTrackID: trackID, messageID: messageID, includeBcc: false).raw
             copies.append((raw, group.emails))
             people.append(RecipientTracking(trackID: trackID, name: group.name, email: group.emails.joined(separator: ", ")))

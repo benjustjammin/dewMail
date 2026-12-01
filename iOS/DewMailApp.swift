@@ -39,12 +39,26 @@ struct DewMailApp: App {
     }
 }
 
-/// Listens for notification taps from the very start: iOS hands over the tap that opened Dew Mail only to a listener
-/// that's there before launching finishes.
+/// Listens for notification taps from the very start (iOS hands over the tap that opened Dew Mail only to a listener
+/// that's there before launching finishes), and registers for pushed alerts from the tracking server.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, willFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
         return true
+    }
+
+    /// Asks for this iPhone's push address (each launch: it can change), for alerts from the tracking server.
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if !MailStore.sampleOnly { application.registerForRemoteNotifications() }
+        return true
+    }
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        Task { await Tracker.registerDevice(token) }
+    }
+
+    func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        UserDefaults.standard.set(false, forKey: "pushRegistered")   // the app's own alerts carry on
     }
 }
 

@@ -14,6 +14,8 @@ final class Tracker {
         /// For the notification: what it was and who it went to (optional: records from before these were kept).
         var subject: String?
         var to: String?
+        /// The server pushes this one's alerts to the iPhone itself (sent with a version that gives it the wording).
+        var pushes: Bool?
     }
 
     private let cloud = NSUbiquitousKeyValueStore.default
@@ -158,11 +160,15 @@ final class Tracker {
     }
 
     /// Tells the server about a tracked email before it goes, so only its own links will redirect.
-    func register(_ trackID: String, links: [URL]) async throws {
+    /// `alert`: the wording for the iPhone's alerts (only when you asked to be told), which the server pushes the
+    /// moment the email is first opened or a link first clicked.
+    func register(_ trackID: String, links: [URL], alert: [String: String]? = nil) async throws {
         var request = URLRequest(url: URL(string: "https://\(host)/v1/messages")!)
         request.httpMethod = "POST"
         request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["id": trackID, "links": links.map(\.absoluteString)])
+        var body: [String: Any] = ["id": trackID, "links": links.map(\.absoluteString)]
+        if let alert { body["alert"] = alert }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (_, response) = try await URLSession.shared.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw TrackError.server }
     }
@@ -170,8 +176,45 @@ final class Tracker {
     func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil,
                   recipients: [RecipientTracking]? = nil) {
         records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify, recipients: recipients),
-                                    subject: subject.flatMap { $0.isEmpty ? nil : $0 }, to: to.flatMap { $0.isEmpty ? nil : $0 })
+                                    subject: subject.flatMap { $0.isEmpty ? nil : $0 }, to: to.flatMap { $0.isEmpty ? nil : $0 },
+                                    pushes: notify)
         save()
+    }
+
+    /// The alerts' wording (the same as the app's own): who opened what, when tracked per person.
+    static func alertText(subject: String, to: String, person: String? = nil) -> [String: String] {
+        let about = subject.isEmpty ? "your email" : "“\(subject)”"
+        if let person, !person.isEmpty {
+            return ["opened": "\(person) just opened \(about).", "clicked": "\(person) clicked a link in \(about)."]
+        }
+        let what = (subject.isEmpty ? "Your email" : "“\(subject)”") + (to.isEmpty ? "" : " to \(to)")
+        return ["opened": "\(what) was just opened.", "clicked": "\(what): someone clicked a link."]
+    }
+
+    /// The sent email a tracking ID belongs to (its own, or one person's copy).
+    func messageID(forTrack trackID: String) -> String? {
+        records.first { $0.value.trackID == trackID || ($0.value.tracking.recipients ?? []).contains { $0.trackID == trackID } }?.key
+    }
+
+    // MARK: Push (iPhone)
+
+    /// Gives the tracking server this iPhone's push address, so alerts arrive at once (locked, Dew Mail closed).
+    static func registerDevice(_ token: Data) async {
+        let cloud = NSUbiquitousKeyValueStore.default
+        let host = cloud.string(forKey: "trackHost") ?? "dewmail.srv1707662.hstgr.cloud"
+        guard let key = cloud.string(forKey: "trackKey"), !key.isEmpty,
+              let url = URL(string: "https://\(host)/v1/devices") else { return }
+        #if DEBUG
+        let env = "sandbox"       // run from Xcode
+        #else
+        let env = "production"
+        #endif
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["token": token.map { String(format: "%02x", $0) }.joined(), "env": env])
+        let ok = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode == 200
+        UserDefaults.standard.set(ok, forKey: "pushRegistered")
     }
 
     enum TrackError: LocalizedError {
@@ -265,6 +308,10 @@ final class Tracker {
     var subjects: [String: String] = [:]
 
     private func notify(_ record: Record, kind: TrackEvent.Kind, person: RecipientTracking? = nil) {
+        #if os(iOS)
+        // The server already pushed this one the moment it happened.
+        if record.pushes == true, UserDefaults.standard.bool(forKey: "pushRegistered") { return }
+        #endif
         let content = UNMutableNotificationContent()
         let subject = record.subject ?? records.first { $0.value.trackID == record.trackID }.flatMap { subjects[$0.key] }
         // “Quote for the rewire” to Sarah Mitchell was just opened. (Or "Your email to Sarah…" with no subject.)
@@ -326,6 +373,7 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
         var keys: [String: String] = [:]
         if let thread = info["thread"] as? String { keys["thread"] = thread }
         if let message = info["message"] as? String { keys["message"] = message }
+        if let track = info["track"] as? String { keys["track"] = track }   // pushed by the tracking server
         guard !keys.isEmpty else { return }
         let found = keys   // a constant, so it can go to the main thread safely
         await MainActor.run {
