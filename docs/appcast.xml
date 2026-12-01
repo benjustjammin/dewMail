@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (20)</title>
+      <sparkle:version>20</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Fixes a crash while writing an email when macOS suggested a word.</description>
+      <pubDate>Tue, 01 Dec 2026 20:15:43 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-20/DewMail.dmg" sparkle:edSignature="1NMqZYqya22fkp5KJHtk3m6EF1Bc2GP+V988lORwC22yiNmoSGL8IpKLe3qLg3hgjUKwD6uWNsOTY42tnBDMDw==" length="2847866" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (19)</title>
       <sparkle:version>19</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
