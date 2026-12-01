@@ -124,15 +124,109 @@ enum RichText {
 
     enum ListKind { case bullet, number }
     static let bullet = "• "
-    private static let numbered = try! NSRegularExpression(pattern: #"^\d{1,3}\. "#)
+    /// Sub-points are tabbed in, with their own bullet at each level (as in Gmail and Notes).
+    private static let bullets = ["•", "◦", "▪"]
+    static func bullet(depth: Int) -> String { bullets[depth % bullets.count] + " " }
+    private static let markerPattern = try! NSRegularExpression(pattern: #"^(\t*)(?:([•◦▪]) |(\d{1,3})\. )"#)
 
-    /// The list marker a line starts with, if any.
-    static func marker(of line: String) -> (kind: ListKind, length: Int)? {
-        if line.hasPrefix(bullet) { return (.bullet, (bullet as NSString).length) }
-        if let match = numbered.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) {
-            return (.number, match.range.length)
+    /// The list marker a line starts with, if any: its kind, length (tabs included), level and number.
+    static func marker(of line: String) -> (kind: ListKind, length: Int, depth: Int, number: Int)? {
+        guard let match = markerPattern.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }
+        let depth = match.range(at: 1).length
+        if match.range(at: 2).location != NSNotFound { return (.bullet, match.range.length, depth, 0) }
+        let number = Int((line as NSString).substring(with: match.range(at: 3))) ?? 1
+        return (.number, match.range.length, depth, number)
+    }
+
+    /// A marker for a line at this level: a bullet, or the number after the last one at its level above it.
+    static func markerText(_ kind: ListKind, depth: Int, in string: NSString, before location: Int) -> String {
+        let tabs = String(repeating: "\t", count: depth)
+        guard kind == .number else { return tabs + bullet(depth: depth) }
+        var number = 1
+        var position = location
+        while position > 0 {
+            let line = string.paragraphRange(for: NSRange(location: position - 1, length: 0))
+            guard let found = marker(of: string.substring(with: line)), found.depth >= depth else { break }
+            if found.depth == depth {
+                if found.kind == .number { number = found.number + 1 }
+                break
+            }
+            position = line.location
         }
-        return nil
+        return tabs + "\(number). "
+    }
+
+    /// Tab (deeper) or Shift-Tab (shallower) on the list items in the selection. Returns the new selection, or nil
+    /// if the selection isn't in a list.
+    static func indent(_ deeper: Bool, in storage: NSMutableAttributedString, selection: NSRange) -> NSRange? {
+        let string = storage.string as NSString
+        var paragraphs: [NSRange] = []
+        string.enumerateSubstrings(in: string.paragraphRange(for: selection), options: [.byParagraphs, .substringNotRequired]) { _, range, _, _ in
+            paragraphs.append(range)
+        }
+        if paragraphs.isEmpty { paragraphs = [string.paragraphRange(for: selection)] }
+        guard paragraphs.contains(where: { marker(of: string.substring(with: $0)) != nil }) else { return nil }
+        var shift = 0, cursorShift = 0
+        storage.beginEditing()
+        for original in paragraphs {
+            let range = NSRange(location: original.location + shift, length: original.length)
+            let current = storage.string as NSString
+            guard let found = marker(of: current.substring(with: range)) else { continue }
+            let depth = deeper ? min(found.depth + 1, 6) : max(found.depth - 1, 0)
+            guard depth != found.depth else { continue }
+            let text = markerText(found.kind, depth: depth, in: current, before: range.location)
+            storage.replaceCharacters(in: NSRange(location: range.location, length: found.length),
+                                      with: NSAttributedString(string: text, attributes: baseAttributes))
+            let change = (text as NSString).length - found.length
+            if original.location <= selection.location { cursorShift += change }
+            shift += change
+        }
+        storage.endEditing()
+        let after = NSRange(location: max(selection.location + cursorShift, 0), length: selection.length > 0 ? max(selection.length + shift - cursorShift, 0) : 0)
+        return renumber(storage, around: after)
+    }
+
+    /// Numbers the list around a place 1, 2, 3… at each level, as the email will show them. Returns `selection`
+    /// moved for any change in the numbers' length before it.
+    @discardableResult
+    static func renumber(_ storage: NSMutableAttributedString, around selection: NSRange) -> NSRange {
+        let string = storage.string as NSString
+        guard string.length > 0 else { return selection }
+        // The run of list lines around the place.
+        var start = string.paragraphRange(for: NSRange(location: min(selection.location, string.length), length: 0)).location
+        while start > 0 {
+            let previous = string.paragraphRange(for: NSRange(location: start - 1, length: 0))
+            guard marker(of: string.substring(with: previous)) != nil else { break }
+            start = previous.location
+        }
+        var counts: [Int] = []
+        var position = start
+        var moved = selection
+        storage.beginEditing()
+        while position < storage.length {
+            let current = storage.string as NSString
+            let line = current.paragraphRange(for: NSRange(location: position, length: 0))
+            guard let found = marker(of: current.substring(with: line)) else { break }
+            counts = Array(counts.prefix(found.depth + 1))
+            while counts.count < found.depth + 1 { counts.append(0) }
+            var length = line.length
+            if found.kind == .number {
+                counts[found.depth] += 1
+                if found.number != counts[found.depth] {
+                    let text = String(repeating: "\t", count: found.depth) + "\(counts[found.depth]). "
+                    storage.replaceCharacters(in: NSRange(location: line.location, length: found.length),
+                                              with: NSAttributedString(string: text, attributes: baseAttributes))
+                    let change = (text as NSString).length - found.length
+                    if line.location < moved.location { moved.location += change }
+                    length += change
+                }
+            } else {
+                counts[found.depth] = 0
+            }
+            position = line.location + length
+        }
+        storage.endEditing()
+        return moved
     }
 
     /// Makes the selected lines a list, or plain lines again if they already are that kind of list.
@@ -155,7 +249,8 @@ enum RichText {
                 shift -= existing.length
             }
             if !removing {
-                let text = kind == .bullet ? bullet : "\(index + 1). "
+                let depth = existing?.depth ?? 0
+                let text = String(repeating: "\t", count: depth) + (kind == .bullet ? bullet(depth: depth) : "\(index + 1). ")
                 storage.insert(NSAttributedString(string: text, attributes: baseAttributes), at: range.location)   // markers stay plain
                 shift += (text as NSString).length
             }
@@ -172,12 +267,16 @@ enum RichText {
         let line = text.substring(with: text.paragraphRange(for: NSRange(location: location, length: 0)))
             .trimmingCharacters(in: .newlines)
         guard let current = marker(of: line) else { return nil }
-        if (line as NSString).length <= current.length { return (current.length, "") }   // empty item: end the list
+        let tabs = String(repeating: "\t", count: current.depth)
+        if (line as NSString).length <= current.length {
+            // An empty item: a sub-point steps back out a level; at the top, the list ends.
+            guard current.depth > 0 else { return (current.length, "") }
+            let start = text.paragraphRange(for: NSRange(location: location, length: 0)).location
+            return (current.length, markerText(current.kind, depth: current.depth - 1, in: text, before: start))
+        }
         switch current.kind {
-        case .bullet: return (0, "\n" + bullet)
-        case .number:
-            let number = Int(line.prefix { $0.isNumber }) ?? 0
-            return (0, "\n\(number + 1). ")
+        case .bullet: return (0, "\n" + tabs + bullet(depth: current.depth))
+        case .number: return (0, "\n" + tabs + "\(current.number + 1). ")
         }
     }
 
@@ -213,21 +312,28 @@ enum RichText {
     static func html(_ text: NSAttributedString, link: @escaping (URL) -> String = { $0.absoluteString }) -> String {
         let string = text.string as NSString
         var out = ""
-        var openList: ListKind?
-        func closeList() {
-            if let list = openList { out += list == .bullet ? "</ul>" : "</ol>" }
-            openList = nil
+        // Open lists, outermost first; a sub-list goes inside the item above it, which stays open until it's done.
+        var open: [ListKind] = []
+        func closeOne() {
+            out += "</li>" + (open.removeLast() == .bullet ? "</ul>" : "</ol>")
+        }
+        func closeList() { while !open.isEmpty { closeOne() } }
+        func openOne(_ kind: ListKind) {
+            let depth = open.count
+            let style = kind == .bullet ? ["disc", "circle", "square"][depth % 3] : "decimal"   // numbers as in the editor
+            out += (kind == .bullet ? "<ul" : "<ol") + " style=\"margin:\(depth == 0 ? 4 : 0)px 0;padding-left:22px;list-style-type:\(style)\">"
+            open.append(kind)
         }
         string.enumerateSubstrings(in: NSRange(location: 0, length: string.length), options: .byParagraphs) { line, range, _, _ in
             let line = line ?? ""
             if let marker = marker(of: line) {
-                if openList != marker.kind {
-                    closeList()
-                    out += marker.kind == .bullet ? "<ul style=\"margin:4px 0;padding-left:22px\">" : "<ol style=\"margin:4px 0;padding-left:22px\">"
-                    openList = marker.kind
+                while open.count > marker.depth + 1 { closeOne() }
+                if open.count == marker.depth + 1 {
+                    if open.last == marker.kind { out += "</li>" } else { closeOne() }
                 }
+                while open.count < marker.depth + 1 { openOne(marker.kind) }
                 let content = NSRange(location: range.location + marker.length, length: range.length - marker.length)
-                out += "<li>" + inline(text.attributedSubstring(from: content), link: link) + "</li>"
+                out += "<li>" + inline(text.attributedSubstring(from: content), link: link)
             } else {
                 closeList()
                 out += range.length == 0 ? "<div><br></div>" : "<div>" + inline(text.attributedSubstring(from: range), link: link) + "</div>"
@@ -323,7 +429,8 @@ enum RichText {
                     lists.append(list)
                     let saved = (bold, italic, underline)
                     (bold, italic, underline) = (0, 0, 0)
-                    append(list.kind == .bullet ? bullet : "\(list.count). ")
+                    let depth = lists.count - 1
+                    append(String(repeating: "\t", count: depth) + (list.kind == .bullet ? bullet(depth: depth) : "\(list.count). "))
                     (bold, italic, underline) = saved
                 }
             case ("li", true): if !atLineStart() { append("\n") }

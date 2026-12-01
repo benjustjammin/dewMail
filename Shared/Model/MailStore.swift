@@ -520,6 +520,7 @@ final class MailStore {
 
     private func fullLoad() async throws {
         let marker = try await gmail.historyID()   // taken first, so nothing that happens meanwhile is missed
+        if let found = try? await gmail.labels() { labels = found }
         // Refreshed in place (what's on screen stays until it's replaced), then anything no longer listed goes.
         loadedMailboxes = []
         var listed = Set<String>()
@@ -796,6 +797,41 @@ final class MailStore {
             store.update(id) { $0.labels.insert("SPAM"); $0.labels.remove("INBOX"); $0.isArchived = true }
             store.remote { try await $0.modify(id, add: ["SPAM"], remove: ["INBOX"]) }
         }
+    }
+
+    // MARK: Labels
+
+    /// Your Gmail labels, A to Z.
+    var labels: [GmailLabel] = MailStore.sampleOnly ? [GmailLabel(id: "Label_1", name: "Clients"), GmailLabel(id: "Label_2", name: "Invoices"),
+                                                       GmailLabel(id: "Label_3", name: "Suppliers/Electrical")] : []
+
+    /// The label being looked at (its emails are a search for it).
+    var shownLabel: GmailLabel? { labels.first { searchText.trimmingCharacters(in: .whitespaces) == $0.query } }
+
+    /// Shows a label's emails.
+    func show(_ label: GmailLabel) {
+        if mailbox == .drafts { mailbox = .inbox }
+        selectedID = nil
+        clearPicked()
+        searchText = label.query
+        #if os(iOS)
+        showsSearch = true
+        #endif
+    }
+
+    /// Whether every one of these conversations has the label.
+    func allHave(_ label: GmailLabel, _ ids: [MailThread.ID]) -> Bool {
+        !ids.isEmpty && ids.allSatisfy { id in threads.first { $0.id == id }?.labels.contains(label.id) ?? false }
+    }
+
+    /// Adds the label to these conversations, or takes it off if they all have it.
+    func toggle(_ label: GmailLabel, on ids: [MailThread.ID]) {
+        let removing = allHave(label, ids)
+        for id in ids {
+            update(id) { if removing { $0.labels.remove(label.id) } else { $0.labels.insert(label.id) } }
+            remote { removing ? try await $0.modify(id, remove: [label.id]) : try await $0.modify(id, add: [label.id]) }
+        }
+        status = "\(removing ? "Removed" : "Added") \(label.name)"
     }
 
     // MARK: Picking several

@@ -78,6 +78,34 @@ final class RichTextController {
         }
     }
 
+    /// Keeps the numbers in order after a new item goes in the middle of a numbered list.
+    private func renumberList() {
+        guard let storage else { return }
+        let before = selection
+        let range = (storage.string as NSString).paragraphRange(for: before)
+        guard RichText.marker(of: (storage.string as NSString).substring(with: range)) != nil else { return }
+        var after = before
+        let probe = storage.mutableCopy() as! NSMutableAttributedString
+        RichText.renumber(probe, around: before)
+        guard !probe.isEqual(to: storage) else { return }   // already in order: nothing to change (or undo)
+        edit(NSRange(location: 0, length: storage.length)) { after = RichText.renumber($0, around: before) }
+        selection = after
+    }
+
+    /// Tab and Shift-Tab in a list: a sub-point, or back out a level. Returns false outside a list (an ordinary tab).
+    @discardableResult
+    func indent(_ deeper: Bool) -> Bool {
+        guard let storage else { return false }
+        let range = (storage.string as NSString).paragraphRange(for: selection)
+        var after: NSRange?
+        let before = selection
+        guard RichText.marker(of: (storage.string as NSString).substring(with: range)) != nil else { return false }
+        edit(range) { after = RichText.indent(deeper, in: $0, selection: before) }
+        if let after { selection = after }
+        refresh()
+        return after != nil
+    }
+
     func toggleList(_ kind: RichText.ListKind) {
         guard let storage else { return }
         let range = (storage.string as NSString).paragraphRange(for: selection)
@@ -156,7 +184,7 @@ final class RichTextController {
         let start = string.paragraphRange(for: NSRange(location: range.location, length: 0)).location
         guard range.location - start == 1, ["-", "*"].contains(string.substring(with: NSRange(location: start, length: 1))) else { return false }
         let dash = NSRange(location: start, length: 1)
-        edit(dash) { $0.replaceCharacters(in: dash, with: NSAttributedString(string: RichText.bullet, attributes: RichText.baseAttributes)) }
+        edit(dash) { $0.replaceCharacters(in: dash, with: NSAttributedString(string: RichText.bullet, attributes: RichText.baseAttributes)) }   // top level
         selection = NSRange(location: start + (RichText.bullet as NSString).length, length: 0)
         return true
     }
@@ -169,11 +197,13 @@ final class RichTextController {
         let replace = NSRange(location: range.location - step.remove, length: step.remove)
         #if os(macOS)
         view.insertText(step.insert, replacementRange: replace)
+        renumberList()
         #else
         var attributes = view.typingAttributes
         attributes.removeValue(forKey: .link)
         storage.replaceCharacters(in: replace, with: NSAttributedString(string: step.insert, attributes: attributes))
         view.selectedRange = NSRange(location: replace.location + (step.insert as NSString).length, length: 0)
+        renumberList()
         changed()
         #endif
         refresh()
@@ -193,6 +223,11 @@ struct FormatBar: View {
             Divider().frame(height: 14).padding(.horizontal, 4)
             button("list.bullet", "Bulleted list (⇧⌘8)", on: controller.list == .bullet) { controller.toggleList(.bullet) }
             button("list.number", "Numbered list (⇧⌘7)", on: controller.list == .number) { controller.toggleList(.number) }
+            if controller.list != nil {
+                // In a list: sub-points (Tab and Shift-Tab do the same on a keyboard).
+                button("decrease.indent", "Back out a level (⇧Tab)", on: false) { controller.indent(false) }
+                button("increase.indent", "Sub-point (Tab)", on: false) { controller.indent(true) }
+            }
             Divider().frame(height: 14).padding(.horizontal, 4)
             button("link", "Add link (⌘K)", on: false) { controller.requestLink() }
             button("eraser", "Clear formatting (⌘\\)", on: false) { controller.clear() }
@@ -327,8 +362,12 @@ struct MailTextEditor: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-            return MainActor.assumeIsolated { controller.handleNewline() }
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)): return MainActor.assumeIsolated { controller.handleNewline() }
+            case #selector(NSResponder.insertTab(_:)): return MainActor.assumeIsolated { controller.indent(true) }
+            case #selector(NSResponder.insertBacktab(_:)): return MainActor.assumeIsolated { controller.indent(false) }
+            default: return false
+            }
         }
     }
 }
@@ -423,6 +462,7 @@ struct MailTextEditor: UIViewRepresentable {
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             if text == " " { return !MainActor.assumeIsolated { controller.autoBullet(range: range, replacement: text) } }
+            if text == "\t" { return !MainActor.assumeIsolated { controller.indent(true) } }   // a keyboard's Tab in a list
             guard text == "\n" else { return true }
             return !MainActor.assumeIsolated { controller.handleNewline() }
         }
@@ -442,6 +482,7 @@ final class MailUITextView: UITextView {
             UIKeyCommand(title: "Add Link", action: #selector(addLink), input: "k", modifierFlags: .command),
             UIKeyCommand(title: "Bulleted List", action: #selector(bullets), input: "8", modifierFlags: [.command, .shift]),
             UIKeyCommand(title: "Numbered List", action: #selector(numbers), input: "7", modifierFlags: [.command, .shift]),
+            UIKeyCommand(title: "Outdent", action: #selector(outdent), input: "\t", modifierFlags: .shift),
             UIKeyCommand(title: "Clear Formatting", action: #selector(clearFormatting), input: "\\", modifierFlags: .command),
         ]
     }
@@ -449,6 +490,7 @@ final class MailUITextView: UITextView {
     @objc private func addLink() { controller?.requestLink() }
     @objc private func bullets() { controller?.toggleList(.bullet) }
     @objc private func numbers() { controller?.toggleList(.number) }
+    @objc private func outdent() { controller?.indent(false) }
     @objc private func clearFormatting() { controller?.clear() }
 
     /// Bold, italic and underline from the keyboard or menu also update the bar.

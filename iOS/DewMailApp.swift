@@ -181,6 +181,10 @@ private struct NarrowMail: View {
                     .buttonStyle(.plain)
                     .modifier(GlassCapsule())
                     .accessibilityLabel("Search")
+                    if !store.labels.isEmpty {
+                        LabelsMenu { Image(systemName: store.shownLabel == nil ? "tag" : "tag.fill").font(.dm(size: 17, weight: .medium)).frame(width: 40, height: 40) }
+                            .modifier(GlassCapsule())
+                    }
                     Button { store.showsSettings = true } label: {
                         Image(systemName: "gearshape").font(.dm(size: 17, weight: .medium)).frame(width: 40, height: 40)
                     }
@@ -344,6 +348,9 @@ private struct DuoColumn: View {
                 capsule {
                     control("Compose", "square.and.pencil") { store.compose() }
                     control("Search", "magnifyingglass") { withAnimation(.snappy(duration: 0.2)) { store.showsSearch.toggle() } }
+                    if !store.labels.isEmpty {
+                        LabelsMenu { Image(systemName: store.shownLabel == nil ? "tag" : "tag.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    }
                     control("Refresh", "arrow.clockwise") { Task { await store.refresh() } }
                     control("Settings", "gearshape") { store.showsSettings = true }
                 }

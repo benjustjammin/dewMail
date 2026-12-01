@@ -212,6 +212,7 @@ struct MailCommands: Commands {
                 }
                 .keyboardShortcut("u", modifiers: [])
                 Button("Report Spam") { store.reportSpam(store.actionIDs) }
+                Button("Mark All as Read") { store.markAllRead() }
                 Button(store.actionTarget.map { store.deleteLabel($0) } ?? "Delete") { store.delete(store.actionIDs) }.keyboardShortcut(.delete, modifiers: [])
             }
             .disabled(store.draft != nil || store.searchFocused)   // writing or searching: letters are for typing

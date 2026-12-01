@@ -223,6 +223,16 @@ struct GmailAPI {
         }
     }
 
+    /// Your labels (the ones you made), by name.
+    func labels() async throws -> [GmailLabel] {
+        let list = try await get("labels", [:])["labels"] as? [[String: Any]] ?? []
+        return list.compactMap { item -> GmailLabel? in
+            guard item["type"] as? String == "user", let id = item["id"] as? String, let name = item["name"] as? String else { return nil }
+            return GmailLabel(id: id, name: name)
+        }
+        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
     /// Where Gmail's change history is now (a cheap marker to ask "what changed since?" from).
     func historyID() async throws -> String {
         try await get("profile", [:])["historyId"] as? String ?? ""

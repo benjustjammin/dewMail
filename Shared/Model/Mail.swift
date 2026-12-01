@@ -283,3 +283,11 @@ enum Mailbox: String, CaseIterable, Identifiable {
         }
     }
 }
+
+/// One of your Gmail labels (the ones you made, not Gmail's own).
+struct GmailLabel: Identifiable, Hashable, Codable {
+    let id: String
+    var name: String
+    /// Gmail's search for it: spaces and slashes (nested labels) become dashes.
+    var query: String { "label:" + name.lowercased().replacingOccurrences(of: " ", with: "-").replacingOccurrences(of: "/", with: "-") }
+}

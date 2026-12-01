@@ -116,7 +116,7 @@ struct InboxView: View {
             // iPhone: the title level with the button beside it (settings); the summary and sync on a line beneath.
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center) {
-                    Text(store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.4)
+                    Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.4)
                     Spacer(minLength: 8)
                     titleAccessory
                 }
@@ -138,7 +138,7 @@ struct InboxView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.5)
+                        Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 8) {
                             Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             if !store.isSignedIn, !MailStore.cleanShots {
@@ -164,7 +164,7 @@ struct InboxView: View {
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { headerWidth = ($0 / 10).rounded() * 10 }
             #else
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(store.mailbox.title).font(.dm(size: 22, weight: .semibold)).tracking(-0.3)
+                Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
                     Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     if !store.isSignedIn, !MailStore.cleanShots {
@@ -422,6 +422,7 @@ struct InboxRow: View {
                 Button("Mark as Unread", systemImage: "envelope.badge") { store.markUnread(thread.id) }
                 Button("Forward", systemImage: "arrowshape.turn.up.right") { store.forward(thread) }
                 Button(store.archiveLabel(thread).title, systemImage: store.archiveLabel(thread).symbol) { store.archive(thread.id) }
+                if !store.labels.isEmpty { LabelPicker(ids: [thread.id]) }
                 if !thread.isSpam, !thread.isInBin {
                     Button("Report Spam", systemImage: "exclamationmark.octagon") { store.reportSpam([thread.id]) }
                 }
@@ -849,7 +850,9 @@ struct TitleActions: View {
                 .rotationEffect(.degrees(store.isLoading ? 360 : 0))
                 .animation(store.isLoading ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: store.isLoading)
             Divider().frame(height: 16).padding(.horizontal, 3)
-            button("checkmark.circle", "Mark all as read") { store.markAllRead() }
+            LabelsMenu { Image(systemName: store.shownLabel == nil ? "tag" : "tag.fill").font(.dm(size: 14, weight: .medium))
+                    .foregroundStyle(store.shownLabel == nil ? Color.secondary : Theme.opened).frame(width: 34, height: 34).contentShape(Rectangle()) }
+                .help("Labels")
             button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
                 store.show(.drafts)
             }
@@ -1072,6 +1075,11 @@ struct PickedBar: View {
             button(filing.0, filing.1) { store.archive(ids) }
             button(anyUnread ? "Read" : "Unread", anyUnread ? "envelope.open" : "envelope.badge") { store.toggleRead(ids) }
             button("Star", "star") { store.toggleStar(ids) }
+            if !store.labels.isEmpty {
+                Menu { LabelPicker(ids: ids, inline: true) } label: { Image(systemName: "tag").frame(width: 36, height: 32).contentShape(Rectangle()) }
+                    .menuStyle(.button).menuIndicator(.hidden).fixedSize()
+                    .help("Label").accessibilityLabel("Label")
+            }
             if store.mailbox != .spam, store.mailbox != .trash {
                 button("Spam", "exclamationmark.octagon") { store.reportSpam(ids) }
             }
@@ -1093,5 +1101,50 @@ struct PickedBar: View {
         .foregroundStyle(tint ?? .primary)
         .help(title)
         .accessibilityLabel(title)
+    }
+}
+
+/// Your labels: pick one to see its emails (pick it again, or clear the search, to go back).
+struct LabelsMenu<Face: View>: View {
+    @Environment(MailStore.self) private var store
+    @ViewBuilder let face: () -> Face
+
+    var body: some View {
+        Menu {
+            if store.labels.isEmpty {
+                Text("No labels yet (make them in Gmail)")
+            }
+            ForEach(store.labels) { label in
+                let showing = store.shownLabel == label
+                Button { if showing { store.searchText = "" } else { store.show(label) } } label: {
+                    Label(label.name, systemImage: showing ? "checkmark" : "tag")
+                }
+            }
+        } label: { face() }
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Labels")
+    }
+}
+
+/// Labels to add to (or take off) emails: ticked where they all have it.
+struct LabelPicker: View {
+    @Environment(MailStore.self) private var store
+    let ids: [MailThread.ID]
+    /// Already inside a menu of its own (no "Label" submenu).
+    var inline = false
+
+    var body: some View {
+        if inline { choices } else { Menu("Label", systemImage: "tag") { choices } }
+    }
+
+    @ViewBuilder private var choices: some View {
+        ForEach(store.labels) { label in
+            Button { store.toggle(label, on: ids) } label: {
+                Label(label.name, systemImage: store.allHave(label, ids) ? "checkmark" : "tag")
+            }
+        }
     }
 }
