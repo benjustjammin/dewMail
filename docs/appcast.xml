@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (23)</title>
+      <sparkle:version>23</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>No more duplicate drafts, and scheduling or sending a reply clears its old drafts. ⇧⌘↩ opens Send Later. Address suggestions float under the field.</description>
+      <pubDate>Tue, 01 Dec 2026 21:01:36 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-23/DewMail.dmg" sparkle:edSignature="RtAHeDZJNKfYnFNoZls+EhZ19XagBFI5zy1bizHstD3F3umR3A/6STA19NfAQtnYCAjwR+9Yxf0QRxORbwdSBQ==" length="2866680" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (22)</title>
       <sparkle:version>22</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
