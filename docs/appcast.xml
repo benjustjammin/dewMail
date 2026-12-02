@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (24)</title>
+      <sparkle:version>24</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Opening Dew Mail on the iPhone no longer shows a &quot;couldn&#x27;t connect&quot; alert: it quietly retries and checks for mail as soon as it comes to the front. The Mac does the same after waking.</description>
+      <pubDate>Wed, 02 Dec 2026 22:05:43 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-24/DewMail.dmg" sparkle:edSignature="FoFLSle8wCDZQlwGg4eswVO4yKB5wwOtLym6Khv+18JhY0VPwq2WzmdQCdODdazT14mrOc8Hp/YVZ0lTkHaQDg==" length="2868418" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (23)</title>
       <sparkle:version>23</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
