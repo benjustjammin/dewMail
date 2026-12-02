@@ -15,7 +15,7 @@ struct DewMailApp: App {
                 .modifier(HandoffModifier(store: store))
         }
         .onChange(of: phase) {
-            if phase == .active { store.lookedAtInbox() }
+            if phase == .active { store.lookedAtInbox(); store.cameForward() }
             guard phase == .background else { return }
             Self.scheduleRefresh()
             // A send or delete still in its undo time goes now (iOS gives a little time to finish).

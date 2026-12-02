@@ -442,7 +442,8 @@ final class MailStore {
         refreshLoop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
-                try? await Task.sleep(for: .seconds(60))   // only asks Gmail what changed, so this stays light
+                // Only asks Gmail what changed, so this stays light; sooner after a dropped connection.
+                try? await Task.sleep(for: .seconds(self?.retrySoon == true ? 5 : 60))
             }
         }
         // Opens and clicks come from our own server, so check it more often than Gmail.
@@ -490,6 +491,7 @@ final class MailStore {
             lastSynced = .now
             error = nil
             status = nil
+            retrySoon = false
             announceNewMail()
             tidyNotifications()
             updateBadge()
@@ -503,9 +505,30 @@ final class MailStore {
         } catch GmailAPI.GmailError.busy {
             backoffUntil = Date().addingTimeInterval(60)   // Gmail's limits are per minute
             status = "Gmail asked to slow down; retrying in a minute"
+        } catch where Self.isConnectionProblem(error) {
+            // Usually just coming back from the background before the network has woken: a quiet note and a quick
+            // retry, not an alert.
+            retrySoon = true
+            status = "Couldn't connect; trying again shortly"
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// The last refresh couldn't reach the network, so the refresh loop tries again in a few seconds.
+    @ObservationIgnored private var retrySoon = false
+
+    /// No connection, or one that dropped (the usual thing just after the app comes back to the front).
+    static func isConnectionProblem(_ error: Error) -> Bool {
+        guard let error = error as? URLError else { return false }
+        return [.notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
+                .dnsLookupFailed, .timedOut, .dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed,
+                .cancelled].contains(error.code)
+    }
+
+    /// Back to the front: catch up straight away rather than waiting for the loop.
+    func cameForward() {
+        Task { await refresh() }
     }
 
     /// Gmail's change marker from the last refresh (persisted, so a relaunch only fetches what's new).
