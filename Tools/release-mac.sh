@@ -28,7 +28,7 @@ fi
 
 xcodegen generate >/dev/null
 # Xcode's archive cache sometimes goes bad between releases ("accessing build database … disk I/O error"); start clean.
-rm -rf ~/Library/Developer/Xcode/DerivedData/DewMail-*/Build/Intermediates.noindex/ArchiveIntermediates
+rm -rf ~/Library/Developer/Xcode/DerivedData/DewMail-*/Build/Intermediates.noindex/ArchiveIntermediates(N)   # (N): fine if there's none
 xcodebuild archive -project DewMail.xcodeproj -scheme DewMail-macOS -configuration Release \
   -archivePath $WORK/DewMail.xcarchive -allowProvisioningUpdates -quiet
 APP="$WORK/DewMail.xcarchive/Products/Applications/Dew Mail.app"
