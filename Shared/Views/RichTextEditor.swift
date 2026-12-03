@@ -314,6 +314,7 @@ struct MailTextEditor: NSViewRepresentable {
         view.isAutomaticDashSubstitutionEnabled = true
         view.isAutomaticLinkDetectionEnabled = false
         view.isAutomaticTextCompletionEnabled = true
+        view.textStorage?.delegate = context.coordinator   // lists hang (wrapped lines under the words)
         view.textStorage?.setAttributedString(text)
         scroll.documentView = view
         controller.view = view
@@ -333,7 +334,7 @@ struct MailTextEditor: NSViewRepresentable {
         if text.length == 0 { view.typingAttributes = RichText.baseAttributes }
     }
 
-    final class Coordinator: NSObject, NSTextViewDelegate {
+    final class Coordinator: NSObject, NSTextViewDelegate, NSTextStorageDelegate {
         var text: Binding<NSAttributedString>
         let controller: RichTextController
         /// The text last sent up from the view (so it isn't sent back down).
@@ -344,6 +345,11 @@ struct MailTextEditor: NSViewRepresentable {
             let copy = view.attributedString().copy() as! NSAttributedString
             pushed = copy
             text.wrappedValue = copy
+        }
+
+        func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorageEditActions, range: NSRange, changeInLength: Int) {
+            guard mask.contains(.editedCharacters) else { return }
+            RichText.styleLists(in: storage, around: range)
         }
 
         func textDidChange(_ notification: Notification) {
@@ -423,6 +429,7 @@ struct MailTextEditor: UIViewRepresentable {
         view.spellCheckingType = .yes
         view.autocapitalizationType = .sentences
         view.typingAttributes = RichText.baseAttributes
+        view.textStorage.delegate = context.coordinator   // lists hang (wrapped lines under the words)
         view.attributedText = text
         controller.view = view
         controller.changed = { [weak view] in if let view { context.coordinator.push(view) } }
@@ -438,7 +445,7 @@ struct MailTextEditor: UIViewRepresentable {
         if text.length == 0 { view.typingAttributes = RichText.baseAttributes }
     }
 
-    final class Coordinator: NSObject, UITextViewDelegate {
+    final class Coordinator: NSObject, UITextViewDelegate, NSTextStorageDelegate {
         var text: Binding<NSAttributedString>
         let controller: RichTextController
         /// The text last sent up from the view (so it isn't sent back down).
@@ -449,6 +456,11 @@ struct MailTextEditor: UIViewRepresentable {
             let copy = view.attributedText.copy() as! NSAttributedString
             pushed = copy
             text.wrappedValue = copy
+        }
+
+        func textStorage(_ storage: NSTextStorage, didProcessEditing mask: NSTextStorage.EditActions, range: NSRange, changeInLength: Int) {
+            guard mask.contains(.editedCharacters) else { return }
+            RichText.styleLists(in: storage, around: range)
         }
 
         func textViewDidChange(_ textView: UITextView) {

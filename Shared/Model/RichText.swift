@@ -129,6 +129,38 @@ enum RichText {
     static func bullet(depth: Int) -> String { bullets[depth % bullets.count] + " " }
     private static let markerPattern = try! NSRegularExpression(pattern: #"^(\t*)(?:([•◦▪]) |(\d{1,3})\. )"#)
 
+    /// Lines in a list hang: wrapped lines line up with the words after the bullet or number, not under it, and each
+    /// level is a step further in. Applied to the paragraphs an edit touched (the text view's storage calls this).
+    static func styleLists(in storage: NSTextStorage, around edited: NSRange) {
+        let string = storage.string as NSString
+        guard string.length > 0 else { return }
+        let start = min(edited.location, string.length - 1)
+        let span = string.paragraphRange(for: NSRange(location: start, length: min(edited.length, string.length - start)))
+        string.enumerateSubstrings(in: span, options: [.byParagraphs, .substringNotRequired]) { _, line, enclosing, _ in
+            guard enclosing.length > 0 else { return }
+            let current = storage.attribute(.paragraphStyle, at: enclosing.location, effectiveRange: nil) as? NSParagraphStyle
+            let wanted = listStyle(for: string.substring(with: line),
+                                   font: storage.attribute(.font, at: enclosing.location, effectiveRange: nil) as? PlatformFont ?? baseFont,
+                                   base: current)
+            if current != wanted { storage.addAttribute(.paragraphStyle, value: wanted, range: enclosing) }
+        }
+    }
+
+    /// A paragraph's style: hanging, with tab stops a step apart, in a list; plain otherwise (its line spacing kept).
+    private static func listStyle(for line: String, font: PlatformFont, base: NSParagraphStyle?) -> NSParagraphStyle {
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = base?.lineSpacing ?? 3
+        guard let found = marker(of: line) else { return style }
+        let step = (font.pointSize * 1.6).rounded()
+        let words = (line as NSString).substring(with: NSRange(location: found.depth, length: found.length - found.depth))
+        let markerWidth = NSAttributedString(string: words, attributes: [.font: font]).size().width
+        style.defaultTabInterval = step
+        style.tabStops = (0..<max(found.depth, 1)).map { NSTextTab(textAlignment: .left, location: CGFloat($0 + 1) * step) }
+        style.firstLineHeadIndent = 0                                 // the tabs take it to its level
+        style.headIndent = CGFloat(found.depth) * step + markerWidth.rounded(.up)
+        return style
+    }
+
     /// The list marker a line starts with, if any: its kind, length (tabs included), level and number.
     static func marker(of line: String) -> (kind: ListKind, length: Int, depth: Int, number: Int)? {
         guard let match = markerPattern.firstMatch(in: line, range: NSRange(location: 0, length: (line as NSString).length)) else { return nil }

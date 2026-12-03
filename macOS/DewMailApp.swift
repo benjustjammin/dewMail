@@ -26,6 +26,13 @@ struct DewMailApp: App {
             }
         }
 
+        // Writing an email (or a reply popped out of the conversation): its own window, sized as you like, with the
+        // inbox still usable beside it.
+        Window("New Email", id: "compose") { ComposeWindow().environment(store) }
+            .defaultSize(width: 680, height: 600)
+            .windowToolbarStyle(.unifiedCompact)
+            .restorationBehavior(.disabled)   // never reopened empty at launch
+
         // A conversation popped out of the pane into its own window.
         WindowGroup("Conversation", id: "conversation", for: String.self) { $id in
             if let id { ConversationWindow(id: id).environment(store) }
@@ -43,6 +50,7 @@ struct MailWindow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openSettings) private var openSettings
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
     @FocusState private var searchFocused: Bool
     @State private var showingShortcuts = false
 
@@ -106,7 +114,9 @@ struct MailWindow: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.lookedAtInbox() }
         .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 18) }
         .animation(.snappy(duration: 0.2), value: store.pending.count)
-        .sheet(isPresented: $store.isComposing) { ComposeView() }
+        .onChange(of: store.isComposing, initial: true) {
+            if store.isComposing { openWindow(id: "compose") } else { dismissWindow(id: "compose") }
+        }
         .alert("Couldn't reach Gmail", isPresented: Binding(get: { store.error != nil && !store.isLoading }, set: { if !$0 { store.error = nil } })) {
             Button("OK") { store.error = nil }
         } message: { Text(store.error ?? "") }
@@ -261,5 +271,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+/// The compose window. Closing it with the window's own button keeps the draft, like Close; when Dew Mail closes it
+/// (sent, or a reply going back into its conversation) the draft is already taken care of.
+struct ComposeWindow: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Group {
+            if store.draft != nil { ComposeView() } else { Color.clear }
+        }
+        .navigationTitle(title)
+        .onAppear { if store.draft == nil { dismiss() } }
+        .onDisappear {
+            guard store.isComposing else { return }   // Dew Mail closed it
+            store.closeDraft()
+        }
+    }
+
+    private var title: String {
+        guard let draft = store.draft else { return "New Email" }
+        if !draft.subject.isEmpty { return draft.subject }
+        return draft.replyTo != nil ? "Reply" : draft.forwardOf != nil ? "Forward" : "New Email"
     }
 }

@@ -137,7 +137,8 @@ struct ComposeView: View {
         .clipShape(RoundedRectangle(cornerRadius: inline ? 14 : 0, style: .continuous))
         .shadow(color: .black.opacity(inline ? 0.12 : 0), radius: 14, y: 4)
         #if os(macOS)
-        .frame(width: inline ? nil : 680, height: inline ? nil : 600)
+        .frame(minWidth: inline ? nil : 520, idealWidth: inline ? nil : 680, maxWidth: inline ? nil : .infinity,
+               minHeight: inline ? nil : 420, idealHeight: inline ? nil : 600, maxHeight: inline ? nil : .infinity)
         #else
         .toolbar(.hidden, for: .navigationBar)
         .presentationBackground(Theme.background)   // no white strip under the page
