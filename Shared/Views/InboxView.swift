@@ -19,6 +19,17 @@ struct InboxView: View {
     /// Mac: the header's width, which decides how much of the toolbar shows.
     @State private var headerWidth: CGFloat = 900
 
+    /// On its own the list keeps to a comfortable width (growing with the text); beside an open conversation on the
+    /// Mac it fills its side, so a big window has no empty strips.
+    private var listWidth: CGFloat {
+        #if os(macOS)
+        if store.selected != nil { return .infinity }
+        return 980 * TextScale.shared.fit
+        #else
+        return 980
+        #endif
+    }
+
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
@@ -61,6 +72,10 @@ struct InboxView: View {
                             .shadow(color: .black.opacity(0.035), radius: 6, y: 1)
                         }
                     }
+                    // The bottom of the list: older emails come in as it scrolls into view.
+                    if store.canLoadMore, !store.sections.isEmpty {
+                        OlderEmails()
+                    }
                     if store.sections.isEmpty, store.mailbox != .drafts {
                         if store.searchResults != nil || store.searchProblem != nil {
                             if let problem = store.searchProblem {
@@ -81,7 +96,7 @@ struct InboxView: View {
                 .padding(.horizontal, compactPadding ? 10 : 22)
                 .padding(.top, 10)
                 .padding(.bottom, 30)
-                .frame(maxWidth: 980)
+                .frame(maxWidth: listWidth)
                 .frame(maxWidth: .infinity)
             }
             .onChange(of: store.selectedID) { if let id = store.selectedID { withAnimation { scroller.scrollTo(id) } } }
@@ -1146,5 +1161,27 @@ struct LabelPicker: View {
                 Label(label.name, systemImage: store.allHave(label, ids) ? "checkmark" : "tag")
             }
         }
+    }
+}
+
+/// At the bottom of the list: fetches the next page from Gmail when it comes into view (or when tapped, after a
+/// problem).
+private struct OlderEmails: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Group {
+            if store.isLoadingMore {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("Show older emails") { Task { await store.loadMore() } }
+                    .buttonStyle(.plain)
+                    .font(.dm(size: 12.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .onAppear { Task { await store.loadMore() } }
     }
 }

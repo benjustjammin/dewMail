@@ -215,6 +215,30 @@ struct Message: Identifiable, Hashable, Codable {
     var hasAttachments = false
     /// A calendar invitation's details (iCalendar), when it is one.
     var calendar: String?
+    /// How to stop a mailing list's emails (its List-Unsubscribe header), known once its full text is fetched.
+    var unsubscribe: Unsubscribe?
+}
+
+/// A mailing list's ways out, from its List-Unsubscribe headers: a one-click address Dew Mail can use by itself, a
+/// web page to finish on, or an email to send.
+struct Unsubscribe: Hashable, Codable {
+    var oneClick: URL?
+    var web: URL?
+    var mail: URL?
+
+    /// From the headers' text ("<mailto:…>, <https://…>"); nil if there's nothing usable.
+    init?(header: String?, post: String?) {
+        guard let header else { return nil }
+        let links = header.split(separator: ",").compactMap { part -> URL? in
+            let trimmed = part.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r\n<>"))
+            return URL(string: trimmed)
+        }
+        web = links.first { $0.scheme?.lowercased() == "https" || $0.scheme?.lowercased() == "http" }
+        mail = links.first { $0.scheme?.lowercased() == "mailto" }
+        // RFC 8058: the sender takes a POST to its https address, no page to visit.
+        if let post, post.localizedCaseInsensitiveContains("One-Click"), let web, web.scheme?.lowercased() == "https" { oneClick = web }
+        if web == nil, mail == nil { return nil }
+    }
 }
 
 /// A file someone sent. Downloaded from Gmail when you open it; small ones arrive with the email.

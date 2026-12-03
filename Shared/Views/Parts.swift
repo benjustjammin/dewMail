@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreSpotlight
 
 /// Newton-style avatar: the initial in the person's colour, inside a thin ring of it.
 struct Avatar: View {
@@ -92,5 +93,6 @@ struct HandoffModifier: ViewModifier {
             }
             .onContinueUserActivity(MailStore.handoffConversation) { store.continueActivity($0) }
             .onContinueUserActivity(MailStore.handoffDraft) { store.continueActivity($0) }
+            .onContinueUserActivity(CSSearchableItemActionType) { store.continueActivity($0) }   // a Spotlight result
     }
 }

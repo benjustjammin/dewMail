@@ -79,13 +79,16 @@ struct MailWindow: View {
                         .transaction { $0.animation = nil }
                     if let thread = store.selected {
                         Divider()
+                        // Half the window, but no wider than the email's reading width: the list has the rest.
                         ThreadView(thread: thread)
                             .id(thread.id)   // each conversation starts folded and scrolled to the top
-                            .frame(width: min(max(window.size.width * 0.5, 440), window.size.width - 360))
+                            .frame(width: min(max(window.size.width * 0.5, 440), window.size.width - 360,
+                                              ThreadView.readingWidth))
                             .transition(.opacity)
                     }
                 }
                 .animation(.snappy(duration: 0.2), value: store.selectedID == nil)
+                .onChange(of: window.size.width, initial: true) { TextScale.shared.fit(width: window.size.width) }
             }
         }
         .background(Theme.background)

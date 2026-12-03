@@ -1,6 +1,7 @@
 import SwiftUI
 import Observation
 import UserNotifications
+import CoreSpotlight
 
 /// Everything the app shows: conversations, the selected mailbox and conversation, and the actions on them. Signed in,
 /// it's your Gmail; signed out, sample mail (so the design can be judged without an account).
@@ -339,7 +340,8 @@ final class MailStore {
     @ObservationIgnored private var lastQuery = ""
 
     private func search(_ query: String) async {
-        if query != lastQuery { leftResults = [] }   // the same search refreshed keeps what you've cleared away
+        let again = query == lastQuery && searchIDs != nil
+        if !again { leftResults = [] }   // the same search refreshed keeps what you've cleared away
         lastQuery = query
         isSearching = true
         defer { isSearching = false }
@@ -354,9 +356,13 @@ final class MailStore {
         }
         searchProblem = nil
         do {
-            let ids = try await gmail.threadIDs(query, max: 40)
+            let (ids, next) = try await gmail.threadPage(query, max: 40)
             guard searchText.trimmingCharacters(in: .whitespaces) == query else { return }
-            searchIDs = ids   // what's already here shows straight away; the rest fills in as it arrives
+            // The same search again (kept current each minute): older pages already shown stay, and so does where
+            // the next one starts.
+            let older = again ? (searchIDs ?? []).filter { !ids.contains($0) } : []
+            if older.isEmpty { nextPage[query] = next }
+            searchIDs = ids + older   // what's already here shows straight away; the rest fills in as it arrives
             try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
         } catch {
             searchProblem = error.localizedDescription
@@ -381,7 +387,9 @@ final class MailStore {
             if calendar.isDateInToday(date) { return "Today" }
             if calendar.isDateInYesterday(date) { return "Yesterday" }
             if let days = calendar.dateComponents([.day], from: date, to: .now).day, days < 7 { return "This Week" }
-            return "Earlier"
+            // Older: by month ("November", or "October 2025" from another year), so a long list stays easy to scan.
+            return date.formatted(calendar.isDate(date, equalTo: .now, toGranularity: .year)
+                                  ? .dateTime.month(.wide) : .dateTime.month(.wide).year())
         }
         for thread in threads(in: mailbox) {
             let title = group(thread.date)
@@ -430,6 +438,7 @@ final class MailStore {
 
     func signOut() {
         try? FileManager.default.removeItem(at: Self.cacheURL)
+        spotlight.removeAll()
         refreshLoop?.cancel()
         auth.signOut()
         historyID = nil
@@ -547,8 +556,10 @@ final class MailStore {
         // Refreshed in place (what's on screen stays until it's replaced), then anything no longer listed goes.
         loadedMailboxes = []
         var listed = Set<String>()
+        nextPage = [:]   // older pages fetched before go (they're not kept below), so each list starts again
         for box in [Mailbox.inbox, .starred] + (sentInInbox ? [.sent] : []) {
-            let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
+            let (ids, next) = try await gmail.threadPage(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
+            nextPage[query(for: box)] = next
             try await fetch(ids)
             listed.formUnion(ids)
             loadedMailboxes.insert(box)
@@ -577,9 +588,114 @@ final class MailStore {
 
     private func list(_ box: Mailbox) async throws {
         if box == .drafts { await loadDrafts(); return }
-        let ids = try await gmail.threadIDs(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
+        let (ids, next) = try await gmail.threadPage(query(for: box), max: box == .inbox ? 50 : 30, binAndSpam: box == .spam || box == .trash)
+        nextPage[query(for: box)] = next
         try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
         loadedMailboxes.insert(box)
+    }
+
+    // MARK: Unsubscribe
+
+    /// Senders you've unsubscribed from (by address), so their emails say so instead of offering it again.
+    private(set) var unsubscribed = Set(UserDefaults.standard.stringArray(forKey: "unsubscribed") ?? []) {
+        didSet { UserDefaults.standard.set(Array(unsubscribed), forKey: "unsubscribed") }
+    }
+
+    enum UnsubscribeOutcome: Equatable {
+        case done
+        /// The sender wants it finished on their web page.
+        case finishOnPage(URL)
+        case failed(String)
+    }
+
+    /// Asks a mailing list to stop: by itself where the sender allows (one click, or an email from you), otherwise
+    /// it hands back the sender's page to finish on.
+    func unsubscribe(from message: Message) async -> UnsubscribeOutcome {
+        guard let way = message.unsubscribe else { return .failed("This email doesn't say how to unsubscribe.") }
+        let sender = message.from.email.lowercased()
+        guard isSignedIn else { unsubscribed.insert(sender); return .done }   // sample mode
+        if let url = way.oneClick {
+            var request = URLRequest(url: url, timeoutInterval: 20)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.httpBody = Data("List-Unsubscribe=One-Click".utf8)
+            if let (_, response) = try? await URLSession.shared.data(for: request),
+               let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) {
+                unsubscribed.insert(sender)
+                return .done
+            }
+        }
+        var problem: String?
+        if let mail = way.mail {
+            do {
+                try await emailUnsubscribe(mail, message: message)
+                unsubscribed.insert(sender)
+                return .done
+            } catch { problem = error.localizedDescription }
+        }
+        if let web = way.web { return .finishOnPage(web) }
+        return .failed(problem ?? "The sender's unsubscribe address didn't answer. Try the link at the bottom of their email.")
+    }
+
+    /// The email a list asks for (mailto:list-off@…?subject=unsubscribe), from the address its emails come to.
+    private func emailUnsubscribe(_ mailto: URL, message: Message) async throws {
+        guard let parts = URLComponents(url: mailto, resolvingAgainstBaseURL: false), !parts.path.isEmpty else {
+            throw URLError(.badURL)
+        }
+        let field = { (name: String) in parts.queryItems?.first { $0.name.lowercased() == name }?.value }
+        let addressed = Set((message.to + (message.cc ?? [])).map { $0.email.lowercased() })
+        let me = (aliases.first { addressed.contains($0.id) } ?? defaultAlias)?.person ?? Person(name: "", email: auth.email ?? "")
+        let domain = me.email.split(separator: "@").last.map(String.init) ?? "dewmail"
+        let raw = [
+            "From: \(me.name.isEmpty ? me.email : "\(Tracker.encodeHeader(me.name)) <\(me.email)>")",
+            "To: \(parts.path)",
+            "Subject: \(Tracker.encodeHeader(field("subject") ?? "unsubscribe"))",
+            "Message-ID: <dew.\(GoogleAuth.randomString(18))@\(domain)>",
+            "MIME-Version: 1.0",
+            "Content-Type: text/plain; charset=UTF-8",
+            "",
+            field("body") ?? "unsubscribe",
+            "",
+        ].joined(separator: "\r\n")
+        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil)
+    }
+
+    // MARK: Older emails
+
+    /// Where each list's next page starts in Gmail, by its search ("in:inbox", or what's in the search field).
+    private var nextPage: [String: String] = [:]
+    private(set) var isLoadingMore = false
+
+    /// The Gmail search behind what's on screen (nil for Drafts, which isn't paged).
+    private var shownQuery: String? {
+        if searchIDs != nil { return lastQuery }
+        return mailbox == .drafts ? nil : query(for: mailbox)
+    }
+
+    /// Whether there are older emails to show at the bottom of the list.
+    var canLoadMore: Bool { isSignedIn && shownQuery.map { nextPage[$0] != nil } ?? false }
+
+    /// Fetches the next page of the list on screen (scrolling to the bottom does this).
+    func loadMore() async {
+        guard let query = shownQuery, let page = nextPage[query], !isLoadingMore else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        let box = mailbox
+        do {
+            let (ids, next) = try await gmail.threadPage(query, max: 50, binAndSpam: searchIDs == nil && (box == .spam || box == .trash),
+                                                         from: page)
+            guard nextPage[query] == page else { return }   // the list started again meanwhile
+            nextPage[query] = next
+            if searchIDs != nil, lastQuery == query { searchIDs = (searchIDs ?? []) + ids.filter { !(searchIDs ?? []).contains($0) } }
+            try await fetch(ids.filter { id in !threads.contains { $0.id == id } })
+            saveCache()
+        } catch GmailAPI.GmailError.busy {
+            status = "Gmail asked to slow down; scroll down again in a minute"
+        } catch where Self.isConnectionProblem(error) {
+            status = "Couldn't connect; scroll down to try again"
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     /// Fetches conversations' headers (five at a time) and merges them in, keeping text already loaded where nothing
@@ -597,7 +713,7 @@ final class MailStore {
                 return try await group.reduce(into: []) { $0.append($1) }
             }
             for (id, fresh) in results {
-                guard let fresh else { threads.removeAll { $0.id == id }; continue }
+                guard let fresh else { threads.removeAll { $0.id == id }; spotlight.remove([id]); continue }
                 if let index = threads.firstIndex(where: { $0.id == id }) {
                     let known = threads[index]
                     if known.isLoaded, known.messages.count == fresh.messages.count {
@@ -735,6 +851,7 @@ final class MailStore {
         }
         leave(forever, forever.count == 1 ? "Deleted for good" : "Deleted \(forever.count) for good", symbol: "trash.slash") { store, id in
             store.threads.removeAll { $0.id == id }
+            store.spotlight.remove([id])
             store.remote { try await $0.deleteForever(id) }
         }
         tidyNotifications(gone: Set(ids))
@@ -1634,8 +1751,8 @@ final class MailStore {
         let info = activity.userInfo ?? [:]
         if let id = info["draft"] as? String {
             Task { await openDraft(DraftSummary(id: id, threadID: info["thread"] as? String, to: "", subject: "", snippet: "", date: .now)) }
-        } else if let id = info["thread"] as? String {
-            openFromNotification(thread: id, message: nil)
+        } else if let id = info["thread"] as? String ?? info[CSSearchableItemActivityIdentifier] as? String {
+            openFromNotification(thread: id, message: nil)   // Handoff, or a Spotlight result
         }
     }
 
@@ -1801,7 +1918,10 @@ final class MailStore {
         }
         let data = try? JSONEncoder().encode(Array(light))
         Task.detached(priority: .utility) { try? data?.write(to: Self.cacheURL, options: .atomic) }
+        spotlight.update(threads)
     }
+
+    @ObservationIgnored private let spotlight = SpotlightIndex()
 
     private static func loadCache() -> [MailThread] {
         guard let data = try? Data(contentsOf: cacheURL) else { return [] }

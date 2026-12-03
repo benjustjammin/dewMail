@@ -40,7 +40,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
         # Handoff: the conversation you're reading, or the draft you're writing.
-        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
+        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft, com.apple.corespotlightitem]
         # Suggestions as you type an address.
         NSContactsUsageDescription: Dew Mail suggests people from your contacts as you type an email address.
         LSApplicationCategoryType: public.app-category.productivity
@@ -113,7 +113,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         CFBundleDisplayName: Dew Mail
         # Handoff: the conversation you're reading, or the draft you're writing.
-        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft]
+        NSUserActivityTypes: [com.automate.dewmail.conversation, com.automate.dewmail.draft, com.apple.corespotlightitem]
         # Suggestions as you type an address.
         NSContactsUsageDescription: Dew Mail suggests people from your contacts as you type an email address.
         UILaunchScreen: {}

@@ -10,10 +10,17 @@ struct GmailAPI {
     /// Conversation IDs matching a Gmail search (e.g. "in:inbox").
     /// `binAndSpam`: Gmail leaves those out unless asked.
     func threadIDs(_ query: String, max: Int = 50, binAndSpam: Bool = false) async throws -> [String] {
+        try await threadPage(query, max: max, binAndSpam: binAndSpam).ids
+    }
+
+    /// One page of a Gmail search, and where the next page starts (nil at the end).
+    func threadPage(_ query: String, max: Int = 50, binAndSpam: Bool = false, from page: String? = nil) async throws
+        -> (ids: [String], next: String?) {
         var parameters = ["q": query, "maxResults": String(max)]
         if binAndSpam { parameters["includeSpamTrash"] = "true" }
+        if let page { parameters["pageToken"] = page }
         let json = try await get("threads", parameters)
-        return (json["threads"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
+        return ((json["threads"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }, json["nextPageToken"] as? String)
     }
 
     /// A conversation: headers and snippets only, or every message's full text.
@@ -322,7 +329,8 @@ struct GmailAPI {
                        subject: headers["subject"], html: html, messageID: headers["message-id"],
                        attachments: full ? attachments(in: payload, messageID: id) : [],
                        hasAttachments: (payload["mimeType"] as? String)?.lowercased() == "multipart/mixed",
-                       calendar: full ? findPart(payload, "text/calendar") : nil)
+                       calendar: full ? findPart(payload, "text/calendar") : nil,
+                       unsubscribe: Unsubscribe(header: headers["list-unsubscribe"], post: headers["list-unsubscribe-post"]))
     }
 
     /// "Name <address>" or a bare address.

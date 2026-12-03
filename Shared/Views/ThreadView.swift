@@ -34,6 +34,9 @@ struct ThreadView: View {
         #endif
     }
 
+    /// The widest a conversation gets (lines any longer are hard to read); it grows with the text.
+    static var readingWidth: CGFloat { 780 * TextScale.shared.fit }
+
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
@@ -110,7 +113,7 @@ struct ThreadView: View {
                 .padding(.horizontal, compactPadding ? 8 : 22)
                 .padding(.vertical, 16)
                 .padding(.top, duo ? 22 : 0)   // no top bar on the Duo: room from the screen's edge
-                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: Self.readingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             // Once the actions at the top have scrolled out of sight, they float at the bottom (until you scroll
@@ -232,6 +235,7 @@ struct MessageCard: View {
                     }
                 }
                 Spacer(minLength: 8)
+                if open, !message.isFromMe, message.unsubscribe != nil { UnsubscribeButton(message: message) }
                 Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
             }
             if open, showDetails { details.transition(.opacity.combined(with: .move(edge: .top))) }
@@ -692,5 +696,61 @@ struct InviteCard: View {
         .padding(12)
         .background(Theme.opened.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.opened.opacity(0.15)))
+    }
+}
+
+/// "Unsubscribe" on a mailing list's email: asks first (with the choice to archive it too), then does it by itself
+/// where the sender allows, or opens their page to finish.
+private struct UnsubscribeButton: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    let message: Message
+    @State private var asking = false
+    @State private var working = false
+    @State private var problem: String?
+
+    private var done: Bool { store.unsubscribed.contains(message.from.email.lowercased()) }
+
+    var body: some View {
+        Group {
+            if done {
+                Label("Unsubscribed", systemImage: "checkmark").foregroundStyle(.secondary)
+            } else if working {
+                ProgressView().controlSize(.mini)
+            } else {
+                Button("Unsubscribe") { asking = true }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color(red: 0.16, green: 0.44, blue: 0.91))
+                    .help("Stop emails from \(message.from.email)")
+            }
+        }
+        .font(.dm(size: 11, weight: .medium))
+        .lineLimit(1)
+        .confirmationDialog("Unsubscribe from \(message.from.displayName)?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Unsubscribe") { go(archive: false) }
+            Button("Unsubscribe and Archive") { go(archive: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Dew Mail will ask \(message.from.email) to stop sending you emails.")
+        }
+        .alert("Couldn't unsubscribe", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {
+            Button("OK") { problem = nil }
+        } message: { Text(problem ?? "") }
+    }
+
+    private func go(archive: Bool) {
+        working = true
+        Task {
+            let outcome = await store.unsubscribe(from: message)
+            working = false
+            switch outcome {
+            case .done: break
+            case .finishOnPage(let url): openURL(url)
+            case .failed(let text): problem = text; return
+            }
+            if archive, let thread = store.threads.first(where: { $0.messages.contains { $0.id == message.id } }) {
+                store.archive(thread.id)
+            }
+        }
     }
 }

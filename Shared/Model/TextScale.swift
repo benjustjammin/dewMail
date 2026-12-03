@@ -28,6 +28,8 @@ final class TextScale {
     var choice = Choice(rawValue: UserDefaults.standard.string(forKey: "textSize") ?? "") ?? .standard {
         didSet { UserDefaults.standard.set(choice.rawValue, forKey: "textSize"); update() }
     }
+    /// Mac: a little bigger in a big window (a large display), in steps so resizing doesn't redraw at every point.
+    private(set) var fit: CGFloat = 1
     /// The multiplier for every font size.
     private(set) var factor: CGFloat = 1
     /// The same, readable anywhere (the text editor's fonts are made outside views).
@@ -48,8 +50,16 @@ final class TextScale {
         // Dynamic Type, as a multiple of the standard body size (kept within what the layout can take).
         system = min(max(UIFontMetrics(forTextStyle: .body).scaledValue(for: 17) / 17, 0.85), 1.4)
         #endif
-        factor = system * choice.factor
+        // The window's growth and the Text size choice together stay within what the layout can take.
+        factor = system * min(choice.factor * fit, max(choice.factor, 1.4))
         Self.current = factor
+    }
+
+    /// Normal up to a 1440-point-wide window, then up to 30% bigger by 2560 points (a 27-inch display, full screen).
+    func fit(width: CGFloat) {
+        let grown = 1 + 0.3 * min(max((width - 1440) / 1120, 0), 1)
+        let stepped = (grown * 10).rounded(.down) / 10
+        if stepped != fit { fit = stepped; update() }
     }
 }
 

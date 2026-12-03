@@ -32,6 +32,7 @@
 	<array>
 		<string>com.automate.dewmail.conversation</string>
 		<string>com.automate.dewmail.draft</string>
+		<string>com.apple.corespotlightitem</string>
 	</array>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
