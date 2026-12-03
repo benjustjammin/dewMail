@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (26)</title>
+      <sparkle:version>26</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Archive, Mark as Read and Reply right from new-mail notifications. Changes made offline are kept and sent when you&#x27;re back online. Choose Light, Dark or Automatic in Settings → Appearance, and emails now turn properly dark (Original colours shows a designed one as sent).</description>
+      <pubDate>Thu, 03 Dec 2026 16:29:01 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-26/DewMail.dmg" sparkle:edSignature="1qWtmRY1Lhpuf7R4QYZb8UAaO62wIUlqDZqEhvRchnymr3YV3QFhgSRh+ua2DY99a1PSAY9a5KV1k53/VZSgCQ==" length="2928238" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (25)</title>
       <sparkle:version>25</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
