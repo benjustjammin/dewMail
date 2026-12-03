@@ -83,7 +83,7 @@ struct ComposeView: View {
             VStack(alignment: .leading, spacing: 0) {
                 FormatBar(controller: formatting).padding(.bottom, 4)
                 MailTextEditor(text: draft.body, controller: formatting, focusOnAppear: reply != nil)
-                    .frame(minHeight: inline ? (showingLater ? 60 : 90) : (keyboardUp || showingLater) ? 60 : 150, maxHeight: inline ? 220 : .infinity)
+                    .frame(minHeight: inline ? (showingLater ? 60 : 90) : (keyboardUp || showingLater) ? 60 : 110, maxHeight: inline ? 220 : .infinity)
                 if !(store.draft?.attachments.isEmpty ?? true) { attachmentChips.padding(.top, 8) }
                 Divider().opacity(0.6).padding(.top, 8)
                 HStack(spacing: 12) {
@@ -137,8 +137,12 @@ struct ComposeView: View {
         .clipShape(RoundedRectangle(cornerRadius: inline ? 14 : 0, style: .continuous))
         .shadow(color: .black.opacity(inline ? 0.12 : 0), radius: 14, y: 4)
         #if os(macOS)
-        .frame(minWidth: inline ? nil : 520, idealWidth: inline ? nil : 680, maxWidth: inline ? nil : .infinity,
-               minHeight: inline ? nil : 420, idealHeight: inline ? nil : 600, maxHeight: inline ? nil : .infinity)
+        // Its own window: sized for the text size (a big display's larger text needs a bigger window), and never so
+        // small that Send is cut off.
+        .frame(minWidth: inline ? nil : 520 * TextScale.shared.factor, idealWidth: inline ? nil : 680 * TextScale.shared.factor,
+               maxWidth: inline ? nil : .infinity,
+               minHeight: inline ? nil : 500 * TextScale.shared.factor, idealHeight: inline ? nil : 640 * TextScale.shared.factor,
+               maxHeight: inline ? nil : .infinity)
         #else
         .toolbar(.hidden, for: .navigationBar)
         .presentationBackground(Theme.background)   // no white strip under the page

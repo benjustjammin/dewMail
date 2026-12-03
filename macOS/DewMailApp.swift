@@ -29,7 +29,15 @@ struct DewMailApp: App {
         // Writing an email (or a reply popped out of the conversation): its own window, sized as you like, with the
         // inbox still usable beside it.
         Window("New Email", id: "compose") { ComposeWindow().environment(store) }
-            .defaultSize(width: 680, height: 600)
+            // Opens at the size the compose needs at the current text size (within the screen); can't be shrunk past
+            // where Send would be cut off.
+            .defaultWindowPlacement { content, context in
+                let ideal = content.sizeThatFits(.unspecified)
+                let screen = context.defaultDisplay.visibleRect.size
+                return WindowPlacement(size: CGSize(width: min(ideal.width, screen.width * 0.9),
+                                                    height: min(ideal.height, screen.height * 0.9)))
+            }
+            .windowResizability(.contentMinSize)
             .windowToolbarStyle(.unifiedCompact)
             .restorationBehavior(.disabled)   // never reopened empty at launch
 
@@ -263,6 +271,24 @@ struct TitleBarArea: NSViewRepresentable {
 /// Quitting with a send or delete still in its undo time: do it first, then quit.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var store: MailStore?
+
+    /// SwiftUI keeps a single-window scene's window (the main window, Compose) out of the Window menu, and so out of
+    /// the Dock's right-click list too. Each of Dew Mail's windows is listed there as it comes forward (not Settings).
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { note in
+                guard let window = note.object as? NSWindow else { return }
+                MainActor.assumeIsolated { Self.list(window) }
+            }
+        }
+        DispatchQueue.main.async { NSApp.windows.forEach(Self.list) }   // the main window, already open
+    }
+
+    @MainActor private static func list(_ window: NSWindow) {
+        guard window.isExcludedFromWindowsMenu, window.canBecomeMain, !window.title.isEmpty,
+              !(window.identifier?.rawValue.localizedCaseInsensitiveContains("settings") ?? false) else { return }
+        window.isExcludedFromWindowsMenu = false
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let store, !store.pending.isEmpty else { return .terminateNow }
