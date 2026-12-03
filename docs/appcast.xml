@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (25)</title>
+      <sparkle:version>25</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Scroll to the bottom of any list for older emails (grouped by month). Unsubscribe from mailing lists in one tap. Your mail in Spotlight. On a big display the text grows and the list fills the room beside the open email.</description>
+      <pubDate>Thu, 03 Dec 2026 15:05:59 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-25/DewMail.dmg" sparkle:edSignature="XER5/eYgZd2j/pN08XPJQySx5czirK2z1re28gi7Ltj9vflpDwo3EfiVdYVhbX81lYeSLYmQN5SS2Dh7W/caCg==" length="2909876" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (24)</title>
       <sparkle:version>24</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
