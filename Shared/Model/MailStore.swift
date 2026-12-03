@@ -73,7 +73,11 @@ final class MailStore {
     var isSignedIn: Bool { auth.isSignedIn && !Self.sampleOnly }
     var account: String? { auth.email }
 
+    /// The app's store, for the buttons on notifications (handled before or without any window).
+    nonisolated(unsafe) static weak var current: MailStore?
+
     init() {
+        MailStore.current = self
         NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
             let info = note.userInfo as? [String: String] ?? [:]
             MainActor.assumeIsolated {
@@ -418,7 +422,7 @@ final class MailStore {
     func markAllRead() {
         for thread in visibleThreads where thread.isUnread {
             update(thread.id) { $0.isUnread = false }
-            remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
+            remote(.modify(thread.id, remove: ["UNREAD"]))
         }
     }
 
@@ -483,6 +487,8 @@ final class MailStore {
         guard isSignedIn, !isLoading, Date() >= backoffUntil else { return }
         isLoading = true
         defer { isLoading = false }
+        // What you did offline goes first; until it has, Gmail's older state would undo it on screen.
+        guard await sendWaitingChanges() else { return }
         do {
             if let historyID, !threads.isEmpty {
                 do {
@@ -807,7 +813,7 @@ final class MailStore {
         guard let thread = threads.first(where: { $0.id == id }) else { return }
         if thread.isUnread {
             update(id) { $0.isUnread = false }
-            remote { try await $0.modify(id, remove: ["UNREAD"]) }
+            remote(.modify(id, remove: ["UNREAD"]))
         }
         if !thread.isLoaded { Task { await load(id) } }
     }
@@ -817,7 +823,7 @@ final class MailStore {
     private func keepOpenOneRead(_ id: MailThread.ID) {
         guard id == selectedID, let index = threads.firstIndex(where: { $0.id == id }), threads[index].isUnread else { return }
         threads[index].isUnread = false
-        remote { try await $0.modify(id, remove: ["UNREAD"]) }
+        remote(.modify(id, remove: ["UNREAD"]))
     }
 
     // MARK: Actions
@@ -826,7 +832,7 @@ final class MailStore {
         selectedID = thread.id
         if thread.isUnread {
             update(thread.id) { $0.isUnread = false }
-            remote { try await $0.modify(thread.id, remove: ["UNREAD"]) }
+            remote(.modify(thread.id, remove: ["UNREAD"]))
             tidyNotifications()
         }
         if !thread.isLoaded { Task { await load(thread.id) } }
@@ -847,12 +853,12 @@ final class MailStore {
         let binned = ids.filter { !forever.contains($0) }
         leave(binned, binned.count == 1 ? "Deleted" : "Deleted \(binned.count)", symbol: "trash") { store, id in
             store.update(id) { $0.labels.insert("TRASH"); $0.labels.remove("INBOX"); $0.isArchived = true }
-            store.remote { try await $0.trash(id) }
+            store.remote(.trash(id))
         }
         leave(forever, forever.count == 1 ? "Deleted for good" : "Deleted \(forever.count) for good", symbol: "trash.slash") { store, id in
             store.threads.removeAll { $0.id == id }
             store.spotlight.remove([id])
-            store.remote { try await $0.deleteForever(id) }
+            store.remote(.deleteForever(id))
         }
         tidyNotifications(gone: Set(ids))
     }
@@ -911,23 +917,23 @@ final class MailStore {
             if thread.labels.contains("SENT") || thread.latest.isFromMe { store.markDone(thread) }
             let alsoRead = store.markReadOnArchive
             store.update(id) { $0.isArchived = true; $0.isStarred = false; $0.labels.remove("INBOX"); if alsoRead { $0.isUnread = false } }
-            store.remote { try await $0.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])) }
+            store.remote(.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])))
             store.tidyNotifications()
         }
         let toInbox = ones(.toInbox)
         leave(toInbox, title("Moved to Inbox", toInbox.count), symbol: "tray.and.arrow.up", searchResult: mailbox != .inbox) { store, id in
             store.update(id) { $0.isArchived = false; $0.labels.insert("INBOX") }
-            store.remote { try await $0.modify(id, add: ["INBOX"]) }
+            store.remote(.modify(id, add: ["INBOX"]))
         }
         let restoring = ones(.restore)
         leave(restoring, title("Restored", restoring.count), symbol: "arrow.uturn.backward") { store, id in
             store.update(id) { $0.labels.remove("TRASH") }
-            store.remote { try await $0.untrash(id) }
+            store.remote(.untrash(id))
         }
         let notSpam = ones(.notSpam)
         leave(notSpam, title("Moved to Inbox", notSpam.count), symbol: "checkmark.shield") { store, id in
             store.update(id) { $0.labels.remove("SPAM"); $0.labels.insert("INBOX"); $0.isArchived = false }
-            store.remote { try await $0.modify(id, add: ["INBOX"], remove: ["SPAM"]) }
+            store.remote(.modify(id, add: ["INBOX"], remove: ["SPAM"]))
         }
     }
 
@@ -935,7 +941,7 @@ final class MailStore {
     func reportSpam(_ ids: [MailThread.ID]) {
         leave(ids, ids.count == 1 ? "Reported as spam" : "Reported \(ids.count) as spam", symbol: "exclamationmark.octagon") { store, id in
             store.update(id) { $0.labels.insert("SPAM"); $0.labels.remove("INBOX"); $0.isArchived = true }
-            store.remote { try await $0.modify(id, add: ["SPAM"], remove: ["INBOX"]) }
+            store.remote(.modify(id, add: ["SPAM"], remove: ["INBOX"]))
         }
     }
 
@@ -969,7 +975,7 @@ final class MailStore {
         let removing = allHave(label, ids)
         for id in ids {
             update(id) { if removing { $0.labels.remove(label.id) } else { $0.labels.insert(label.id) } }
-            remote { removing ? try await $0.modify(id, remove: [label.id]) : try await $0.modify(id, add: [label.id]) }
+            remote(removing ? .modify(id, remove: [label.id]) : .modify(id, add: [label.id]))
         }
         status = "\(removing ? "Removed" : "Added") \(label.name)"
     }
@@ -1008,7 +1014,7 @@ final class MailStore {
         let anyUnread = ids.contains { id in threads.first { $0.id == id }?.isUnread ?? false }
         for id in ids {
             update(id) { $0.isUnread = !anyUnread }
-            remote { anyUnread ? try await $0.modify(id, remove: ["UNREAD"]) : try await $0.modify(id, add: ["UNREAD"]) }
+            remote(anyUnread ? .modify(id, remove: ["UNREAD"]) : .modify(id, add: ["UNREAD"]))
         }
         if anyUnread { tidyNotifications() }
     }
@@ -1018,7 +1024,7 @@ final class MailStore {
         let anyUnstarred = ids.contains { id in !(threads.first { $0.id == id }?.isStarred ?? true) }
         for id in ids {
             update(id) { $0.isStarred = anyUnstarred }
-            remote { anyUnstarred ? try await $0.modify(id, add: ["STARRED"]) : try await $0.modify(id, remove: ["STARRED"]) }
+            remote(anyUnstarred ? .modify(id, add: ["STARRED"]) : .modify(id, remove: ["STARRED"]))
         }
     }
 
@@ -1052,7 +1058,7 @@ final class MailStore {
 
     func markUnread(_ id: MailThread.ID) {
         update(id) { $0.isUnread = true }
-        remote { try await $0.modify(id, add: ["UNREAD"]) }
+        remote(.modify(id, add: ["UNREAD"]))
     }
 
     func toggleRead(_ id: MailThread.ID) { toggleRead([id]) }
@@ -1143,6 +1149,17 @@ final class MailStore {
             Task { await openDraft(existing) }
             return
         }
+        self.draft = newDraft(replyingTo: thread, all: all)
+        #if os(macOS)
+        isComposing = thread == nil
+        #else
+        isComposing = true
+        #endif
+    }
+
+    /// A new email, or a reply to a conversation: to whoever you're talking to (or everyone), from the address they
+    /// wrote to, with that address's signature.
+    private func newDraft(replyingTo thread: MailThread?, all: Bool) -> Draft {
         var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
         draft.from = defaultAlias?.id
         if let thread {
@@ -1161,12 +1178,7 @@ final class MailStore {
         // Your default signature from your main address; an alias's own (imported) signature from that alias.
         draft.signatureID = draft.from != defaultAlias?.id ? (draft.from.flatMap { signatures.forAddress($0)?.id } ?? signatures.defaultID)
                                                            : signatures.defaultID
-        self.draft = draft
-        #if os(macOS)
-        isComposing = thread == nil
-        #else
-        isComposing = true
-        #endif
+        return draft
     }
 
     /// Everyone on the email you're answering, less you: its sender and To in To, its Cc in Cc (each person once).
@@ -1362,7 +1374,7 @@ final class MailStore {
 
     func deleteGmailDraft(_ id: DraftSummary.ID) {
         draftList.removeAll { $0.id == id }
-        remote { try await $0.deleteDraft(id) }
+        remote(.deleteDraft(id))
     }
 
     /// After sending or scheduling: the draft's work is done (scheduling reuses it).
@@ -1690,6 +1702,46 @@ final class MailStore {
         }
     }
 
+    /// The buttons on a new-mail notification: done here and sent to Gmail straight away (iOS gives a few seconds in
+    /// the background; without a connection the change waits like any other).
+    enum NotificationButton: String {
+        case archive = "mail.archive", read = "mail.read", reply = "mail.reply"
+    }
+
+    func handle(_ button: NotificationButton, thread id: MailThread.ID, reply text: String?) async {
+        guard isSignedIn else { return }
+        if !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }   // the alert came before the email did
+        switch button {
+        case .read:
+            update(id) { $0.isUnread = false }
+            remote(.modify(id, remove: ["UNREAD"]))
+        case .archive:
+            let alsoRead = markReadOnArchive
+            if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }
+            update(id) { $0.isArchived = true; $0.isStarred = false; $0.labels.remove("INBOX"); if alsoRead { $0.isUnread = false } }
+            remote(.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])))
+        case .reply:
+            let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !words.isEmpty else { return }
+            await load(id)   // the full email, for the quote underneath and the reply's threading
+            guard let thread = threads.first(where: { $0.id == id }) else { return }
+            var draft = newDraft(replyingTo: thread, all: false)
+            draft.body = NSAttributedString(string: words)
+            if let problem = await deliver(draft) {
+                // Nothing's lost: it comes back as a draft to finish in the app.
+                restore(draft)
+                Tracker.notify(id: "reply.failed.\(id)", title: "Your reply wasn't sent", body: problem, thread: id)
+                return
+            }
+            update(id) { $0.isUnread = false }
+            remote(.modify(id, remove: ["UNREAD"]))
+        }
+        await sendWaitingChanges()
+        tidyNotifications()
+        updateBadge()
+        saveCache()
+    }
+
     /// Takes away new-mail notifications for conversations you've since read, archived or deleted (here, in Gmail or
     /// on another device), so the lock screen only shows what still needs you. `gone`: just deleted.
     func tidyNotifications(gone: Set<MailThread.ID> = []) {
@@ -1805,7 +1857,7 @@ final class MailStore {
 
     func cancelScheduled(_ id: ScheduledEmail.ID) {
         scheduled.removeAll { $0.id == id }
-        remote { try await $0.deleteDraft(id) }
+        remote(.deleteDraft(id))
     }
 
     /// Sends whatever's due (the drafts are looked at first, so ones scheduled on another device count too).
@@ -1930,12 +1982,68 @@ final class MailStore {
 
     // MARK: Plumbing
 
-    /// Runs a Gmail change in the background (the screen has already changed); a failure shows and the next refresh
-    /// puts things right.
-    private func remote(_ change: @escaping @MainActor (GmailAPI) async throws -> Void) {
+    /// A change made here (the screen has already changed) for Gmail. It goes straight away; without a connection it
+    /// waits, kept on the device, and goes in order once Gmail can be reached again, so nothing you did is lost.
+    enum Change: Codable, Hashable {
+        case modify(String, add: [String] = [], remove: [String] = [])
+        case trash(String)
+        case untrash(String)
+        case deleteForever(String)
+        case deleteDraft(String)
+
+        func apply(_ gmail: GmailAPI) async throws {
+            switch self {
+            case .modify(let id, let add, let remove): try await gmail.modify(id, add: add, remove: remove)
+            case .trash(let id): try await gmail.trash(id)
+            case .untrash(let id): try await gmail.untrash(id)
+            case .deleteForever(let id): try await gmail.deleteForever(id)
+            case .deleteDraft(let id): try await gmail.deleteDraft(id)
+            }
+        }
+    }
+
+    /// Changes Gmail hasn't had yet, oldest first.
+    private(set) var waitingChanges: [Change] = MailStore.loadWaitingChanges() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(waitingChanges), forKey: "waitingChanges") }
+    }
+    @ObservationIgnored private var sendingChanges = false
+
+    private static func loadWaitingChanges() -> [Change] {
+        guard let data = UserDefaults.standard.data(forKey: "waitingChanges") else { return [] }
+        return (try? JSONDecoder().decode([Change].self, from: data)) ?? []
+    }
+
+    private func remote(_ change: Change) {
         guard isSignedIn else { return }
-        let gmail = gmail
-        Task { do { try await change(gmail) } catch { self.error = error.localizedDescription } }
+        waitingChanges.append(change)
+        Task { await sendWaitingChanges() }
+    }
+
+    /// Sends the waiting changes, in order. Without a connection (or when Gmail asks to slow down) they stay for the
+    /// next try; one Gmail turns down is dropped with the reason shown, and the next refresh puts the screen right.
+    /// Returns whether they've all gone.
+    @discardableResult
+    func sendWaitingChanges() async -> Bool {
+        guard isSignedIn else { return true }
+        while sendingChanges { try? await Task.sleep(for: .milliseconds(150)) }   // one sender at a time, in order
+        sendingChanges = true
+        defer { sendingChanges = false }
+        while let change = waitingChanges.first {
+            do {
+                try await change.apply(gmail)
+            } catch where Self.isConnectionProblem(error) || (error as? GmailAPI.GmailError) == .busy {
+                retrySoon = true
+                let count = waitingChanges.count
+                status = count == 1 ? "Offline: 1 change waiting for Gmail" : "Offline: \(count) changes waiting for Gmail"
+                return false
+            } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
+                // Already gone in Gmail (deleted elsewhere): nothing left to do.
+            } catch {
+                self.error = error.localizedDescription
+            }
+            waitingChanges.removeFirst()
+        }
+        return true
     }
 
     private func update(_ id: MailThread.ID, _ change: (inout MailThread) -> Void) {

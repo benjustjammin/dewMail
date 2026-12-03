@@ -275,10 +275,15 @@ private struct NotificationSettings: View {
 private struct AppearanceSettings: View {
     @Environment(MailStore.self) private var store
     @State private var icon = AppIconChoice.current
+    @State private var look = AppearanceChoice.current
 
     var body: some View {
         Form {
             Section {
+                Picker("Appearance", selection: $look) {
+                    ForEach(AppearanceChoice.allCases) { Text($0.title).tag($0) }
+                }
+                .onChange(of: look) { AppearanceChoice.current = look; look.apply() }
                 Picker("Text size", selection: Bindable(TextScale.shared).choice) {
                     ForEach(TextScale.Choice.allCases) { Text($0.title).tag($0) }
                 }

@@ -119,6 +119,7 @@ struct PhoneMail: View {
             }
         }
         .onChange(of: store.unreadCount) { store.updateBadge() }
+        .onAppear { AppearanceChoice.current.apply() }   // light, dark or as the system is
         .onAppear {   // one asked for at launch (sample mode's -DewMailOpen)
             if let id = store.requestedThread, sizeClass != .regular { path = [id] }
             store.requestedThread = nil

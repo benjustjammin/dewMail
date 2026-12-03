@@ -179,7 +179,9 @@ def check_mail(client):
         if snippet:
             alert["subtitle"], alert["body"] = alert["body"], snippet[:180]
         thread = message.get("threadId", new.get("threadId", ""))
-        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread}, "thread": thread}, "mail." + new["id"])
+        # "category": the app's Archive, Mark as Read and Reply buttons.
+        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail"}, "thread": thread},
+                  "mail." + new["id"])
     if data.get("historyId"):
         with LOCK:
             DB.execute("UPDATE gmail SET history = ?", (data["historyId"],))

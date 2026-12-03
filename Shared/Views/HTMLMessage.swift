@@ -9,10 +9,14 @@ struct HTMLMessage: View {
     var allowRemote = false
     /// Tucks away the earlier emails quoted underneath (see QuoteTrimmer).
     var hideQuotes = false
+    /// Dark mode: the sender's own colours, on a white panel, instead of turned dark.
+    var originalColors = false
     @State private var height: CGFloat = 60
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        WebBox(html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, height: $height)
+        WebBox(html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, dark: scheme == .dark, original: originalColors,
+               height: $height)
             .id(TextScale.shared.factor)   // a new text size: draw it again at that zoom
             .frame(height: height)
     }
@@ -27,7 +31,7 @@ private let blockRemote = """
 /// Light styling so plain HTML reads like the rest of the app; designed emails keep their own look.
 /// The app's text size goes into the page's own styling (not a zoom, which would throw the measured height out and
 /// push text past the edge). Emails designed wider than the view are scaled down to fit (see `fitAndMeasure`).
-@MainActor private func page(_ html: String, allowRemote: Bool, hideQuotes: Bool) -> String {
+@MainActor private func page(_ html: String, allowRemote: Bool, hideQuotes: Bool, dark: Bool, original: Bool) -> String {
     let scale = TextScale.shared.factor
     return """
     <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -47,8 +51,29 @@ private let blockRemote = """
       a { color: #2a6fe8; }
       \(allowRemote ? "" : "img[src^=\"http\"], img[src^=\"//\"] { display: none !important; }")
       \(hideQuotes ? QuoteTrimmer.hiddenCSS : "")
+      \(dark ? (original ? originalInDark : adaptedInDark) : "")
     </style></head><body><div id="dm">\(html)</div></body></html>
     """
+}
+
+/// Dark mode, Original colours: the email as the sender designed it, on a white panel.
+private let originalInDark = """
+  #dm { background: #fff; color: #1d1d1f; padding: 12px; border-radius: 8px; }
+"""
+
+/// Dark mode: light text on the dark card; the sender's own colours are turned dark once it's loaded (see
+/// `Coordinator.adaptToDark`), and it's hidden until then so it doesn't flash white.
+private let adaptedInDark = """
+  body { color: #e8e6e3; }
+  a { color: #6fa8ff; }
+  blockquote { border-left-color: #4a4a4a; color: #a8a5a0; }
+  #dm { visibility: hidden; }
+"""
+
+/// Whether an email sets its own background colours (in dark mode it then offers Original colours).
+func emailHasOwnColors(_ html: String) -> Bool {
+    html.range(of: #"bgcolor\s*=|background(-color)?\s*:\s*(?!transparent|none|inherit|initial)[#a-z]"#,
+               options: [.regularExpression, .caseInsensitive]) != nil
 }
 
 #if os(macOS)
@@ -56,17 +81,21 @@ private struct WebBox: NSViewRepresentable {
     let html: String
     let allowRemote: Bool
     let hideQuotes: Bool
+    let dark: Bool
+    let original: Bool
     @Binding var height: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
     func makeNSView(context: Context) -> WKWebView { WebBoxSetup.make(context.coordinator) }
-    func updateNSView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, coordinator: context.coordinator) }
+    func updateNSView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, dark: dark, original: original, coordinator: context.coordinator) }
 }
 #else
 private struct WebBox: UIViewRepresentable {
     let html: String
     let allowRemote: Bool
     let hideQuotes: Bool
+    let dark: Bool
+    let original: Bool
     @Binding var height: CGFloat
 
     func makeCoordinator() -> Coordinator { Coordinator(height: $height) }
@@ -77,7 +106,7 @@ private struct WebBox: UIViewRepresentable {
         view.backgroundColor = .clear
         return view
     }
-    func updateUIView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, coordinator: context.coordinator) }
+    func updateUIView(_ view: WKWebView, context: Context) { WebBoxSetup.load(view, html: html, allowRemote: allowRemote, hideQuotes: hideQuotes, dark: dark, original: original, coordinator: context.coordinator) }
 }
 #endif
 
@@ -99,10 +128,12 @@ private enum WebBoxSetup {
         return view
     }
 
-    static func load(_ view: WKWebView, html: String, allowRemote: Bool, hideQuotes: Bool, coordinator: Coordinator) {
-        let key = "\(allowRemote)|\(hideQuotes)|\(TextScale.shared.factor)|\(html.hashValue)"
+    static func load(_ view: WKWebView, html: String, allowRemote: Bool, hideQuotes: Bool, dark: Bool, original: Bool,
+                     coordinator: Coordinator) {
+        let key = "\(allowRemote)|\(hideQuotes)|\(dark)|\(original)|\(TextScale.shared.factor)|\(html.hashValue)"
         guard coordinator.loaded != key else { return }
         coordinator.loaded = key
+        coordinator.adaptsToDark = dark && !original
         Task {
             let rules = view.configuration.userContentController
             rules.removeAllContentRuleLists()
@@ -113,7 +144,7 @@ private enum WebBoxSetup {
                 }
                 if let remoteBlocker { rules.add(remoteBlocker) }
             }
-            view.loadHTMLString(page(html, allowRemote: allowRemote, hideQuotes: hideQuotes), baseURL: nil)
+            view.loadHTMLString(page(html, allowRemote: allowRemote, hideQuotes: hideQuotes, dark: dark, original: original), baseURL: nil)
         }
     }
 }
@@ -129,12 +160,15 @@ final class MailWebView: WKWebView {
 private final class Coordinator: NSObject, WKNavigationDelegate {
     var height: Binding<CGFloat>
     var loaded: String?
+    /// Dark mode (not Original colours): turn the sender's colours dark once it's loaded.
+    var adaptsToDark = false
     private var lastWidth: CGFloat = 0
 
     init(height: Binding<CGFloat>) { self.height = height }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.evaluateJavaScript(Self.linkify)
+        if adaptsToDark { webView.evaluateJavaScript(Self.adaptToDark) }
         // Now, and again as images arrive (they change the height after the page has "finished").
         measure(webView)
         for delay in [0.3, 1.0, 2.5] {
@@ -161,6 +195,55 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
       return Math.ceil(d.offsetHeight * z);
     })()
     """
+
+    /// Dark mode: each of the sender's colours keeps its hue but has its lightness flipped. Light backgrounds go
+    /// dark, dark text goes light, light borders go dim; colours already fine on dark (a blue button with white text)
+    /// stay. Pictures aren't touched. Shown once done (hidden till then, so there's no white flash).
+    static let adaptToDark = #"""
+    (function () {
+      var d = document.getElementById('dm');
+      if (!d) { return; }
+      try {
+        var parse = function (c) {
+          var m = c && c.match(/[\d.]+/g);
+          return m && m.length >= 3 ? { r: +m[0], g: +m[1], b: +m[2], a: m.length > 3 ? +m[3] : 1 } : null;
+        };
+        var hsl = function (c) {
+          var r = c.r / 255, g = c.g / 255, b = c.b / 255;
+          var max = Math.max(r, g, b), min = Math.min(r, g, b), h = 0, s = 0, l = (max + min) / 2;
+          if (max !== min) {
+            var e = max - min;
+            s = l > 0.5 ? e / (2 - max - min) : e / (max + min);
+            h = max === r ? (g - b) / e + (g < b ? 6 : 0) : max === g ? (b - r) / e + 2 : (r - g) / e + 4;
+            h /= 6;
+          }
+          return { h: h, s: s, l: l, a: c.a };
+        };
+        var css = function (x, l, s) {
+          return 'hsla(' + (x.h * 360).toFixed(1) + ',' + (s * 100).toFixed(1) + '%,' + (l * 100).toFixed(1) + '%,' + x.a + ')';
+        };
+        var sides = ['Top', 'Right', 'Bottom', 'Left'];
+        d.querySelectorAll('*').forEach(function (el) {
+          var st = getComputedStyle(el), c, x;
+          if ((c = parse(st.backgroundColor)) && c.a > 0 && (x = hsl(c)).l > 0.45) {
+            el.style.setProperty('background-color', css(x, 0.08 + (1 - x.l) * 0.55, x.s * 0.8), 'important');
+          }
+          if ((c = parse(st.color)) && (x = hsl(c)).l < 0.5) {
+            el.style.setProperty('color', css(x, 0.92 - x.l * 0.5, x.s), 'important');
+          }
+          sides.forEach(function (side) {
+            if (st['border' + side + 'Width'] === '0px') { return; }
+            var b = parse(st['border' + side + 'Color']), y;
+            if (b && b.a > 0 && (y = hsl(b)).l > 0.6) {
+              el.style.setProperty('border-' + side.toLowerCase() + '-color', css(y, 0.28, y.s * 0.6), 'important');
+            }
+          });
+        });
+      } finally {
+        d.style.visibility = 'visible';
+      }
+    })()
+    """#
 
     /// Web addresses written out in the text but not made links by the sender's app become links.
     static let linkify = #"""

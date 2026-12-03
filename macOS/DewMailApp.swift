@@ -98,6 +98,7 @@ struct MailWindow: View {
             // The window shouldn't open typing into search (it's the first text field); ⌘K or a click puts you there.
             DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
+            AppearanceChoice.current.apply()   // light, dark or as the system is
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
             if let id = UserDefaults.standard.string(forKey: "DewMailPopOut") { openWindow(id: "conversation", value: id) }   // debug
         }

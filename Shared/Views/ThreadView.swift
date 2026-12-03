@@ -206,6 +206,9 @@ struct MessageCard: View {
     private let cardPadding: CGFloat = 14
     #endif
     @State private var cleaned: (html: String, removed: Int)?
+    /// Dark mode: this email in the sender's own colours (on white) rather than turned dark.
+    @State private var originalColors = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -248,7 +251,7 @@ struct MessageCard: View {
                     let images = allowImages ?? store.loadImages
                     let quoted = QuoteTrimmer.hasQuote(html: html)
                     imageBar(page: page, images: images)
-                    HTMLMessage(html: page, allowRemote: images, hideQuotes: quoted && !showQuoted)
+                    HTMLMessage(html: page, allowRemote: images, hideQuotes: quoted && !showQuoted, originalColors: originalColors)
                     if quoted { quoteToggle }
                 } else {
                     let split = QuoteTrimmer.split(text: message.body)
@@ -345,13 +348,22 @@ struct MessageCard: View {
     @ViewBuilder private func imageBar(page: String, images: Bool) -> some View {
         let hasRemote = page.range(of: "<img[^>]+src=[\"']?(https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil
         let removed = cleaned?.removed ?? 0
-        if hasRemote || removed > 0 {
+        let colors = scheme == .dark && emailHasOwnColors(page)
+        if hasRemote || removed > 0 || colors {
             HStack(spacing: 10) {
                 if hasRemote {
                     Button { allowImages = !images } label: {
                         Label(images ? "Hide images" : "Images are hidden. Load images", systemImage: images ? "photo" : "photo.badge.exclamationmark")
                     }
                     .buttonStyle(.borderless)
+                }
+                if colors {
+                    // A designed email turned dark can lose something (a dark logo on a see-through background).
+                    Button { originalColors.toggle() } label: {
+                        Label(originalColors ? "Dark colours" : "Original colours", systemImage: "circle.lefthalf.filled")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(originalColors ? "Turn this email's colours dark" : "Show this email in the sender's own colours")
                 }
                 if removed > 0 {
                     Label("\(removed) tracker\(removed == 1 ? "" : "s") blocked", systemImage: "hand.raised")

@@ -352,13 +352,31 @@ final class Tracker {
         if let subtitle { content.subtitle = subtitle }
         content.body = String(body.prefix(180))
         content.sound = .default
-        if let thread { content.threadIdentifier = thread; content.userInfo = ["thread": thread] }
+        if let thread {
+            content.threadIdentifier = thread
+            content.userInfo = ["thread": thread]
+            content.categoryIdentifier = mailCategory   // Archive, Mark as Read, Reply
+        }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }
 
+    /// New-mail notifications' buttons (the tracking server's pushes name it too).
+    static let mailCategory = "mail"
+
     static func requestNotifications() {
-        UNUserNotificationCenter.current().delegate = NotificationPresenter.shared
-        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let center = UNUserNotificationCenter.current()
+        center.delegate = NotificationPresenter.shared
+        center.requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
+        let actions: [UNNotificationAction] = [
+            UNNotificationAction(identifier: MailStore.NotificationButton.archive.rawValue, title: "Archive",
+                                 icon: UNNotificationActionIcon(systemImageName: "archivebox")),
+            UNNotificationAction(identifier: MailStore.NotificationButton.read.rawValue, title: "Mark as Read",
+                                 icon: UNNotificationActionIcon(systemImageName: "envelope.open")),
+            UNTextInputNotificationAction(identifier: MailStore.NotificationButton.reply.rawValue, title: "Reply",
+                                          icon: UNNotificationActionIcon(systemImageName: "arrowshape.turn.up.left"),
+                                          textInputButtonTitle: "Send", textInputPlaceholder: "Reply"),
+        ]
+        center.setNotificationCategories([UNNotificationCategory(identifier: mailCategory, actions: actions, intentIdentifiers: [])])
     }
 
     /// Non-ASCII subjects encoded for the header (RFC 2047).
@@ -386,6 +404,14 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
+        // A button (Archive, Mark as Read, Reply): done without opening Dew Mail.
+        if let button = MailStore.NotificationButton(rawValue: response.actionIdentifier), let thread = info["thread"] as? String {
+            let text = (response as? UNTextInputNotificationResponse)?.userText
+            // Opened in the background just for this, the store may still be starting.
+            for _ in 0..<50 where await MainActor.run(body: { MailStore.current == nil }) { try? await Task.sleep(for: .milliseconds(100)) }
+            await MailStore.current?.handle(button, thread: thread, reply: text)
+            return
+        }
         var keys: [String: String] = [:]
         if let thread = info["thread"] as? String { keys["thread"] = thread }
         if let message = info["message"] as? String { keys["message"] = message }
