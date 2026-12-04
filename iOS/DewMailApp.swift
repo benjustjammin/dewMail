@@ -59,16 +59,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     /// A silent push from the tracking server: conversations dealt with elsewhere (read, archived, deleted on the Mac
     /// or in Gmail). Their alerts come off the lock screen, then a quick refresh puts the badge right.
-    func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        guard let gone = info["tidy"] as? [String], !gone.isEmpty else { return .noData }
+    /// The push's contents (not safe to pass between threads) are read here, straight away on the main thread; only
+    /// the conversation IDs (plain strings) go on into the work that follows.
+    func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any],
+                     fetchCompletionHandler done: @escaping (UIBackgroundFetchResult) -> Void) {
+        guard let gone = info["tidy"] as? [String], !gone.isEmpty else { return done(.noData) }
         let threads = Set(gone)
-        let center = UNUserNotificationCenter.current()
-        let old = await center.deliveredNotifications()
-            .filter { threads.contains($0.request.content.userInfo["thread"] as? String ?? "") }
-            .map(\.request.identifier)
-        center.removeDeliveredNotifications(withIdentifiers: old)
-        await MailStore.current?.refresh()
-        return .newData
+        Task {
+            let center = UNUserNotificationCenter.current()
+            let old = await center.deliveredNotifications()
+                .filter { threads.contains($0.request.content.userInfo["thread"] as? String ?? "") }
+                .map(\.request.identifier)
+            center.removeDeliveredNotifications(withIdentifiers: old)
+            await MailStore.current?.refresh()
+            done(.newData)
+        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
