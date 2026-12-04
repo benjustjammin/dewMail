@@ -140,12 +140,14 @@ struct PhoneMail: View {
         .onChange(of: store.unreadCount) { store.updateBadge() }
         .onAppear { AppearanceChoice.current.apply() }   // light, dark or as the system is
         .onAppear {   // one asked for at launch (sample mode's -DewMailOpen)
+            if let id = store.requestedThread { TapLog.note("showing \(id) at launch") }
             if let id = store.requestedThread, sizeClass != .regular { path = [id] }
             store.requestedThread = nil
         }
         // A notification was tapped: show its conversation (full screen on the iPhone and folded Duo).
         .onChange(of: store.requestedThread) {
             guard let id = store.requestedThread else { return }
+            TapLog.note("showing \(id) (size class \(sizeClass == .regular ? "regular" : sizeClass == .compact ? "compact" : "unknown"), path was \(path.count))")
             if sizeClass != .regular { path = [id] }
             store.requestedThread = nil
         }

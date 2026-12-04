@@ -81,8 +81,16 @@ final class MailStore {
         NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
             let info = note.userInfo as? [String: String] ?? [:]
             MainActor.assumeIsolated {
+                TapLog.note("store heard the tap (store \(self == nil ? "gone" : "here"))")
                 NotificationPresenter.waiting = nil
                 self?.openFromNotification(thread: info["thread"], message: info["message"] ?? info["track"].flatMap { self?.tracker.messageID(forTrack: $0) })
+            }
+        }
+        // Debug: `-DewMailTapAfter t3` acts as if a notification about that conversation were tapped, 3 seconds in.
+        if let id = UserDefaults.standard.string(forKey: "DewMailTapAfter") {
+            let delay = UserDefaults.standard.object(forKey: "DewMailTapDelay") as? Double ?? 3
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: ["thread": id])
             }
         }
         // The inbox as it was (kept on this device), so it shows at once; then only what changed is fetched.
@@ -92,6 +100,7 @@ final class MailStore {
             startRefreshing()
             // Opened by tapping a notification, before Dew Mail was listening: show that email now.
             if let tapped = NotificationPresenter.waiting {
+                TapLog.note("store started with a tap waiting")
                 NotificationPresenter.waiting = nil
                 openFromNotification(thread: tapped["thread"], message: tapped["message"] ?? tapped["track"].flatMap { tracker.messageID(forTrack: $0) })
             }
@@ -1710,8 +1719,37 @@ final class MailStore {
 
     /// The buttons on a new-mail notification: done here and sent to Gmail straight away (iOS gives a few seconds in
     /// the background; without a connection the change waits like any other).
-    enum NotificationButton: String {
-        case archive = "mail.archive", read = "mail.read", reply = "mail.reply"
+    enum NotificationButton: String, CaseIterable, Identifiable {
+        case archive = "mail.archive", delete = "mail.delete", read = "mail.read", reply = "mail.reply"
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .archive: "Archive"
+            case .delete: "Delete"
+            case .read: "Mark as Read"
+            case .reply: "Reply"
+            }
+        }
+        var symbol: String {
+            switch self {
+            case .archive: "archivebox"
+            case .delete: "trash"
+            case .read: "envelope.open"
+            case .reply: "arrowshape.turn.up.left"
+            }
+        }
+
+        /// The ones on new-mail alerts (Settings → Notifications), in this order.
+        static var chosen: [NotificationButton] {
+            get {
+                guard let saved = UserDefaults.standard.stringArray(forKey: "notificationButtons") else { return [.archive, .read, .reply] }
+                return allCases.filter { saved.contains($0.rawValue) }
+            }
+            set {
+                UserDefaults.standard.set(newValue.map(\.rawValue), forKey: "notificationButtons")
+                Tracker.setUpAlertButtons()
+            }
+        }
     }
 
     func handle(_ button: NotificationButton, thread id: MailThread.ID, reply text: String?) async {
@@ -1726,6 +1764,9 @@ final class MailStore {
             if let thread = threads.first(where: { $0.id == id }), thread.labels.contains("SENT") || thread.latest.isFromMe { markDone(thread) }
             update(id) { $0.isArchived = true; $0.isStarred = false; $0.labels.remove("INBOX"); if alsoRead { $0.isUnread = false } }
             remote(.modify(id, remove: ["INBOX", "STARRED"] + (alsoRead ? ["UNREAD"] : [])))
+        case .delete:
+            update(id) { $0.labels.insert("TRASH"); $0.labels.remove("INBOX"); $0.isArchived = true }
+            remote(.trash(id))
         case .reply:
             let words = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !words.isEmpty else { return }
@@ -1785,7 +1826,11 @@ final class MailStore {
                 if id == nil, let messageID { id = try? await gmail.threadID(ofMessage: messageID) }
                 if let id, !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }
             }
-            guard let id, let thread = threads.first(where: { $0.id == id }) else { return }
+            guard let id, let thread = threads.first(where: { $0.id == id }) else {
+                TapLog.note("gave up: conversation \(id ?? "unknown") not found (signed in: \(isSignedIn), \(threads.count) conversations)")
+                return
+            }
+            TapLog.note("opening \(id)")
             focusMessage = messageID   // that email, open and in view
             open(thread)
             requestedThread = id   // iPhone: show it full screen

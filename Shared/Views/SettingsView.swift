@@ -80,6 +80,19 @@ struct SettingsView: View {
     }
 }
 
+/// "Dew Mail 1.0 (Build 31)": which version this is, at the foot of Account.
+private struct VersionNote: View {
+    var body: some View {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? "?"
+        let build = info["CFBundleVersion"] as? String ?? "?"
+        Text("Dew Mail \(version) (Build \(build))")
+            .font(.footnote).foregroundStyle(.tertiary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
 /// A last line on per-device pages, so it's clear these aren't account-wide.
 private struct ThisDeviceNote: View {
     var body: some View {
@@ -160,6 +173,7 @@ private struct AccountSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             #endif
+            Section { } footer: { VersionNote() }
         }
         .formStyle(.grouped)
         .onAppear { key = store.tracker.key; host = store.tracker.host }
@@ -239,6 +253,7 @@ private struct WritingSettings: View {
 
 private struct NotificationSettings: View {
     @Environment(MailStore.self) private var store
+    @State private var buttons = MailStore.NotificationButton.chosen
 
     var body: some View {
         Form {
@@ -256,6 +271,25 @@ private struct NotificationSettings: View {
                 #else
                 Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them.")
                     .font(.footnote).foregroundStyle(.secondary)
+                #endif
+            }
+            Section {
+                ForEach(MailStore.NotificationButton.allCases) { button in
+                    Toggle(isOn: Binding(get: { buttons.contains(button) }, set: { on in
+                        if on { buttons.append(button) } else { buttons.removeAll { $0 == button } }
+                        MailStore.NotificationButton.chosen = buttons
+                    })) {
+                        Label(button.title, systemImage: button.symbol)
+                    }
+                }
+            } header: {
+                Text("Alert buttons")
+            } footer: {
+                #if os(iOS)
+                Text("What's offered when you press and hold a new-mail alert (or swipe it left and tap Options).")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #else
+                Text("What's offered under Options on a new-mail alert.").font(.footnote).foregroundStyle(.secondary)
                 #endif
             }
             Section {
