@@ -1142,14 +1142,14 @@ final class MailStore {
     /// Starts an email. A reply goes to whoever you're talking to, from the address they wrote to, with that
     /// address's signature; on the Mac it opens at the bottom of the conversation, and new emails in their own window.
     /// `all`: Reply All, to everyone on the email (in To and Cc as they were), less you.
-    func compose(replyingTo thread: MailThread? = nil, all: Bool = false) {
+    func compose(replyingTo thread: MailThread? = nil, all: Bool = false, message: Message? = nil) {
         // A reply already started in this conversation: carry on with it rather than starting a second.
-        if let thread, !all, let existing = drafts(in: thread.id).first {
+        if let thread, !all, message == nil, let existing = drafts(in: thread.id).first {
             if draft?.replyTo?.id == thread.id { return }   // it's already open
             Task { await openDraft(existing) }
             return
         }
-        self.draft = newDraft(replyingTo: thread, all: all)
+        self.draft = newDraft(replyingTo: thread, all: all, message: message)
         #if os(macOS)
         isComposing = thread == nil
         #else
@@ -1159,15 +1159,21 @@ final class MailStore {
 
     /// A new email, or a reply to a conversation: to whoever you're talking to (or everyone), from the address they
     /// wrote to, with that address's signature.
-    private func newDraft(replyingTo thread: MailThread?, all: Bool) -> Draft {
+    private func newDraft(replyingTo thread: MailThread?, all: Bool, message: Message? = nil) -> Draft {
         var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
         draft.from = defaultAlias?.id
         if let thread {
             draft.replyTo = thread
-            let other = thread.messages.last(where: { !$0.isFromMe })
-            draft.to = (other.map { [$0.from] } ?? thread.latest.to).map(\.email).joined(separator: ", ")
+            if let message, message.id != thread.latest.id {
+                // An email further up: back to whoever sent it (or, one of yours, to whoever it went to).
+                draft.replyMessageID = message.id
+                draft.to = (message.isFromMe ? message.to : [message.from]).map(\.email).joined(separator: ", ")
+            } else {
+                let other = thread.messages.last(where: { !$0.isFromMe })
+                draft.to = (other.map { [$0.from] } ?? thread.latest.to).map(\.email).joined(separator: ", ")
+            }
             if all {
-                let (to, cc) = replyAllPeople(thread)
+                let (to, cc) = replyAllPeople(thread, message: message)
                 draft.to = to.map(\.email).joined(separator: ", ")
                 draft.cc = cc.map(\.email).joined(separator: ", ")
             }
@@ -1182,7 +1188,7 @@ final class MailStore {
     }
 
     /// Everyone on the email you're answering, less you: its sender and To in To, its Cc in Cc (each person once).
-    func replyAllPeople(_ thread: MailThread) -> (to: [Person], cc: [Person]) {
+    func replyAllPeople(_ thread: MailThread, message: Message? = nil) -> (to: [Person], cc: [Person]) {
         let me = myAddresses.union(thread.messages.filter(\.isFromMe).map { $0.from.email.lowercased() })
         var seen = Set<String>()
         func keep(_ people: [Person]) -> [Person] {
@@ -1191,14 +1197,14 @@ final class MailStore {
                 return !key.isEmpty && !me.contains(key) && seen.insert(key).inserted
             }
         }
-        let answering = thread.messages.last(where: { !$0.isFromMe }) ?? thread.latest
+        let answering = message ?? thread.messages.last(where: { !$0.isFromMe }) ?? thread.latest
         let to = keep((answering.isFromMe ? [] : [answering.from]) + answering.to)
         return (to, keep(answering.cc ?? []))
     }
 
     /// Whether Reply All would reach more than one person.
-    func canReplyAll(_ thread: MailThread) -> Bool {
-        let (to, cc) = replyAllPeople(thread)
+    func canReplyAll(_ thread: MailThread, message: Message? = nil) -> Bool {
+        let (to, cc) = replyAllPeople(thread, message: message)
         return to.count + cc.count > 1
     }
 
@@ -1450,14 +1456,14 @@ final class MailStore {
             try await tracker.register(trackID!, links: links,
                                        alert: draft.notify ? Tracker.alertText(subject: draft.subject, to: Self.names(draft.to)) : nil)
         }
-        let quote = reply.map { thread in
-            Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body)
+        let quote = draft.answering.map { answered in
+            Tracker.Quote(date: answered.date, from: answered.from, html: answered.html, text: answered.body)
         } ?? draft.forwardOf.map { thread in
             Tracker.Quote(date: thread.latest.date, from: thread.latest.from, html: thread.latest.html, text: thread.latest.body,
                           forwarded: true, subject: thread.subject, to: thread.latest.to + (thread.latest.cc ?? []))
         }
         let raw = tracker.compose(from: from, to: to, cc: cc, bcc: bcc, subject: draft.subject, body: RichText.plain(draft.body), signature: signature,
-                                  quote: quote, inReplyTo: reply?.latest.messageID, trackID: trackID, links: links,
+                                  quote: quote, inReplyTo: draft.answering?.messageID, trackID: trackID, links: links,
                                   attachments: draft.attachments, richBody: draft.body,
                                   extraHeaders: forDraft || sendAt != nil ? [draftSettingsHeader(draft, sendAt: sendAt, trackID: trackID)] : [],
                                   messageID: messageID)
@@ -1697,7 +1703,8 @@ final class MailStore {
         } else {
             for thread in fresh {
                 Tracker.notify(id: "mail.\(thread.latest.id)", title: thread.correspondent.displayName, subtitle: thread.subject,
-                               body: thread.latest.body.replacingOccurrences(of: "\n", with: " "), thread: thread.id)
+                               body: thread.latest.body.replacingOccurrences(of: "\n", with: " "), thread: thread.id,
+                               message: thread.latest.id)
             }
         }
     }
@@ -1772,11 +1779,15 @@ final class MailStore {
         mailbox = .inbox
         searchText = ""
         Task {
+            // Opened by the tap, the network may still be waking (or a moment behind the alert): keep trying a while.
             var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
-            if id == nil, let messageID { id = try? await gmail.threadID(ofMessage: messageID) }
-            guard let id else { return }
-            if !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }
-            guard let thread = threads.first(where: { $0.id == id }) else { return }
+            for attempt in 0..<8 where id == nil || !threads.contains(where: { $0.id == id }) {
+                if attempt > 0 { try? await Task.sleep(for: .seconds(1.5)) }
+                if id == nil, let messageID { id = try? await gmail.threadID(ofMessage: messageID) }
+                if let id, !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }
+            }
+            guard let id, let thread = threads.first(where: { $0.id == id }) else { return }
+            focusMessage = messageID   // that email, open and in view
             open(thread)
             requestedThread = id   // iPhone: show it full screen
             #if os(macOS)
@@ -1810,6 +1821,8 @@ final class MailStore {
 
     /// A conversation to bring on screen (the iPhone's navigation watches this).
     var requestedThread: MailThread.ID?
+    /// An email in it to show open and scrolled to (the one a notification was about); the conversation takes it.
+    var focusMessage: Message.ID?
 
     // MARK: Scheduled
 
@@ -2059,6 +2072,13 @@ extension GoogleAuth.AuthError: Equatable {
 /// An email being written.
 struct Draft {
     var replyTo: MailThread?
+    /// The email in the conversation it answers (one picked further up); nil: the newest.
+    var replyMessageID: Message.ID?
+    /// That email: its sender and recipients are who the reply goes to, and it's the one quoted underneath.
+    var answering: Message? {
+        guard let thread = replyTo else { return nil }
+        return replyMessageID.flatMap { id in thread.messages.first { $0.id == id } } ?? thread.latest
+    }
     /// Forwarding this conversation's newest email (its text and attachments come along).
     var forwardOf: MailThread?
     var to = ""

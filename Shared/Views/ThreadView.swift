@@ -37,6 +37,17 @@ struct ThreadView: View {
     /// The widest a conversation gets (lines any longer are hard to read); it grows with the text.
     static var readingWidth: CGFloat { 780 * TextScale.shared.fit }
 
+    @State private var scrollTarget: Message.ID?
+    /// Mac: the pane's own width when you've dragged it (the email fills it); nil: the usual reading width.
+    @Environment(\.readingWidth) private var readingWidth
+
+    private func showFocusedMessage() {
+        guard let id = store.focusMessage, thread.messages.contains(where: { $0.id == id }) else { return }
+        store.focusMessage = nil
+        expanded.insert(id)
+        scrollTarget = id
+    }
+
     var body: some View {
         ScrollViewReader { scroller in
             ScrollView {
@@ -102,6 +113,7 @@ struct ThreadView: View {
                     ForEach(inWindow ? [thread.latest] : store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
                         let open = message.id == thread.latest.id || expanded.contains(message.id)
                         MessageCard(message: message, open: open)
+                            .id(message.id)
                             .onTapGesture {
                                 guard message.id != thread.latest.id else { return }
                                 withAnimation(.snappy(duration: 0.18)) { if open { expanded.remove(message.id) } else { expanded.insert(message.id) } }
@@ -113,7 +125,7 @@ struct ThreadView: View {
                 .padding(.horizontal, compactPadding ? 8 : 22)
                 .padding(.vertical, 16)
                 .padding(.top, duo ? 22 : 0)   // no top bar on the Duo: room from the screen's edge
-                .frame(maxWidth: Self.readingWidth, alignment: .leading)
+                .frame(maxWidth: readingWidth ?? Self.readingWidth, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             // Once the actions at the top have scrolled out of sight, they float at the bottom (until you scroll
@@ -146,9 +158,17 @@ struct ThreadView: View {
             }
             .animation(.snappy(duration: 0.2), value: store.draft?.replyTo?.id == thread.id && !store.isComposing)
             #endif
+            .onChange(of: scrollTarget) {
+                guard let id = scrollTarget else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { withAnimation { scroller.scrollTo(id, anchor: .top) } }
+                scrollTarget = nil
+            }
         }
         .background(Theme.background.ignoresSafeArea())
         .onAppear { if UserDefaults.standard.bool(forKey: "DewMailActionsBelow") { actionsBelow = true } }   // debug: screenshots
+        // From a notification: its email open (even one further up the conversation) and in view.
+        .onAppear { showFocusedMessage() }
+        .onChange(of: store.focusMessage) { showFocusedMessage() }
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -239,6 +259,7 @@ struct MessageCard: View {
                 }
                 Spacer(minLength: 8)
                 if open, !message.isFromMe, message.unsubscribe != nil { UnsubscribeButton(message: message) }
+                if open { MessageReplyMenu(message: message) }
                 Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
             }
             if open, showDetails { details.transition(.opacity.combined(with: .move(edge: .top))) }
@@ -249,12 +270,12 @@ struct MessageCard: View {
                 if let html = message.html {
                     let page = cleaned?.html ?? html
                     let images = allowImages ?? store.loadImages
-                    let quoted = QuoteTrimmer.hasQuote(html: html)
+                    let quoted = QuoteTrimmer.hasQuote(html: html, subject: message.subject)
                     imageBar(page: page, images: images)
                     HTMLMessage(html: page, allowRemote: images, hideQuotes: quoted && !showQuoted, originalColors: originalColors)
                     if quoted { quoteToggle }
                 } else {
-                    let split = QuoteTrimmer.split(text: message.body)
+                    let split = QuoteTrimmer.split(text: message.body, subject: message.subject)
                     Text(Self.linked(showQuoted || !split.trimmed ? message.body : split.main))
                         .font(.dm(size: 13.5))
                         .lineSpacing(2.5)
@@ -765,4 +786,42 @@ private struct UnsubscribeButton: View {
             }
         }
     }
+}
+
+/// On each open email in a conversation: reply to that one (its sender, and it's what's quoted); the menu adds
+/// Reply All when it went to others too. Earlier emails can have had more people on them than the newest.
+private struct MessageReplyMenu: View {
+    @Environment(MailStore.self) private var store
+    let message: Message
+
+    var body: some View {
+        if let thread = store.threads.first(where: { $0.messages.contains { $0.id == message.id } }) {
+            Menu {
+                Button("Reply", systemImage: "arrowshape.turn.up.left") { store.compose(replyingTo: thread, message: message) }
+                if store.canReplyAll(thread, message: message) {
+                    Button("Reply All", systemImage: "arrowshape.turn.up.left.2") {
+                        store.compose(replyingTo: thread, all: true, message: message)
+                    }
+                }
+            } label: {
+                Image(systemName: store.canReplyAll(thread, message: message) ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left")
+                    .font(.dm(size: 11, weight: .medium))
+            } primaryAction: {
+                store.compose(replyingTo: thread, message: message)
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.visible)
+            #endif
+            .fixedSize()
+            .foregroundStyle(.secondary)
+            .help("Reply to this email (the arrow beside it: Reply All)")
+            .accessibilityLabel("Reply to this email")
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// How wide a conversation's emails may get (nil: the usual reading width).
+    @Entry var readingWidth: CGFloat? = nil
 }

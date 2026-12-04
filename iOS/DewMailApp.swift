@@ -57,6 +57,20 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         Task { await Tracker.registerDevice(token) }
     }
 
+    /// A silent push from the tracking server: conversations dealt with elsewhere (read, archived, deleted on the Mac
+    /// or in Gmail). Their alerts come off the lock screen, then a quick refresh puts the badge right.
+    func application(_ application: UIApplication, didReceiveRemoteNotification info: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        guard let gone = info["tidy"] as? [String], !gone.isEmpty else { return .noData }
+        let threads = Set(gone)
+        let center = UNUserNotificationCenter.current()
+        let old = await center.deliveredNotifications()
+            .filter { threads.contains($0.request.content.userInfo["thread"] as? String ?? "") }
+            .map(\.request.identifier)
+        center.removeDeliveredNotifications(withIdentifiers: old)
+        await MailStore.current?.refresh()
+        return .newData
+    }
+
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         UserDefaults.standard.set(false, forKey: "pushRegistered")   // the app's own alerts carry on
     }

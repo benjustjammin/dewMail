@@ -77,8 +77,9 @@ def push(message: str, kind: str, body: str):
                        "sound": "default", "thread-id": "tracking"}, "track": message}, f"{message}.{kind}")
 
 
-def send_push(payload: dict, collapse: str):
-    """Sends an alert to every registered iPhone; forgets ones Apple says are gone."""
+def send_push(payload: dict, collapse: str, background: bool = False):
+    """Sends an alert to every registered iPhone; forgets ones Apple says are gone. `background`: a silent push that
+    wakes the app briefly instead (Apple wants it marked as such, at low priority)."""
     if not (APNS_KEY_FILE and APNS_KEY_ID and APNS_TEAM_ID):
         return
     import httpx                         # HTTP/2, which Apple's push service requires
@@ -89,8 +90,9 @@ def send_push(payload: dict, collapse: str):
             for token, env in devices:
                 host = "api.sandbox.push.apple.com" if env == "sandbox" else "api.push.apple.com"
                 reply = client.post(f"https://{host}/3/device/{token}", json=payload, headers={
-                    "authorization": f"bearer {apns_token()}", "apns-topic": APNS_TOPIC, "apns-push-type": "alert",
-                    "apns-priority": "10", "apns-collapse-id": collapse[:64]})
+                    "authorization": f"bearer {apns_token()}", "apns-topic": APNS_TOPIC,
+                    "apns-push-type": "background" if background else "alert",
+                    "apns-priority": "5" if background else "10", "apns-collapse-id": collapse[:64]})
                 if reply.status_code == 410 or (reply.status_code == 400 and "BadDeviceToken" in reply.text):
                     with LOCK:
                         DB.execute("DELETE FROM devices WHERE token = ?", (token,))
@@ -146,7 +148,10 @@ def check_mail(client):
             with LOCK:
                 DB.execute("UPDATE gmail SET history = ?", (profile.json()["historyId"],))
         return
-    reply = gmail_get(client, "/history", {"startHistoryId": row[1], "historyTypes": "messageAdded", "labelId": "INBOX"})
+    # New mail, and mail dealt with anywhere (read, archived, deleted, spam), so the iPhone can clear its alerts.
+    reply = gmail_get(client, "/history", [("startHistoryId", row[1]), ("historyTypes", "messageAdded"),
+                                           ("historyTypes", "labelRemoved"), ("historyTypes", "labelAdded"),
+                                           ("historyTypes", "messageDeleted")])
     if reply is None:
         return
     if reply.status_code == 404:         # too far back for Gmail: start again from now
@@ -157,7 +162,8 @@ def check_mail(client):
         print("gmail history:", reply.status_code, reply.text[:200])
         return
     data = reply.json()
-    added = [m["message"] for h in data.get("history", []) for m in h.get("messagesAdded", [])]
+    history = data.get("history", [])
+    added = [m["message"] for h in history for m in h.get("messagesAdded", [])]
     for new in added:
         labels = set(new.get("labelIds", []))
         if "INBOX" not in labels or "UNREAD" not in labels or labels & {"SENT", "DRAFT", "SPAM", "TRASH"}:
@@ -180,11 +186,30 @@ def check_mail(client):
             alert["subtitle"], alert["body"] = alert["body"], snippet[:180]
         thread = message.get("threadId", new.get("threadId", ""))
         # "category": the app's Archive, Mark as Read and Reply buttons.
-        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail"}, "thread": thread},
-                  "mail." + new["id"])
+        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail"}, "thread": thread,
+                   "message": new["id"]}, "mail." + new["id"])
+    tidy_alerts(history)
     if data.get("historyId"):
         with LOCK:
             DB.execute("UPDATE gmail SET history = ?", (data["historyId"],))
+
+
+def tidy_alerts(history: list):
+    """Conversations you were alerted about and have since dealt with (read, archived, deleted, marked as spam, here
+    or on any device): a silent push tells the iPhone, which takes their alerts off the lock screen."""
+    dealt = [m["message"] for h in history for m in h.get("labelsRemoved", [])
+             if set(m.get("labelIds", [])) & {"UNREAD", "INBOX"}]
+    dealt += [m["message"] for h in history for m in h.get("labelsAdded", [])
+              if set(m.get("labelIds", [])) & {"TRASH", "SPAM"}]
+    dealt += [m["message"] for h in history for m in h.get("messagesDeleted", [])]
+    threads = set()
+    for message in dealt:
+        with LOCK:
+            alerted = DB.execute("SELECT 1 FROM pushed WHERE id = ? AND kind = 'mail'", (message.get("id", ""),)).fetchone()
+        if alerted and message.get("threadId"):
+            threads.add(message["threadId"])
+    if threads:
+        send_push({"aps": {"content-available": 1}, "tidy": sorted(threads)}, "tidy", background=True)
 
 
 def watch_mail():

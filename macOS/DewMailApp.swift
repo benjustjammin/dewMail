@@ -61,6 +61,10 @@ struct MailWindow: View {
     @Environment(\.dismissWindow) private var dismissWindow
     @FocusState private var searchFocused: Bool
     @State private var showingShortcuts = false
+    /// The conversation pane's width, once you've dragged the divider (0: automatic). Kept between launches.
+    @AppStorage("paneWidth") private var paneWidth: Double = 0
+    /// The width as the divider is being dragged (from where it started).
+    @State private var dragStart: Double?
 
     var body: some View {
         @Bindable var store = store
@@ -94,12 +98,22 @@ struct MailWindow: View {
                     InboxView()
                         .transaction { $0.animation = nil }
                     if let thread = store.selected {
-                        Divider()
-                        // Half the window, but no wider than the email's reading width: the list has the rest.
+                        let width = paneWidth(in: window.size.width)
+                        PaneDivider()
+                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                                .onChanged { drag in
+                                    let start = dragStart ?? width
+                                    dragStart = start
+                                    paneWidth = clampPane(start - drag.translation.width, in: window.size.width)
+                                }
+                                .onEnded { _ in dragStart = nil })
+                            .onTapGesture(count: 2) { paneWidth = 0 }   // back to automatic
+                        // Automatic: half the window, but no wider than the email's reading width; the list has the
+                        // rest. Dragged: what you chose, and the email widens to fill it.
                         ThreadView(thread: thread)
                             .id(thread.id)   // each conversation starts folded and scrolled to the top
-                            .frame(width: min(max(window.size.width * 0.5, 440), window.size.width - 360,
-                                              ThreadView.readingWidth))
+                            .environment(\.readingWidth, paneWidth > 0 ? .infinity : ThreadView.readingWidth)
+                            .frame(width: width)
                             .transition(.opacity)
                     }
                 }
@@ -132,6 +146,17 @@ struct MailWindow: View {
 }
 
 extension MailWindow {
+    /// The conversation pane's width in a window this wide: the one you dragged to, or automatic.
+    func paneWidth(in window: CGFloat) -> CGFloat {
+        if paneWidth > 0 { return clampPane(paneWidth, in: window) }
+        return min(max(window * 0.5, 440), window - 360, ThreadView.readingWidth)
+    }
+
+    /// At least 440 for the email, and at least 360 left for the list.
+    func clampPane(_ width: Double, in window: CGFloat) -> Double {
+        min(max(width, 440), max(Double(window) - 360, 440))
+    }
+
     /// Two-finger swipes over an email (the trackpad's sideways scroll) swipe it; Esc closes the open email and goes
     /// back to the list (a menu shortcut alone misses Esc when the email's web view has the keyboard).
     func installEventMonitors() {
@@ -322,5 +347,23 @@ struct ComposeWindow: View {
         guard let draft = store.draft else { return "New Email" }
         if !draft.subject.isEmpty { return draft.subject }
         return draft.replyTo != nil ? "Reply" : draft.forwardOf != nil ? "Forward" : "New Email"
+    }
+}
+
+/// The line between the list and the open email: drag it to resize the email (double-click: automatic again).
+struct PaneDivider: View {
+    @State private var hovering = false
+
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(hovering ? 0.18 : 0.08))
+            .frame(width: 1)
+            .padding(.horizontal, 4)   // an easier target than the hairline itself
+            .contentShape(Rectangle())
+            .onHover { inside in
+                hovering = inside
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .help("Drag to resize; double-click for automatic")
     }
 }

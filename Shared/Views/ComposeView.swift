@@ -89,8 +89,8 @@ struct ComposeView: View {
                 HStack(spacing: 12) {
                     signaturePicker
                     Spacer(minLength: 0)
-                    if let reply, !inline {
-                        Text("Replying to \(reply.latest.from.displayName)'s email of \(reply.latest.date.formatted(date: .abbreviated, time: .omitted))")
+                    if let answered = store.draft?.answering, !inline {
+                        Text("Replying to \(answered.from.displayName)'s email of \(answered.date.formatted(date: .abbreviated, time: .omitted))")
                             .font(.dm(size: 11)).foregroundStyle(.tertiary).lineLimit(1)
                     }
                 }

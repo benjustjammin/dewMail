@@ -134,6 +134,7 @@ private enum WebBoxSetup {
         guard coordinator.loaded != key else { return }
         coordinator.loaded = key
         coordinator.adaptsToDark = dark && !original
+        coordinator.hidesQuotes = hideQuotes
         Task {
             let rules = view.configuration.userContentController
             rules.removeAllContentRuleLists()
@@ -162,12 +163,15 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
     var loaded: String?
     /// Dark mode (not Original colours): turn the sender's colours dark once it's loaded.
     var adaptsToDark = false
+    /// Tucking quoted history away: besides the known containers (CSS), find one written out as text.
+    var hidesQuotes = false
     private var lastWidth: CGFloat = 0
 
     init(height: Binding<CGFloat>) { self.height = height }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.evaluateJavaScript(Self.linkify)
+        if hidesQuotes { webView.evaluateJavaScript(Self.hideTextQuote) }
         if adaptsToDark { webView.evaluateJavaScript(Self.adaptToDark) }
         // Now, and again as images arrive (they change the height after the page has "finished").
         measure(webView)
@@ -241,6 +245,37 @@ private final class Coordinator: NSObject, WKNavigationDelegate {
         });
       } finally {
         d.style.visibility = 'visible';
+      }
+    })()
+    """#
+
+    /// Quoted history that isn't in a recognisable container (Outlook on Windows puts a plain "From: … Sent: …" block
+    /// above it): the first block that starts like that, and everything after it, is hidden. Never all of it: if
+    /// nothing would be left above, it all stays.
+    static let hideTextQuote = #"""
+    (function () {
+      var d = document.getElementById('dm');
+      if (!d) { return; }
+      var header = /^\s*(From|Von|De|Van):\s[\s\S]{1,400}?\b(Sent|Date|Gesendet|Datum|Envoy[ée]|Verzonden):/i;
+      var onWrote = /^\s*On\s[\s\S]{5,300}?wrote:\s*$/i;
+      var original = /^\s*-{2,}\s*Original Message\s*-{2,}/i;
+      var blocks = d.querySelectorAll('div, p, table, blockquote, font, span'), start = null;
+      for (var i = 0; i < blocks.length; i++) {
+        var t = blocks[i].textContent || '';
+        if (t.length > 2000) { continue; }
+        if (header.test(t) || onWrote.test(t) || original.test(t)) { start = blocks[i]; break; }
+      }
+      if (!start) { return; }
+      var above = document.createRange();
+      above.setStart(d, 0);
+      above.setEndBefore(start);
+      if (!above.toString().trim()) { return; }
+      var hide = function (el) { if (el.style) { el.style.setProperty('display', 'none', 'important'); } };
+      var before = start.previousElementSibling;
+      if (before && before.tagName === 'HR') { hide(before); }
+      hide(start);
+      for (var node = start; node && node !== d; node = node.parentElement) {
+        for (var next = node.nextElementSibling; next; next = next.nextElementSibling) { hide(next); }
       }
     })()
     """#

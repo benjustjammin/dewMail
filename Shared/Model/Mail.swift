@@ -282,7 +282,9 @@ struct MailThread: Identifiable, Hashable, Codable {
     /// Who to show in the list: the other people in the conversation.
     var correspondent: Person { messages.last(where: { !$0.isFromMe })?.from ?? latest.to.first ?? latest.from }
     /// The newest email you sent with tracking on (the inbox shows how that one's doing, as Newton does).
-    var tracking: Tracking? { messages.last { $0.tracking != nil }?.tracking }
+    /// The drop in the list: the newest email's own read tracking, when it's one of yours. Once they've written back
+    /// (or yours went untracked) there's nothing to show; each email in the conversation keeps its own drop.
+    var tracking: Tracking? { latest.isFromMe ? latest.tracking : nil }
     /// In Gmail's Bin or Spam: shown only there.
     var isInBin: Bool { labels.contains("TRASH") }
     var isSpam: Bool { labels.contains("SPAM") }

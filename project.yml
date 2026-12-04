@@ -124,7 +124,7 @@ targets:
         # Downloaded attachments show in Files, under On My iPhone › Dew Mail.
         UIFileSharingEnabled: true
         # Checks for opens and clicks now and then while Dew Mail is closed.
-        UIBackgroundModes: [fetch]
+        UIBackgroundModes: [fetch, remote-notification]
         BGTaskSchedulerPermittedIdentifiers: [com.automate.dewmail.refresh]
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]

@@ -346,7 +346,7 @@ final class Tracker {
     }
 
     /// A notification (new mail; grouped by conversation).
-    static func notify(id: String, title: String, subtitle: String? = nil, body: String, thread: String? = nil) {
+    static func notify(id: String, title: String, subtitle: String? = nil, body: String, thread: String? = nil, message: String? = nil) {
         let content = UNMutableNotificationContent()
         content.title = title
         if let subtitle { content.subtitle = subtitle }
@@ -354,7 +354,7 @@ final class Tracker {
         content.sound = .default
         if let thread {
             content.threadIdentifier = thread
-            content.userInfo = ["thread": thread]
+            content.userInfo = message.map { ["thread": thread, "message": $0] } ?? ["thread": thread]
             content.categoryIdentifier = mailCategory   // Archive, Mark as Read, Reply
         }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
