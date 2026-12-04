@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (30)</title>
+      <sparkle:version>30</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Small tidy-ups behind the scenes.</description>
+      <pubDate>Fri, 04 Dec 2026 10:45:05 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-30/DewMail.dmg" sparkle:edSignature="4qaif02Mo8QjT4xe6YSQgMwrM2KvfIM1EGy9GDu1C4ZLEzL+oAkQo59cS1RIaomS9J57ylR8ZT5+In4n1ZuJBw==" length="2958426" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (29)</title>
       <sparkle:version>29</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
