@@ -1444,7 +1444,6 @@ final class MailStore {
     /// Builds the email (tracking registered, signature, quote, attachments) ready for Gmail.
     private func prepare(_ draft: Draft, forDraft: Bool = false, sendAt: Date? = nil, fixedTrackID: String? = nil,
                          messageID: String? = nil, includeBcc: Bool = true) async throws -> (raw: Data, trackID: String?) {
-        let reply = draft.replyTo
         let to = Self.people(draft.to), cc = Self.people(draft.cc), bcc = includeBcc ? Self.people(draft.bcc) : []
         let signature = signatures.all.first { $0.id == draft.signatureID }?.html
         let from = aliases.first { $0.id == draft.from }?.person ?? Person(name: "", email: auth.email ?? "")
