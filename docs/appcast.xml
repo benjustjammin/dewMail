@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (31)</title>
+      <sparkle:version>31</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Delete right from a new-mail notification, and choose which buttons alerts show in Settings → Notifications. The version and build number are at the foot of Settings → Account.</description>
+      <pubDate>Fri, 04 Dec 2026 14:01:14 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-31/DewMail.dmg" sparkle:edSignature="oTAQOylWPVvZZgU0qSLcHqDM4r1ogWUH/OtRIEMHIO9NUqRV825yrCWcUvY6/EuPYMMmsO/dSyFby6VL9bOkAQ==" length="2968628" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (30)</title>
       <sparkle:version>30</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
