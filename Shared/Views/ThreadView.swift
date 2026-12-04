@@ -150,10 +150,10 @@ struct ThreadView: View {
             #if os(macOS)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let draft = store.draft, draft.replyTo?.id == thread.id, !store.isComposing {
+                    // The email you're answering stays where you were reading it.
                     ComposeView(inline: true)
                         .padding(.horizontal, 14).padding(.bottom, 14)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
-                        .onAppear { withAnimation { scroller.scrollTo("end") } }
                 }
             }
             .animation(.snappy(duration: 0.2), value: store.draft?.replyTo?.id == thread.id && !store.isComposing)

@@ -1,5 +1,16 @@
 import Foundation
 
+extension URLSession {
+    /// Dew Mail's connection to Google and the tracking server. A request gives up after 20 seconds without hearing
+    /// anything (not 60): on a phone just woken, a connection kept from before sleep can be dead, and waiting a minute
+    /// on it is what left the app stuck. `flush` on coming back starts every next request on a fresh connection.
+    static let mail: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 20
+        return URLSession(configuration: configuration)
+    }()
+}
+
 /// The bits of the Gmail API Dew Mail uses: list conversations, read one, change its labels (star, read, archive) and
 /// send. Lists are fetched light (headers and Gmail's snippet); a conversation's full text comes when it's opened.
 @MainActor
@@ -294,7 +305,7 @@ struct GmailAPI {
     private func perform(_ request: URLRequest) async throws -> [String: Any] {
         var request = request
         request.setValue("Bearer " + (try await auth.token()), forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.mail.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         let json = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
         guard (200..<300).contains(status) else {

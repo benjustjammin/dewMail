@@ -42,7 +42,7 @@ final class Tracker {
 
     /// Sends it, and whether the server said yes.
     nonisolated private static func accepted(_ request: URLRequest?) async -> Bool {
-        guard let request, let (_, response) = try? await URLSession.shared.data(for: request) else { return false }
+        guard let request, let (_, response) = try? await URLSession.mail.data(for: request) else { return false }
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
@@ -254,7 +254,7 @@ final class Tracker {
         // First check on this device: catch up on history quietly rather than notifying about old opens.
         let since = firstTime ? 0 : local.double(forKey: "trackSince")
         guard let request = Self.serverRequest(host: host, key: key, "/v1/events?since=\(since)"),
-              let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+              let (data, response) = try? await URLSession.mail.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let events = json["events"] as? [[String: Any]] else { return false }
         local.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")

@@ -40,7 +40,7 @@ struct CalendarAPI {
     private func request(_ request: URLRequest) async throws -> [String: Any] {
         var request = request
         request.setValue("Bearer " + (try await auth.calendarToken()), forHTTPHeaderField: "Authorization")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.mail.data(for: request)
         guard (200..<300).contains((response as? HTTPURLResponse)?.statusCode ?? 0) else { throw CalendarError.unavailable }
         return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }

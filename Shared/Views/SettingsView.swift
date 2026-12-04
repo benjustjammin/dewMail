@@ -198,12 +198,23 @@ private struct InboxSettings: View {
                 Text("With sent emails in the inbox, a conversation where you sent the last email stays in view, with its read status, until you archive it or they reply.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            Section("Conversations") {
+            Section {
                 Picker("Order", selection: Bindable(store).newestFirst) {
                     Text("Oldest first").tag(false)
                     Text("Newest first").tag(true)
                 }
                 Toggle("Mark as read when archiving", isOn: Bindable(store).markReadOnArchive)
+                Toggle("Open the next email after archiving or deleting", isOn: Bindable(store).opensNextAfterAction)
+            } header: {
+                Text("Conversations")
+            } footer: {
+                #if os(macOS)
+                Text("Off: archiving or deleting the open email closes it and goes back to the inbox. On: the next one opens in its place.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #else
+                Text("With the email beside the list (iPhone Duo opened out). Off: archiving or deleting it goes back to the inbox. On: the next one opens in its place.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                #endif
             }
             Section {
                 Picker("Swipe left", selection: Bindable(store).swipeLeft) {

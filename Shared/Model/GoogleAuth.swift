@@ -142,7 +142,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         var form = URLComponents()
         form.queryItems = (fields.merging(["client_id": Self.clientID]) { a, _ in a }).map { URLQueryItem(name: $0, value: $1) }
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.mail.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             if ownSignIn, (response as? HTTPURLResponse)?.statusCode == 400 { Keychain.delete("refreshToken") }   // revoked
             throw AuthError.google(String(data: data, encoding: .utf8) ?? "Google sign-in failed.")

@@ -550,9 +550,13 @@ final class MailStore {
                 .cancelled].contains(error.code)
     }
 
-    /// Back to the front: catch up straight away rather than waiting for the loop.
+    /// Back to the front: fresh connections (ones kept from before sleep can be dead), then catch up straight away
+    /// rather than waiting for the loop.
     func cameForward() {
-        Task { await refresh() }
+        Task {
+            await URLSession.mail.flush()
+            await refresh()
+        }
     }
 
     /// Gmail's change marker from the last refresh (persisted, so a relaunch only fetches what's new).
@@ -634,7 +638,7 @@ final class MailStore {
             request.httpMethod = "POST"
             request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
             request.httpBody = Data("List-Unsubscribe=One-Click".utf8)
-            if let (_, response) = try? await URLSession.shared.data(for: request),
+            if let (_, response) = try? await URLSession.mail.data(for: request),
                let code = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(code) {
                 unsubscribed.insert(sender)
                 return .done
@@ -1038,8 +1042,13 @@ final class MailStore {
     }
 
     /// iPhone and the folded Duo: after Archive, Delete or Move to Inbox, back to the list (where the Undo bar shows)
-    /// rather than on to the next email. Beside the list (Mac, iPad, open Duo) the next one opens, like Newton.
+    /// rather than on to the next email. Beside the list (Mac, iPad, open Duo) it can open the next one instead.
     var advancesAfterAction = true
+    /// Settings (beside the list): after Archive or Delete, open the next email (like Newton) rather than closing
+    /// the pane and going back to the inbox.
+    var opensNextAfterAction = UserDefaults.standard.bool(forKey: "opensNextAfterAction") {
+        didSet { UserDefaults.standard.set(opensNextAfterAction, forKey: "opensNextAfterAction") }
+    }
     /// Counts conversations left that way, for the iPhone to go back to the list.
     private(set) var leftConversation = 0
 
@@ -1048,7 +1057,7 @@ final class MailStore {
         guard selectedID == id else { return }
         let remaining = visibleThreads.filter { $0.id != id }
         selectedID = nil
-        guard advancesAfterAction else { leftConversation += 1; return }
+        guard advancesAfterAction, opensNextAfterAction else { leftConversation += 1; return }   // back to the inbox
         if let index, !remaining.isEmpty { open(remaining[min(index, remaining.count - 1)]) }
     }
 
@@ -1819,12 +1828,18 @@ final class MailStore {
         mailbox = .inbox
         searchText = ""
         Task {
-            // Opened by the tap, the network may still be waking (or a moment behind the alert): keep trying a while.
+            // Opened by the tap, the network may still be waking (or a moment behind the alert): fresh connections,
+            // and keep trying a while.
             var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
+            if id == nil || !threads.contains(where: { $0.id == id }) { await URLSession.mail.flush() }
             for attempt in 0..<8 where id == nil || !threads.contains(where: { $0.id == id }) {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1.5)) }
-                if id == nil, let messageID { id = try? await gmail.threadID(ofMessage: messageID) }
-                if let id, !threads.contains(where: { $0.id == id }) { try? await fetch([id]) }
+                do {
+                    if id == nil, let messageID { id = try await gmail.threadID(ofMessage: messageID) }
+                    if let id, !threads.contains(where: { $0.id == id }) { try await fetch([id]) }
+                } catch {
+                    TapLog.note("attempt \(attempt + 1) didn't reach it: \(error.localizedDescription)")
+                }
             }
             guard let id, let thread = threads.first(where: { $0.id == id }) else {
                 TapLog.note("gave up: conversation \(id ?? "unknown") not found (signed in: \(isSignedIn), \(threads.count) conversations)")
