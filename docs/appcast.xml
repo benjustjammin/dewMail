@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (32)</title>
+      <sparkle:version>32</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Archiving or deleting the open email takes you back to the inbox. The email you&#x27;re replying to stays where you were reading. More reliable syncing after the Mac wakes from sleep.</description>
+      <pubDate>Fri, 04 Dec 2026 16:06:47 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-32/DewMail.dmg" sparkle:edSignature="xVqOPovDUaP//ssJ4c3qbGvpF6W/0O7ppXcvJ7s1Mh2RuUvQxPG8QSDaAsGvlEgCi6QjWSbTeqXahAL5HtBKBg==" length="2970702" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (31)</title>
       <sparkle:version>31</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
