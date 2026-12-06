@@ -6,3 +6,8 @@ xcuserdata/
 # Push keys (Apple): never in git
 secrets/
 *.p8
+
+# Windows
+Windows/**/bin/
+Windows/**/obj/
+Windows/DewMail/oauth.json

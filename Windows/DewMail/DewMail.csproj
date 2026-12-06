@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22621.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <RootNamespace>DewMail</RootNamespace>
+    <AssemblyName>DewMail</AssemblyName>
+    <Product>Dew Mail</Product>
+    <AssemblyTitle>Dew Mail</AssemblyTitle>
+    <Version>1.0.0</Version>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Platforms>x64;ARM64</Platforms>
+    <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
+    <UseWinUI>true</UseWinUI>
+    <!-- A plain .exe (no MSIX): runs straight from the build folder. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <ApplicationIcon>Assets\DewMail.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Your Google "Desktop app" OAuth client (not in git): copy oauth.example.json to oauth.json. -->
+    <None Update="oauth.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('oauth.json')" />
+    <Content Include="Assets\**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <!-- Only the parts Dew Mail uses (WinUI brings Foundation and windowing with it); not the full SDK, whose AI,
+         machine-learning, search and widgets libraries would add ~50 MB. -->
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
+  </ItemGroup>
+</Project>
