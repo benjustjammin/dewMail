@@ -10,6 +10,8 @@ struct ThreadView: View {
     var inPane = false
     /// Popped out: on the Mac its own window (its ✕ closes the window); on the open Duo and iPad, the whole screen.
     var inWindow = false
+    /// In its own window: the email it shows (one picked from further up), or nil for the newest.
+    var windowMessage: Message.ID?
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismissWindow
@@ -110,14 +112,15 @@ struct ThreadView: View {
                         }
                     }
                     // Popped out: just the current (newest) email.
-                    ForEach(inWindow ? [thread.latest] : store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
-                        let open = message.id == thread.latest.id || expanded.contains(message.id)
-                        MessageCard(message: message, open: open)
+                    ForEach(inWindow ? [windowMessage.flatMap { id in thread.messages.first { $0.id == id } } ?? thread.latest]
+                                     : store.newestFirst ? thread.messages.reversed() : thread.messages) { message in
+                        let open = inWindow || message.id == thread.latest.id || expanded.contains(message.id)
+                        MessageCard(message: message, open: open,
+                                    toggle: message.id == thread.latest.id || inWindow ? nil : {
+                                        if open { expanded.remove(message.id) } else { expanded.insert(message.id) }
+                                    },
+                                    poppedOut: inWindow)
                             .id(message.id)
-                            .onTapGesture {
-                                guard message.id != thread.latest.id else { return }
-                                withAnimation(.snappy(duration: 0.18)) { if open { expanded.remove(message.id) } else { expanded.insert(message.id) } }
-                            }
                     }
                     if !thread.isLoaded { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(8) }
                     Color.clear.frame(height: 1).id("end")
@@ -216,6 +219,16 @@ struct MessageCard: View {
     @Environment(MailStore.self) private var store
     let message: Message
     let open: Bool
+    /// An earlier email in the conversation: folds and unfolds. Folded, the whole card opens it; open, only its header
+    /// folds it, so clicking, selecting or scrolling in the email leaves it open. Nil: the newest (always open).
+    var toggle: (() -> Void)?
+    /// Its own window (Mac) or the full screen (iPhone): the pop-out button is left off there.
+    var poppedOut = false
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #else
+    @State private var showingAlone = false
+    #endif
     @State private var allowImages: Bool?
     @State private var showQuoted = false
     @State private var showDetails = false
@@ -260,8 +273,17 @@ struct MessageCard: View {
                 Spacer(minLength: 8)
                 if open, !message.isFromMe, message.unsubscribe != nil { UnsubscribeButton(message: message) }
                 if open { MessageReplyMenu(message: message) }
+                if open, !poppedOut { popOutButton }
                 Text(message.date.formatted(date: .abbreviated, time: .shortened)).font(.dm(size: 11)).foregroundStyle(.secondary)
+                if open, toggle != nil {
+                    Image(systemName: "chevron.up").font(.dm(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        .help("Fold this email")
+                }
             }
+            // Open: the header (not the email itself) folds it.
+            .contentShape(Rectangle())
+            .gesture(TapGesture().onEnded { withAnimation(.snappy(duration: 0.18)) { toggle?() } },
+                     including: open && toggle != nil ? .all : .subviews)
             if open, showDetails { details.transition(.opacity.combined(with: .move(edge: .top))) }
             if open, !message.isFromMe, let invite = message.calendar.flatMap(Invite.init) {
                 InviteCard(invite: invite, message: message)
@@ -296,6 +318,12 @@ struct MessageCard: View {
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .shadow(color: .black.opacity(0.03), radius: 5, y: 1)
         .contentShape(Rectangle())
+        // Folded: anywhere on it opens it. Open, this is off entirely, so clicks reach the email (links, selecting).
+        .gesture(TapGesture().onEnded { withAnimation(.snappy(duration: 0.18)) { toggle?() } },
+                 including: !open && toggle != nil ? .all : .subviews)
+        #if os(iOS)
+        .fullScreenCover(isPresented: $showingAlone) { MessageAlone(message: message) }
+        #endif
         .onAppear(perform: clean)
         .onAppear { if UserDefaults.standard.bool(forKey: "DewMailDetails") { showDetails = true } }   // debug: screenshots
         .onChange(of: store.blockTrackers) { clean() }
@@ -366,6 +394,25 @@ struct MessageCard: View {
     }
 
     /// Images: hidden (with Load images) or shown (with Hide images), and how many trackers were taken out.
+    /// Just this email, on its own: a window on the Mac (sized as you like), the full screen on the iPhone.
+    private var popOutButton: some View {
+        Button {
+            #if os(macOS)
+            if let thread = store.threads.first(where: { $0.messages.contains { $0.id == message.id } }) {
+                openWindow(id: "conversation", value: thread.id + "/" + message.id)
+            }
+            #else
+            showingAlone = true
+            #endif
+        } label: {
+            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.dm(size: 10.5, weight: .medium))
+                .frame(width: 22, height: 22).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).foregroundStyle(.secondary)
+        .help("Open this email in its own window")
+        .accessibilityLabel("Open this email on its own")
+    }
+
     @ViewBuilder private func imageBar(page: String, images: Bool) -> some View {
         let hasRemote = page.range(of: "<img[^>]+src=[\"']?(https?:)?//", options: [.regularExpression, .caseInsensitive]) != nil
         let removed = cleaned?.removed ?? 0
@@ -645,13 +692,18 @@ struct ScheduledCard: View {
 struct ConversationWindow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.dismiss) private var dismiss
-    let id: MailThread.ID
+    /// A conversation ("thread"), or one email in it ("thread/message").
+    let value: String
+    private var id: MailThread.ID { String(value.split(separator: "/").first ?? "") }
+    private var messageID: Message.ID? { value.split(separator: "/").dropFirst().first.map(String.init) }
+
+    init(id value: String) { self.value = value }
 
     var body: some View {
         Group {
             if let thread = store.threads.first(where: { $0.id == id }) {
-                ThreadView(thread: thread, inWindow: true)
-                    .navigationTitle(thread.subject)
+                ThreadView(thread: thread, inWindow: true, windowMessage: messageID)
+                    .navigationTitle(title(thread))
             } else {
                 ContentUnavailableView("This conversation has gone", systemImage: "tray")
             }
@@ -660,6 +712,12 @@ struct ConversationWindow: View {
         .background(Theme.background)
         .onAppear { store.ensureLoaded(id) }
         .onChange(of: store.threads.contains { $0.id == id }) { _, exists in if !exists { dismiss() } }
+    }
+
+    /// The subject; for one email from further up, whose it is and when.
+    private func title(_ thread: MailThread) -> String {
+        guard let messageID, let message = thread.messages.first(where: { $0.id == messageID }) else { return thread.subject }
+        return "\(message.isFromMe ? "You" : message.from.displayName), \(message.date.formatted(date: .abbreviated, time: .shortened)): \(thread.subject)"
     }
 }
 #endif
@@ -825,3 +883,23 @@ extension EnvironmentValues {
     /// How wide a conversation's emails may get (nil: the usual reading width).
     @Entry var readingWidth: CGFloat? = nil
 }
+
+#if os(iOS)
+/// iPhone: one email from a conversation, full screen, to read on its own.
+private struct MessageAlone: View {
+    @Environment(\.dismiss) private var dismiss
+    let message: Message
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                MessageCard(message: message, open: true, poppedOut: true).padding(12)
+            }
+            .background(Theme.background.ignoresSafeArea())
+            .navigationTitle(message.subject ?? "")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+    }
+}
+#endif
