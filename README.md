@@ -1,7 +1,7 @@
 # Dew Mail
 
-A small, calm email app for Gmail and Google Workspace, on the Mac and iPhone. It's built around the things I actually
-do with email: keep the important ones in view, see who's opened what I sent, and get through the rest quickly.
+A small, calm email app for Gmail and Google Workspace, on the Mac, iPhone and Windows. It's built around the things I
+actually do with email: keep the important ones in view, see who's opened what I sent, and get through the rest quickly.
 
 ![Dew Mail on the Mac: the inbox with a conversation open beside it](docs/screenshots/mac-conversation.png)
 
@@ -21,7 +21,8 @@ do with email: keep the important ones in view, see who's opened what I sent, an
   mail as well as opens.
 - **Private by default.** Emails never run code, trackers in the emails you receive are blocked, and pictures can wait
   until you ask for them.
-- **Mac and iPhone,** including the iPhone Duo folded and open, kept in sync through iCloud.
+- **Mac, iPhone and Windows,** including the iPhone Duo folded and open. Your tracked emails are shared between them
+  through your tracking server, so they all show the same opens and clicks.
 
 ![Every open and click on a tracked email, with roughly what device](docs/screenshots/mac-tracking.png)
 
@@ -29,6 +30,8 @@ do with email: keep the important ones in view, see who's opened what I sent, an
   <img src="docs/screenshots/duo-inbox.png" alt="Dew Mail on the iPhone Duo, open: the inbox with the mailboxes in the side column" width="49%">
   <img src="docs/screenshots/duo-conversation.png" alt="Dew Mail on the iPhone Duo, open: a conversation beside the inbox" width="49%">
 </p>
+
+![Dew Mail on Windows: the same inbox and conversation, in the same look](docs/screenshots/windows-conversation.png)
 
 The read tracking runs on a tiny server you host yourself (`Server/`): a few lines of Python and SQLite behind your own
 domain. Nothing about your email goes through anyone else.
@@ -39,6 +42,15 @@ Get **DewMail.dmg** from the [latest release](https://github.com/benjustjammin/d
 drag Dew Mail into Applications. It's signed and notarised by Apple, so it opens normally. After that it updates itself.
 
 Needs macOS 15.4 or later on an Apple silicon Mac.
+
+## Download (Windows)
+
+Get **DewMailApp-win-Setup.exe** from the newest
+[Windows release](https://github.com/benjustjammin/dewMail/releases?q=win-&expanded=true) (tagged `win-`) and run it:
+it installs Dew Mail for you, with no admin needed, and adds it to the Start menu. After that it updates itself. It isn't
+code-signed yet, so the first time Windows SmartScreen asks: choose **More info → Run anyway**.
+
+Needs Windows 10 (version 2004) or later on an x64 PC; Windows 11 recommended.
 
 ## Building it yourself
 
@@ -56,10 +68,10 @@ and a long random key, and `docker compose up -d` it behind Traefik.
 
 Releases are made with `Tools/release-mac.sh "what's new"`.
 
-### Windows (in progress)
+### Windows
 
-`Windows/DewMail` is a WinUI 3 (.NET 10) version with the same design, for Gmail. It needs the .NET 10 SDK, and
-Windows 10 2004 or later (Windows 11 recommended).
+`Windows/DewMail` is the Windows app: WinUI 3 on .NET 10, in the same design, ported from the Mac's code. Building it
+needs the .NET 10 SDK.
 
 Signing in needs a Google OAuth client of type **Desktop app** (the Mac's iOS client can't redirect back to a desktop
 app). Create one in the same Google Cloud project, then copy `Windows/DewMail/oauth.example.json` to `oauth.json`
@@ -71,23 +83,12 @@ dotnet build -p:Platform=x64
 bin/x64/Debug/net10.0-windows10.0.22621.0/DewMail.exe            # add --sample for sample mail only
 ```
 
-To release it: `pwsh Windows/release.ps1 "what's new"` builds and packs the next version with Velopack into
-`Windows/Releases` (`DewMailApp-win-Setup.exe` installs it for you, no admin needed). Add `-Publish` (with a
-`GITHUB_TOKEN`) to upload it to GitHub as a pre-release tagged `win-<version>`, so the Mac's download link never points
-at it. Installed copies check for a new version daily, download it quietly and use it the next time they open
-(Settings → Account → Check for Updates does it now). `Windows/install.ps1` is the older by-hand install, kept for quick
-local builds.
+Releases are made with `pwsh Windows/release.ps1 "what's new" -Publish` (with a `GITHUB_TOKEN`): it builds and packs
+the next version with [Velopack](https://velopack.io) and uploads it as a GitHub pre-release tagged `win-<version>`, so
+the Mac's download link (the latest release) is never a Windows one. Installed copies check for a new version daily,
+download it quietly and use it the next time they open (Settings → Account → Check for Updates does it now). Without
+`-Publish` it only packs, into `Windows/Releases`. `Windows/install.ps1` is a by-hand install for quick local builds.
 
-What works so far: Google sign-in; the inbox, Starred, Sent, Archive, Spam, the Bin, labels and search with its
-filters; designed HTML emails shown safely (no scripts, trackers blocked, pictures on request, dark mode); quotes
-trimmed; attachments (open, download, Save As); invitations (Accept / Maybe / Decline) and one-click unsubscribe;
-conversations in their own window; archive, star, read and delete with undo; offline changes; the Mac's single-key
-shortcuts (Ctrl+/ lists them); read tracking with notifications; and writing: new emails, Reply, Reply All and
-Forward (replies at the bottom of the conversation), formatting, your "Send mail as" addresses and Gmail signatures,
-name suggestions, attachments, drafts saved to Gmail as you type, Track and Notify (each person tracked separately
-on group emails), Send with undo, and Send Later. Also new-mail notifications (with Archive, Mark as Read, Delete and Reply right in the
-notification), the unread count on the taskbar icon, a Settings window (Ctrl+,) with signatures you can write and edit,
-and a divider you can drag (double-click it for automatic). Not yet: a proper installer with updates.
-
-Read tracking on Windows: set the server and key in Settings → Account. The server is the shared record of tracked
-emails (`/v1/tracked`), so emails tracked from the Mac, iPhone or Windows show the same everywhere, per person too.
+Set the tracking server and its key in Settings → Account. It does what the Mac does, apart from picking several emails
+at once, applying labels and swipes (still to come), and what Windows has no equivalent for (Handoff, Spotlight,
+Contacts).
