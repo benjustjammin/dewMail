@@ -351,23 +351,22 @@ public sealed partial class MailStore
 
     bool checkingTracking;
 
-    /// News from the tracking server, and a look at sent emails not yet checked for tracking.
+    /// News from the tracking server: the shared record of tracked emails (from every device, each with its opens and
+    /// clicks), and the opens and clicks to tell you about.
     public async Task CheckTrackingAsync()
     {
         if (!IsSignedIn || !Tracker.IsSetUp || checkingTracking) return;
         checkingTracking = true;
         try
         {
-            await ScanSentAsync();
-            var first = !Tracker.HasCheckedBefore;
-            var fresh = await Tracker.RefreshAsync();
-            Tracker.MarkChecked();
+            await Tracker.HandOverAsync(Describe);   // once: what this PC knew before the server kept the record
+            var (_, announce) = await Tracker.RefreshAsync();
             ApplyTracking();
             Notify();
-            foreach (var (messageID, e) in Tracker.ToAnnounce(fresh, first))
+            foreach (var (messageID, kind) in announce)
             {
                 if (Threads.FirstOrDefault(t => t.Messages.Any(m => m.Id == messageID)) is { } thread)
-                    TrackingNews?.Invoke(thread, thread.Messages.First(m => m.Id == messageID), e.Kind);
+                    TrackingNews?.Invoke(thread, thread.Messages.First(m => m.Id == messageID), kind);
             }
         }
         catch (Exception error) when (IsConnectionProblem(error)) { /* try again in 30 seconds */ }
@@ -375,25 +374,13 @@ public sealed partial class MailStore
         finally { checkingTracking = false; }
     }
 
-    /// Looks at sent emails from the last four months not yet checked (newest first, a few dozen at a time, so it's
-    /// gentle on Gmail): does each carry Dew Mail's tracking image?
-    async Task ScanSentAsync()
+    /// A sent email's conversation, subject, who it went to and when (for its shared record).
+    (string? Thread, string? Subject, string? To, DateTimeOffset? Sent) Describe(string messageID)
     {
-        var cutoff = DateTimeOffset.Now.AddDays(-120);
-        var waiting = Threads.SelectMany(t => t.Messages).Where(m => m.IsFromMe && m.Date > cutoff && !Tracker.IsScanned(m.Id))
-            .OrderByDescending(m => m.Date).Take(40).ToList();
-        foreach (var chunk in waiting.Chunk(5))
-        {
-            var found = await Task.WhenAll(chunk.Select(async m =>
-            {
-                try { return (m.Id, html: await Gmail.MessageHtmlAsync(m.Id), ok: true); }
-                catch (GmailApi.GmailException e) when (e.IsNotFound) { return (m.Id, html: (string?)null, ok: true); }
-                catch { return (m.Id, html: (string?)null, ok: false); }
-            }));
-            foreach (var (id, html, ok) in found) if (ok) Tracker.Learn(id, html);
-        }
+        if (Threads.FirstOrDefault(t => t.Messages.Any(m => m.Id == messageID)) is not { } thread) return (null, null, null, null);
+        var message = thread.Messages.First(m => m.Id == messageID);
+        return (thread.Id, message.Subject ?? thread.Subject, string.Join(", ", message.To.Select(p => p.DisplayName)), message.Date);
     }
-
     /// Puts each tracked sent message's news on it.
     void ApplyTracking()
     {
@@ -587,7 +574,6 @@ public sealed partial class MailStore
         if (index < 0) return;
         Threads[index] = thread;
         KeepOpenOneRead(id);
-        foreach (var m in thread.Messages.Where(m => m.IsFromMe)) Tracker.Learn(m.Id, m.Html);   // free: its text is here
         ApplyTracking();
         Notify();
     }

@@ -249,7 +249,7 @@ public sealed class SettingsWindow : Window
         checkRow.Children.Add(result);
         checkRow.Children.Add(check);
         Group("Read tracking", "The server that records opens and clicks: the key is DEWMAIL_KEY in its .env (on the Mac it's in Settings → Account). " +
-              "Windows finds which of your sent emails are tracked by looking at them in Gmail, so ones tracked from the Mac show here too.",
+              "The server keeps the shared record of tracked emails, so ones tracked from the Mac, iPhone or Windows show everywhere.",
             Row("Server", host), Row("Key", key), Row("", checkRow));
 
         async Task Check()

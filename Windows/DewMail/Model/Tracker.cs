@@ -1,27 +1,20 @@
+using System.Globalization;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 
 namespace DewMail.Model;
 
-/// Read tracking on Windows. The Mac keeps which sent emails are tracked in iCloud, which Windows can't read, so here
-/// they're found in Gmail instead: a tracked email carries its tracking image (https://<server>/o/<id>.gif), so each
-/// recent sent email is looked at once and the answer remembered. The server's opens and clicks are kept on this PC
-/// (all of them, so an email found later still gets its whole history) and folded into each email's drop the same way
-/// the Mac does it.
-///
-/// One difference from the Mac: an email tracked per person went as one copy each, but Gmail keeps only one copy in
-/// Sent, so Windows sees the opens of that one person.
+/// Read tracking. The tracking server is the shared record of tracked emails (track.py: /v1/tracked), as it is for the
+/// Mac and iPhone (build 34 on): every device tells it about each tracked email it sends, and reads them all back, each
+/// with its news worked out by the server (per person too). This keeps a copy on the PC (for offline, and for emails the
+/// server hasn't heard about yet) and notifies you when one you asked about is opened. Ported from Tracker.swift.
 public sealed class Tracker
 {
-    /// One thing the server saw.
-    public sealed record ServerEvent(string Id, string Kind, double At, string? Detail, string? Device);
-
     public string Host { get => Settings.Get("trackHost", DefaultHost); set => Settings.Set("trackHost", value.Trim()); }
     public const string DefaultHost = "dewmail.srv1707662.hstgr.cloud";
 
-    /// The server's key: on the Mac it's entered once and synced through iCloud; here it's typed in (Settings).
+    /// The server's key: on the Mac it's in Settings → Account; here it's typed in (Settings).
     public string Key
     {
         get => SecretStore.Read("trackKey") ?? "";
@@ -30,111 +23,37 @@ public sealed class Tracker
 
     public bool IsSetUp => Key.Length > 0 && Host.Length > 0;
 
-    /// Tell me when a tracked email is first opened or a link first clicked (the Mac asks per email; Windows can't
-    /// see that choice, so it's one setting here).
+    /// Notifications for opens and clicks at all (each email also says whether it wants them: Notify as it was sent).
     public bool Notify { get => Settings.Get("trackNotify", true); set => Settings.Set("trackNotify", value); }
 
-    /// Gmail message ID → its tracking ID ("" when it isn't tracked). Each sent email is looked at once.
-    readonly Dictionary<string, string> scanned = Load<Dictionary<string, string>>("trackScan.json") ?? [];
-    readonly List<ServerEvent> events = Load<List<ServerEvent>>("trackEvents.json") ?? [];
+    /// A tracked sent email, as the server has it (plus what this PC knows before the server does).
+    public sealed class Record
+    {
+        public string TrackID { get; set; } = "";
+        public bool Notify { get; set; }
+        public Tracking Tracking { get; set; } = new();
+        public string? Subject { get; set; }
+        public string? To { get; set; }
+        public bool Pushes { get; set; }
+        public string? Thread { get; set; }
+        public DateTimeOffset? Sent { get; set; }
+        /// Tracked per person: each copy's ID, name and address (sent with the record).
+        public List<Copy>? People { get; set; }
+    }
+
+    /// One person's copy of an email tracked per person.
+    public sealed record Copy(string TrackID, string Name, string Email);
+
+    /// Gmail message ID → its tracking.
+    readonly Dictionary<string, Record> records = Load<Dictionary<string, Record>>("tracked.json") ?? [];
+    /// Emails this PC knows about that the server hasn't been told of yet (sent offline, or found before the server kept them).
+    readonly HashSet<string> unsent = Settings.Get<HashSet<string>>("trackUnsent", []);
     readonly HashSet<string> notified = Settings.Get<HashSet<string>>("trackNotified", []);
-    double since = Settings.Get("trackSince", 0.0);
-    Dictionary<string, Tracking>? folded;
-
-    static readonly Regex Image = new(@"/o/([A-Za-z0-9_-]{16,64})\.gif", RegexOptions.Compiled);
-
-    public bool IsScanned(string messageID) => scanned.ContainsKey(messageID);
-
-    /// The tracking ID in an email you sent, if it has Dew Mail's image from your server.
-    public string? TrackIDIn(string html)
-    {
-        foreach (Match match in Image.Matches(html))
-        {
-            var before = html[Math.Max(0, match.Index - Host.Length - 12)..match.Index];
-            if (before.Contains(Host, StringComparison.OrdinalIgnoreCase)) return match.Groups[1].Value;
-        }
-        return null;
-    }
-
-    /// Records what a sent email's HTML says (null HTML: a plain-text email, so not tracked).
-    public void Learn(string messageID, string? html)
-    {
-        var id = html != null ? TrackIDIn(html) ?? "" : "";
-        if (scanned.TryGetValue(messageID, out var known) && known == id) return;
-        scanned[messageID] = id;
-        folded = null;
-        Save("trackScan.json", scanned);
-    }
 
     /// Each tracked email's news, by Gmail message ID.
-    public IReadOnlyDictionary<string, Tracking> ByMessage => folded ??= Fold();
+    public IReadOnlyDictionary<string, Tracking> ByMessage => records.ToDictionary(p => p.Key, p => p.Value.Tracking);
 
-    Dictionary<string, Tracking> Fold()
-    {
-        var byTrack = events.GroupBy(e => e.Id).ToDictionary(g => g.Key, g => g.OrderBy(e => e.At).ToList());
-        var result = new Dictionary<string, Tracking>();
-        foreach (var (messageID, trackID) in scanned)
-        {
-            if (trackID.Length == 0) continue;
-            var tracking = new Tracking { Status = TrackStatus.Sent, Events = [] };
-            // Sent from here per person: each person's copy has its own ID, and their opens show separately.
-            var people = (copies.GetValueOrDefault(messageID) ?? []).Select(c => new RecipientTracking
-            {
-                TrackID = c.TrackID, Name = c.Name, Email = c.Email,
-            }).ToList();
-            var ids = people.Count > 0 ? people.Select(p => p.TrackID).ToList() : [trackID];
-            var all = ids.SelectMany(id => (byTrack.GetValueOrDefault(id) ?? []).Select(e => (id, e))).OrderBy(p => p.e.At);
-            foreach (var (id, e) in all)
-            {
-                var at = DateTimeOffset.FromUnixTimeMilliseconds((long)(e.At * 1000)).ToLocalTime();
-                if (!Enum.TryParse<TrackEventKind>(e.Kind, true, out var kind)) continue;
-                var person = people.FirstOrDefault(p => p.TrackID == id);
-                Count(kind, at, e.Detail,
-                    status => tracking.Status = status, () => tracking.Status, () => tracking.Opens++, when => tracking.OpenedAt = Earliest(tracking.OpenedAt, when));
-                if (kind == TrackEventKind.Clicked) tracking.Clicked = LastPart(e.Detail);
-                if (person != null)
-                    Count(kind, at, e.Detail,
-                        status => person.Status = status, () => person.Status, () => person.Opens++, when => person.OpenedAt = Earliest(person.OpenedAt, when));
-                tracking.Events.Add(new TrackEvent
-                {
-                    Kind = kind, At = at, Detail = string.IsNullOrEmpty(e.Detail) ? null : e.Detail, Device = e.Device, Who = person?.Email,
-                });
-            }
-            if (tracking.Events.Count > 30) tracking.Events = tracking.Events[^30..];
-            if (people.Count > 0) tracking.Recipients = people;
-            result[messageID] = tracking;
-        }
-        return result;
-    }
-
-    /// One event's effect on an email's (or one person's) status, the same way the Mac counts them.
-    static void Count(TrackEventKind kind, DateTimeOffset at, string? detail, Action<TrackStatus> set, Func<TrackStatus> get, Action opened,
-        Action<DateTimeOffset> first)
-    {
-        switch (kind)
-        {
-            case TrackEventKind.Delivered:
-                if (get() < TrackStatus.Delivered) set(TrackStatus.Delivered);
-                break;
-            case TrackEventKind.Opened:
-                if (get() < TrackStatus.Opened) set(TrackStatus.Opened);
-                opened();
-                first(at);
-                break;
-            case TrackEventKind.Clicked:
-                set(TrackStatus.Clicked);
-                first(at);
-                break;
-        }
-    }
-
-    static DateTimeOffset Earliest(DateTimeOffset? a, DateTimeOffset b) => a is { } x && x < b ? x : b;
-
-    // Sending from Windows
-
-    /// One person's copy of an email tracked per person (sent from this PC).
-    public sealed record Copy(string TrackID, string Name, string Email);
-    readonly Dictionary<string, List<Copy>> copies = Load<Dictionary<string, List<Copy>>>("trackCopies.json") ?? [];
+    // Sending
 
     /// Tells the server about a tracked email before it goes, so only its own links will redirect. `alert`: the wording
     /// for the iPhone's alerts (the server pushes them the moment it's first opened or a link first clicked).
@@ -142,27 +61,234 @@ public sealed class Tracker
     {
         var body = new JsonObject { ["id"] = trackID, ["links"] = new JsonArray(links.Select(l => (JsonNode)l).ToArray()) };
         if (alert != null) body["alert"] = new JsonObject(alert.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)p.Value)));
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"https://{Host}/v1/messages")
-        {
-            Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json"),
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
-        using var response = await Http.Client.SendAsync(request);
+        using var response = await SendAsync(HttpMethod.Post, "/v1/messages", body);
         if (!response.IsSuccessStatusCode)
             throw new InvalidOperationException("The tracking server didn't accept this email, so it wasn't sent. Try again, or turn Track off.");
     }
 
-    /// A tracked email just sent from here: no need to look for it in Gmail.
-    public void Remember(string messageID, string trackID, List<Copy>? people = null)
+    /// A tracked email Gmail has sent: kept here, and given to the server (the shared record) straight away, or on the
+    /// next check if that fails.
+    public void Remember(string messageID, string? thread, string trackID, bool notify, string? subject, string? to, List<Copy>? people = null)
     {
-        scanned[messageID] = trackID;
-        Save("trackScan.json", scanned);
-        if (people != null)
+        records[messageID] = new Record
         {
-            copies[messageID] = people;
-            Save("trackCopies.json", copies);
+            TrackID = trackID, Notify = notify, Subject = string.IsNullOrEmpty(subject) ? null : subject, To = string.IsNullOrEmpty(to) ? null : to,
+            Pushes = notify, Thread = thread, Sent = DateTimeOffset.Now, People = people,
+            Tracking = new Tracking
+            {
+                Notify = notify,
+                Recipients = people?.Select(p => new RecipientTracking { TrackID = p.TrackID, Name = p.Name, Email = p.Email }).ToList(),
+            },
+        };
+        unsent.Add(messageID);
+        Save();
+        _ = SendUnsentAsync();
+    }
+
+    /// Gives the server the tracked emails it hasn't heard about.
+    async Task SendUnsentAsync()
+    {
+        if (!IsSetUp) return;
+        var waiting = unsent.Where(records.ContainsKey).ToList();
+        foreach (var batch in waiting.Chunk(200))
+        {
+            var items = new JsonArray();
+            foreach (var id in batch)
+            {
+                var record = records[id];
+                var item = new JsonObject { ["message"] = id, ["track"] = record.TrackID, ["notify"] = record.Notify };
+                if (record.Thread != null) item["thread"] = record.Thread;
+                if (record.Subject != null) item["subject"] = record.Subject;
+                if (record.To != null) item["to"] = record.To;
+                if (record.Sent is { } sent) item["sent"] = sent.ToUnixTimeMilliseconds() / 1000.0;
+                if (record.People is { Count: > 0 } people)
+                    item["people"] = new JsonArray(people.Select(p => (JsonNode)new JsonObject { ["track"] = p.TrackID, ["name"] = p.Name, ["email"] = p.Email }).ToArray());
+                items.Add(item);
+            }
+            try
+            {
+                using var response = await SendAsync(HttpMethod.Post, "/v1/tracked", new JsonObject { ["records"] = items });
+                if (!response.IsSuccessStatusCode) return;
+            }
+            catch { return; }
+            unsent.ExceptWith(batch);
         }
-        folded = null;
+        unsent.IntersectWith(records.Keys);
+        Settings.Set("trackUnsent", unsent);
+    }
+
+    // News
+
+    /// Brings the records up to date from the server: ones sent from other devices, and each one's news. Whether
+    /// anything changed.
+    async Task<bool> FetchSharedAsync()
+    {
+        var changed = false;
+        for (var page = 0; page < 50; page++)
+        {
+            var since = Settings.Get("trackRecordsSince", 0.0);
+            JsonNode? json;
+            using (var response = await SendAsync(HttpMethod.Get, $"/v1/tracked?since={since.ToString(CultureInfo.InvariantCulture)}"))
+            {
+                if (!response.IsSuccessStatusCode) break;
+                json = JsonNode.Parse(await response.Content.ReadAsStringAsync());
+            }
+            foreach (var item in (json?["records"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (item["message"]?.GetValue<string>() is not { } message || unsent.Contains(message)) continue;
+                if (item["gone"]?.GetValue<bool>() == true)
+                {
+                    changed |= records.Remove(message);
+                    continue;
+                }
+                if (item["track"]?.GetValue<string>() is not { } track || item["tracking"] is not JsonObject news) continue;
+                records.TryGetValue(message, out var known);
+                var notify = item["notify"]?.GetValue<bool>() ?? false;
+                var tracking = ParseTracking(news, notify);
+                records[message] = new Record
+                {
+                    TrackID = track, Notify = notify, Tracking = tracking, Subject = Text(item["subject"]), To = Text(item["to"]),
+                    Pushes = item["pushes"]?.GetValue<bool>() ?? false, Thread = Text(item["thread"]) ?? known?.Thread,
+                    Sent = Time(item["sent"]) ?? known?.Sent,
+                    People = tracking.Recipients?.Select(r => new Copy(r.TrackID, r.Name, r.Email)).ToList(),
+                };
+                changed = true;
+            }
+            Settings.Set("trackRecordsSince", json?["next"]?.GetValue<double>() ?? since);
+            if (json?["more"]?.GetValue<bool>() != true) break;
+        }
+        if (changed) Save();
+        return changed;
+    }
+
+    /// The server's tracking object (track.py's "tracking") as the app's.
+    static Tracking ParseTracking(JsonObject json, bool notify) => new()
+    {
+        Status = (TrackStatus)Math.Clamp(json["status"]?.GetValue<int>() ?? 0, 0, 3),
+        Opens = json["opens"]?.GetValue<int>() ?? 0,
+        OpenedAt = Time(json["openedAt"]),
+        Clicked = Text(json["clicked"]),
+        Notify = notify,
+        Events = (json["events"] as JsonArray ?? []).OfType<JsonObject>().Select(e => new TrackEvent
+        {
+            Kind = Enum.TryParse<TrackEventKind>(Text(e["kind"]), true, out var kind) ? kind : TrackEventKind.Opened,
+            At = Time(e["at"]) ?? DateTimeOffset.MinValue, Detail = Text(e["detail"]), Device = Text(e["device"]), Who = Text(e["who"]),
+        }).ToList(),
+        Recipients = json["recipients"] is JsonArray people
+            ? people.OfType<JsonObject>().Select(p => new RecipientTracking
+            {
+                TrackID = Text(p["trackID"]) ?? "", Name = Text(p["name"]) ?? "", Email = Text(p["email"]) ?? "",
+                Status = (TrackStatus)Math.Clamp(p["status"]?.GetValue<int>() ?? 0, 0, 3), Opens = p["opens"]?.GetValue<int>() ?? 0,
+                OpenedAt = Time(p["openedAt"]),
+            }).ToList()
+            : null,
+    };
+
+    static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) && text.Length > 0 ? text : null;
+
+    static DateTimeOffset? Time(JsonNode? node) =>
+        node is JsonValue value && value.TryGetValue<double>(out var seconds) ? DateTimeOffset.FromUnixTimeMilliseconds((long)(seconds * 1000)).ToLocalTime() : null;
+
+    /// Brings the shared records up to date (giving the server any it hasn't had first), then looks at the opens and
+    /// clicks since this PC last asked, to notify where asked. Returns whether anything changed, and what to announce.
+    public async Task<(bool Changed, List<(string MessageID, string Kind)> Announce)> RefreshAsync()
+    {
+        var announce = new List<(string, string)>();
+        if (!IsSetUp) return (false, announce);
+        await SendUnsentAsync();
+        var changed = await FetchSharedAsync();
+        if (records.Count == 0) return (changed, announce);
+
+        // First check on this PC: catch up quietly rather than notifying about old opens.
+        var firstTime = !Settings.Get("trackEventsChecked", false);
+        var since = firstTime ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3600 : Settings.Get("trackSince", 0.0);
+        JsonNode? json;
+        using (var response = await SendAsync(HttpMethod.Get, $"/v1/events?since={since.ToString(CultureInfo.InvariantCulture)}"))
+        {
+            if (!response.IsSuccessStatusCode) return (changed, announce);
+            json = JsonNode.Parse(await response.Content.ReadAsStringAsync());
+        }
+        Settings.Set("trackSince", json?["now"]?.GetValue<double>() ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        Settings.Set("trackEventsChecked", true);
+        if (firstTime || !Notify) return (changed, announce);
+
+        // Each email's own image, and for ones tracked per person, each person's.
+        var byTrack = new Dictionary<string, string>();
+        foreach (var (message, record) in records)
+        {
+            byTrack.TryAdd(record.TrackID, message);
+            foreach (var person in record.Tracking.Recipients ?? []) byTrack.TryAdd(person.TrackID, message);
+        }
+        var hourAgo = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 3600;
+        foreach (var e in (json?["events"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var id = Text(e["id"]);
+            var kind = Text(e["kind"]);
+            var at = e["at"]?.GetValue<double>() ?? 0;
+            if (id == null || kind is not ("opened" or "clicked") || at < hourAgo || !byTrack.TryGetValue(id, out var message)) continue;
+            // Tell this PC once per email for its first open and its first click (recent ones, and only where asked).
+            if (records[message].Notify && notified.Add(id + "." + kind)) announce.Add((message, kind));
+        }
+        Settings.Set("trackNotified", notified.TakeLast(2000).ToHashSet());
+        return (changed, announce);
+    }
+
+    /// The tracked emails this PC found before the server kept the shared record (by looking in Sent, or sent from
+    /// here), for handing over once. Read from the old file, then it's gone.
+    public Dictionary<string, (string TrackID, List<Copy>? People)> Legacy()
+    {
+        var scanned = Load<Dictionary<string, string>>("trackScan.json") ?? [];
+        var copies = Load<Dictionary<string, List<Copy>>>("trackCopies.json") ?? [];
+        return scanned.Where(p => p.Value.Length > 0).ToDictionary(p => p.Key, p => (p.Value, copies.GetValueOrDefault(p.Key)));
+    }
+
+    /// Hands the legacy ones to the server, but only those it doesn't have (an email the Mac already gave it keeps the
+    /// Mac's fuller record, per person and all). `describe` fills in the conversation, subject and who it went to.
+    public async Task HandOverAsync(Func<string, (string? Thread, string? Subject, string? To, DateTimeOffset? Sent)> describe)
+    {
+        if (!IsSetUp || Settings.Get("trackHandedOver", false)) return;
+        var legacy = Legacy();
+        if (legacy.Count > 0)
+        {
+            await FetchSharedAsync();   // what the server already has (since 0 the first time)
+            foreach (var (message, (track, people)) in legacy.Where(p => !records.ContainsKey(p.Key)))
+            {
+                var (thread, subject, to, sent) = describe(message);
+                records[message] = new Record
+                {
+                    TrackID = track, Notify = Notify, Subject = subject, To = to, Thread = thread, Sent = sent, People = people,
+                    Tracking = new Tracking
+                    {
+                        Notify = Notify,
+                        Recipients = people?.Select(p => new RecipientTracking { TrackID = p.TrackID, Name = p.Name, Email = p.Email }).ToList(),
+                    },
+                };
+                unsent.Add(message);
+            }
+            Save();
+            await SendUnsentAsync();
+            if (unsent.Count > 0) return;   // try again next time
+        }
+        Settings.Set("trackHandedOver", true);
+        foreach (var old in new[] { "trackScan.json", "trackCopies.json", "trackEvents.json" })
+            try { File.Delete(AppPaths.File(old)); } catch { }
+    }
+
+    /// Whether the server answers to this key (Settings' Check button).
+    public async Task<string?> ProblemAsync()
+    {
+        try
+        {
+            using var response = await SendAsync(HttpMethod.Get, $"/v1/tracked?since={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
+            return response.StatusCode switch
+            {
+                System.Net.HttpStatusCode.OK => null,
+                System.Net.HttpStatusCode.Unauthorized => "The server didn't accept that key.",
+                System.Net.HttpStatusCode.NotFound => "The server is reachable but older: it needs the shared record (/v1/tracked).",
+                _ => $"The server answered {(int)response.StatusCode}.",
+            };
+        }
+        catch (Exception error) { return "Couldn't reach the server: " + error.Message; }
     }
 
     /// The alerts' wording (the same as the app's own): who opened what, when tracked per person.
@@ -174,89 +300,24 @@ public sealed class Tracker
         return new() { ["opened"] = $"{what} was just opened.", ["clicked"] = $"{what}: someone clicked a link." };
     }
 
-    static string? LastPart(string? link) =>
-        Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Segments.LastOrDefault()?.Trim('/') is { Length: > 0 } last
-            ? Uri.UnescapeDataString(last) : link;
-
-    /// Fetches what the server has seen since last time. Returns the events that are new to this PC.
-    public async Task<List<ServerEvent>> RefreshAsync()
+    async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, JsonNode? body = null)
     {
-        if (!IsSetUp) return [];
-        var fresh = new List<ServerEvent>();
-        var known = events.Select(e => (e.Id, e.Kind, e.At)).ToHashSet();
-        while (true)
-        {
-            var json = await RequestAsync($"/v1/events?since={since.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
-            var list = (json?["events"] as JsonArray ?? []).OfType<JsonObject>().Select(e => new ServerEvent(
-                e["id"]?.GetValue<string>() ?? "", e["kind"]?.GetValue<string>() ?? "", e["at"]?.GetValue<double>() ?? 0,
-                e["detail"]?.GetValue<string>(), e["device"]?.GetValue<string>())).ToList();
-            foreach (var e in list.Where(e => known.Add((e.Id, e.Kind, e.At)))) fresh.Add(e);
-            // The server gives at most 1,000 at a time, oldest first: carry on from the last one.
-            if (list.Count >= 1000) { since = list[^1].At; continue; }
-            since = json?["now"]?.GetValue<double>() ?? since;
-            break;
-        }
-        Settings.Set("trackSince", since);
-        if (fresh.Count > 0)
-        {
-            events.AddRange(fresh);
-            if (events.Count > 50_000) events.RemoveRange(0, events.Count - 50_000);
-            folded = null;
-            Save("trackEvents.json", events);
-        }
-        return fresh;
-    }
-
-    /// Whether the server answers to this key (Settings' Check button).
-    public async Task<string?> ProblemAsync()
-    {
-        try
-        {
-            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{Host}/v1/events?since={DateTimeOffset.UtcNow.ToUnixTimeSeconds()}");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
-            using var response = await Http.Client.SendAsync(request);
-            return response.StatusCode switch
-            {
-                System.Net.HttpStatusCode.OK => null,
-                System.Net.HttpStatusCode.Unauthorized => "The server didn't accept that key.",
-                _ => $"The server answered {(int)response.StatusCode}.",
-            };
-        }
-        catch (Exception error) { return "Couldn't reach the server: " + error.Message; }
-    }
-
-    async Task<JsonNode?> RequestAsync(string path)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{Host}{path}");
+        using var request = new HttpRequestMessage(method, $"https://{Host}{path}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Key);
-        using var response = await Http.Client.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        return JsonNode.Parse(await response.Content.ReadAsStringAsync());
+        if (body != null) request.Content = new StringContent(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+        return await Http.Client.SendAsync(request);
     }
 
-    /// Which of the new events to tell you about: the first open and first click of each email, recent ones only
-    /// (not history caught up on), once each.
-    public List<(string MessageID, ServerEvent Event)> ToAnnounce(List<ServerEvent> fresh, bool firstCheck)
+    void Save()
     {
-        var result = new List<(string, ServerEvent)>();
-        if (!Notify || firstCheck) { foreach (var e in fresh) notified.Add(e.Id + "." + e.Kind); }
-        else
-        {
-            var byTrack = scanned.Where(p => p.Value.Length > 0).GroupBy(p => p.Value).ToDictionary(g => g.Key, g => g.First().Key);
-            foreach (var (messageID, people) in copies) foreach (var copy in people) byTrack[copy.TrackID] = messageID;
-            var hourAgo = DateTimeOffset.UtcNow.AddHours(-1).ToUnixTimeSeconds();
-            foreach (var e in fresh)
-            {
-                if (e.Kind == "delivered" || e.At < hourAgo || !byTrack.TryGetValue(e.Id, out var messageID)) continue;
-                if (notified.Add(e.Id + "." + e.Kind)) result.Add((messageID, e));
-            }
-        }
-        Settings.Set("trackNotified", notified.TakeLast(2000).ToHashSet());
-        return result;
+        // The newest 2,000 on the PC (the server keeps them all); ones not yet given to the server always stay.
+        if (records.Count > 2000)
+            foreach (var key in records.OrderBy(p => p.Value.Sent ?? p.Value.Tracking.OpenedAt ?? DateTimeOffset.MinValue)
+                         .Take(records.Count - 2000).Select(p => p.Key).Where(k => !unsent.Contains(k)).ToList())
+                records.Remove(key);
+        Write("tracked.json", records);
+        Settings.Set("trackUnsent", unsent);
     }
-
-    public bool HasCheckedBefore => Settings.Get("trackChecked", false);
-    public void MarkChecked() => Settings.Set("trackChecked", true);
 
     static T? Load<T>(string name)
     {
@@ -264,7 +325,7 @@ public sealed class Tracker
         catch { return default; }
     }
 
-    static void Save<T>(string name, T value)
+    static void Write<T>(string name, T value)
     {
         try
         {

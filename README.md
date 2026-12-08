@@ -89,6 +89,5 @@ on group emails), Send with undo, and Send Later. Also new-mail notifications (w
 notification), the unread count on the taskbar icon, a Settings window (Ctrl+,) with signatures you can write and edit,
 and a divider you can drag (double-click it for automatic). Not yet: a proper installer with updates.
 
-Read tracking on Windows: set the server and key in Settings → Read tracking. The Mac keeps which emails are
-tracked in iCloud, so Windows finds them itself by looking for the tracking image in your recent sent emails (once
-each). Emails tracked per person show only the opens of the person whose copy Gmail kept in Sent.
+Read tracking on Windows: set the server and key in Settings → Account. The server is the shared record of tracked
+emails (`/v1/tracked`), so emails tracked from the Mac, iPhone or Windows show the same everywhere, per person too.

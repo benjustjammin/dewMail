@@ -451,7 +451,7 @@ public sealed partial class MailStore
             if (TracksEachPerson(draft)) return await DeliverPerPersonAsync(draft);
             var (raw, trackID) = await PrepareAsync(draft);
             var sent = await Gmail.SendRawAsync(raw, draft.ReplyTo?.Id);
-            if (trackID != null) Tracker.Remember(sent.Message, trackID);
+            if (trackID != null) Tracker.Remember(sent.Message, sent.Thread, trackID, draft.Notify, draft.Subject, Names(draft.To));
             await FinishedWithDraftAsync(draft);
             await ArrivedAsync(sent.Thread);
             return null;
@@ -504,7 +504,7 @@ public sealed partial class MailStore
         await FinishedWithDraftAsync(draft);
         if (sent is { } found)
         {
-            Tracker.Remember(found.Id, people[0].TrackID, people);
+            Tracker.Remember(found.Id, found.Thread, people[0].TrackID, draft.Notify, draft.Subject, Names(draft.To), people);
             await ArrivedAsync(found.Thread);
         }
         else { Status = "Sent; its tracking will show once Gmail lists it"; Notify(); }
@@ -581,7 +581,7 @@ public sealed partial class MailStore
         try
         {
             var sent = await Gmail.SendDraftAsync(item.Id);
-            if (item.TrackID != null) Tracker.Remember(sent.Message, item.TrackID);
+            if (item.TrackID != null) Tracker.Remember(sent.Message, sent.Thread, item.TrackID, item.Notify, item.Subject, Names(item.To));
             Scheduled.RemoveAll(s => s.Id == item.Id);
             await ArrivedAsync(sent.Thread);
         }
