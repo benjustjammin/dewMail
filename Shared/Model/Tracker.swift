@@ -2,9 +2,10 @@ import Foundation
 import UserNotifications
 
 /// Read tracking, per email: when Track is on, the email goes out as HTML with an invisible image and its links routed
-/// through the tracking server, which records opens and clicks. This keeps which sent emails are tracked, and their
-/// news, in iCloud (key-value storage), so the Mac and iPhone show the same thing, and notifies you when one you asked
-/// about is opened.
+/// through the tracking server, which records opens and clicks. The server is also the shared record of which sent
+/// emails are tracked (and works out their news), so the Mac, the iPhone and Windows all show the same thing; this
+/// keeps a copy on the device (for offline, and for emails the server hasn't heard about yet) and notifies you when one
+/// you asked about is opened.
 @MainActor
 final class Tracker {
     struct Record: Codable {
@@ -16,6 +17,9 @@ final class Tracker {
         var to: String?
         /// The server pushes this one's alerts to the iPhone itself (sent with a version that gives it the wording).
         var pushes: Bool?
+        /// Its conversation, and when it went (optional: older records).
+        var thread: String?
+        var sent: Date?
     }
 
     private let cloud = NSUbiquitousKeyValueStore.default
@@ -52,24 +56,48 @@ final class Tracker {
         set { cloud.set(newValue.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "trackKey") }
     }
 
+    /// Emails this device knows about that the server hasn't been told of yet (sent offline, or kept in iCloud by an
+    /// earlier version).
+    private var unsent: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "trackUnsent") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue), forKey: "trackUnsent") }
+    }
+
+    nonisolated private static var file: URL { URL.applicationSupportDirectory.appending(path: "tracked.json") }
+
     init() {
         cloud.synchronize()
+        if let data = try? Data(contentsOf: Self.file), let saved = try? JSONDecoder().decode([String: Record].self, from: data) {
+            records = saved
+        }
         load()
     }
 
+    /// Takes in any tracked emails an earlier version kept in iCloud (once each), to be given to the server.
     func load() {
-        if let data = cloud.data(forKey: "tracked"), let saved = try? JSONDecoder().decode([String: Record].self, from: data) {
-            records = saved
-        }
+        guard let data = cloud.data(forKey: "tracked"), let saved = try? JSONDecoder().decode([String: Record].self, from: data) else { return }
+        let new = saved.filter { records[$0.key] == nil && !gone.contains($0.key) }
+        guard !new.isEmpty else { return }
+        records.merge(new) { mine, _ in mine }
+        unsent.formUnion(new.keys)
+        save()
+    }
+
+    /// Ones the server said were forgotten, so iCloud's old copy doesn't bring them back.
+    private var gone: Set<String> {
+        get { Set(UserDefaults.standard.stringArray(forKey: "trackGone") ?? []) }
+        set { UserDefaults.standard.set(Array(newValue.suffix(2000)), forKey: "trackGone") }
     }
 
     private func save() {
-        // Newest 2,000 (key-value storage allows 1 MB).
+        // The newest 2,000 on the device (the server keeps them all).
         if records.count > 2000 {
-            for key in records.sorted(by: { ($0.value.tracking.openedAt ?? .distantPast) < ($1.value.tracking.openedAt ?? .distantPast) })
-                .prefix(records.count - 2000).map(\.key) { records[key] = nil }
+            let unsent = unsent
+            for key in records.sorted(by: { ($0.value.sent ?? $0.value.tracking.openedAt ?? .distantPast) < ($1.value.sent ?? $1.value.tracking.openedAt ?? .distantPast) })
+                .prefix(records.count - 2000).map(\.key) where !unsent.contains(key) { records[key] = nil }
         }
-        cloud.set(try? JSONEncoder().encode(records), forKey: "tracked")
+        try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(records).write(to: Self.file, options: .atomic)
     }
 
     // MARK: Sending
@@ -188,12 +216,94 @@ final class Tracker {
         guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/messages", body: body)) else { throw TrackError.server }
     }
 
-    func remember(messageID: String, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil,
+    /// A tracked email Gmail has sent: kept here, and given to the server (the shared record) straight away, or on
+    /// the next check if that fails.
+    func remember(messageID: String, thread: String?, trackID: String, notify: Bool, subject: String? = nil, to: String? = nil,
                   recipients: [RecipientTracking]? = nil) {
         records[messageID] = Record(trackID: trackID, notify: notify, tracking: Tracking(notify: notify, recipients: recipients),
                                     subject: subject.flatMap { $0.isEmpty ? nil : $0 }, to: to.flatMap { $0.isEmpty ? nil : $0 },
-                                    pushes: notify)
+                                    pushes: notify, thread: thread, sent: .now)
+        unsent.insert(messageID)
         save()
+        Task { await sendUnsent() }
+    }
+
+    /// Gives the server the tracked emails it hasn't heard about.
+    private func sendUnsent() async {
+        guard !key.isEmpty else { return }
+        let waiting = unsent.compactMap { id in records[id].map { (id, $0) } }
+        for batch in stride(from: 0, to: waiting.count, by: 200).map({ Array(waiting[$0..<min($0 + 200, waiting.count)]) }) {
+            let body: [String: Any] = ["records": batch.map { id, record -> [String: Any] in
+                var item: [String: Any] = ["message": id, "track": record.trackID, "notify": record.notify]
+                if let thread = record.thread { item["thread"] = thread }
+                if let subject = record.subject { item["subject"] = subject }
+                if let to = record.to { item["to"] = to }
+                if let sent = record.sent { item["sent"] = sent.timeIntervalSince1970 }
+                if let people = record.tracking.recipients {
+                    item["people"] = people.map { ["track": $0.trackID, "name": $0.name, "email": $0.email] }
+                }
+                return item
+            }]
+            guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/tracked", body: body)) else { return }
+            unsent.subtract(batch.map(\.0))
+        }
+        unsent = unsent.filter { records[$0] != nil }
+    }
+
+    /// A tracked email as the server has it (see track.py).
+    private struct ServerRecord: Decodable {
+        var message: String
+        var gone: Bool?
+        var thread: String?
+        var track: String?
+        var subject: String?
+        var to: String?
+        var notify: Bool?
+        var pushes: Bool?
+        var sent: Date?
+        var tracking: Tracking?
+    }
+
+    private struct SharedPage: Decodable {
+        var records: [ServerRecord]
+        var next: Double
+        var more: Bool
+    }
+
+    /// Brings the records up to date from the server: ones sent from other devices, and each one's news. Whether
+    /// anything changed.
+    private func fetchShared() async -> Bool {
+        let local = UserDefaults.standard
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        var changed = false
+        for _ in 0..<50 {
+            let since = local.double(forKey: "trackRecordsSince")
+            guard let request = Self.serverRequest(host: host, key: key, "/v1/tracked?since=\(since)"),
+                  let (data, response) = try? await URLSession.mail.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
+                  let page = try? decoder.decode(SharedPage.self, from: data) else { break }
+            for item in page.records where !unsent.contains(item.message) {
+                if item.gone == true {
+                    if records.removeValue(forKey: item.message) != nil { changed = true }
+                    gone.insert(item.message)
+                    continue
+                }
+                guard let track = item.track, var tracking = item.tracking else { continue }
+                tracking.notify = item.notify ?? tracking.notify
+                let record = Record(trackID: track, notify: item.notify ?? false, tracking: tracking, subject: item.subject, to: item.to,
+                                    pushes: item.pushes, thread: item.thread ?? records[item.message]?.thread,
+                                    sent: item.sent ?? records[item.message]?.sent)
+                if records[item.message]?.tracking != record.tracking || records[item.message]?.trackID != track
+                    || records[item.message]?.subject != record.subject || records[item.message]?.notify != record.notify {
+                    changed = true
+                }
+                records[item.message] = record
+            }
+            local.set(page.next, forKey: "trackRecordsSince")
+            if !page.more { break }
+        }
+        if changed { save() }
+        return changed
     }
 
     /// The alerts' wording (the same as the app's own): who opened what, when tracked per person.
@@ -243,80 +353,43 @@ final class Tracker {
 
     // MARK: News
 
-    /// Fetches opens and clicks since this device last asked, updates the (shared) records and notifies where asked.
-    /// Each device keeps its own place and its own "already told you" list, so the iPhone notifies even when the Mac
-    /// saw the open first; the records themselves are shared, and the same event is never counted twice.
+    /// Brings the shared records up to date (giving the server any it hasn't had first), then looks at the opens and
+    /// clicks since this device last asked, to notify where asked. Each device keeps its own place and its own
+    /// "already told you" list, so the iPhone notifies even when the Mac saw the open first. Whether anything changed.
     @discardableResult
     func refresh() async -> Bool {
-        guard !key.isEmpty, !records.isEmpty else { return false }
+        guard !key.isEmpty else { return false }
+        await sendUnsent()
+        let changed = await fetchShared()
+        guard !records.isEmpty else { return changed }
         let local = UserDefaults.standard
         let firstTime = local.object(forKey: "trackSince") == nil
-        // First check on this device: catch up on history quietly rather than notifying about old opens.
-        let since = firstTime ? 0 : local.double(forKey: "trackSince")
+        // First check on this device: catch up quietly rather than notifying about old opens.
+        let since = firstTime ? Date().timeIntervalSince1970 - 3600 : local.double(forKey: "trackSince")
         guard let request = Self.serverRequest(host: host, key: key, "/v1/events?since=\(since)"),
               let (data, response) = try? await URLSession.mail.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let events = json["events"] as? [[String: Any]] else { return false }
+              let events = json["events"] as? [[String: Any]] else { return changed }
         local.set(json["now"] as? Double ?? Date().timeIntervalSince1970, forKey: "trackSince")
-        guard !events.isEmpty else { return false }
+        guard !firstTime, !events.isEmpty else { return changed }
         var notified = Set(local.stringArray(forKey: "trackNotified") ?? [])
         // Each email's own image, and for ones tracked per person, each person's.
         var byTrackID = Dictionary(records.map { ($0.value.trackID, $0.key) }, uniquingKeysWith: { a, _ in a })
         for (messageID, record) in records {
             for person in record.tracking.recipients ?? [] { byTrackID[person.trackID] = messageID }
         }
-        var changed = false
-        let legacy = Set(records.filter { $0.value.tracking.events == nil && $0.value.tracking.status > .sent }.map(\.key))
         for event in events {
-            guard let trackID = event["id"] as? String, let messageID = byTrackID[trackID], var record = records[messageID],
-                  let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? "") else { continue }
+            guard let trackID = event["id"] as? String, let messageID = byTrackID[trackID], let record = records[messageID],
+                  let kind = TrackEvent.Kind(rawValue: event["kind"] as? String ?? ""), kind != .delivered else { continue }
             let at = Date(timeIntervalSince1970: event["at"] as? Double ?? 0)
-            let detail = (event["detail"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            let personIndex = record.tracking.recipients?.firstIndex { $0.trackID == trackID }
-            let who = personIndex.map { record.tracking.recipients![$0].email }
-            let entry = TrackEvent(kind: kind, at: at, detail: detail, device: event["device"] as? String, who: who)
-            // Another device may already have recorded it.
-            if !(record.tracking.events ?? []).contains(where: { $0.kind == kind && $0.who == who && abs($0.at.timeIntervalSince(at)) < 0.01 }) {
-                if let personIndex {
-                    var person = record.tracking.recipients![personIndex]
-                    switch kind {
-                    case .delivered: person.status = max(person.status, .delivered)
-                    case .opened:
-                        person.status = max(person.status, .opened)
-                        person.opens += 1
-                        person.openedAt = min(person.openedAt ?? at, at)
-                    case .clicked:
-                        person.status = .clicked
-                        person.openedAt = min(person.openedAt ?? at, at)
-                    }
-                    record.tracking.recipients![personIndex] = person
-                }
-                // Emails tracked before the history existed already have their counts: only fill in the history.
-                let countedAlready = firstTime && legacy.contains(messageID)
-                record.tracking.events = Array(((record.tracking.events ?? []) + [entry]).suffix(30))
-                if !countedAlready { switch kind {
-                case .delivered: record.tracking.status = max(record.tracking.status, .delivered)
-                case .opened:
-                    record.tracking.status = max(record.tracking.status, .opened)
-                    record.tracking.opens += 1
-                    record.tracking.openedAt = min(record.tracking.openedAt ?? at, at)
-                case .clicked:
-                    record.tracking.status = .clicked
-                    record.tracking.clicked = URL(string: detail ?? "")?.lastPathComponent
-                    record.tracking.openedAt = min(record.tracking.openedAt ?? at, at)
-                } }
-                records[messageID] = record
-                changed = true
-            }
             // Tell this device once per email for its first open and its first click (recent ones only).
             let tag = trackID + "." + kind.rawValue
-            if record.notify, kind != .delivered, !firstTime, at > Date().addingTimeInterval(-3600), !notified.contains(tag) {
+            if record.notify, at > Date().addingTimeInterval(-3600), !notified.contains(tag) {
                 notified.insert(tag)
-                notify(record, kind: kind, person: personIndex.map { record.tracking.recipients![$0] })
+                notify(record, kind: kind, person: record.tracking.recipients?.first { $0.trackID == trackID })
             }
         }
         local.set(Array(notified.suffix(2000)), forKey: "trackNotified")
-        if changed { save() }
         return changed
     }
 

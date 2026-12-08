@@ -7,6 +7,8 @@
   POST /v1/devices          (app, with the key) an iPhone's push address, for those alerts
   POST /v1/gmail            (app, with the key) turns new-mail alerts on (a header-only Gmail grant) or off
   GET  /v1/events?since=t   (app, with the key) opens and clicks since t (seconds since 1970)
+  POST /v1/tracked          (app, with the key) the shared record of a tracked sent email (see below)
+  GET  /v1/tracked?since=t  (app, with the key) tracked emails new or changed since t, each with its news
   GET  /v1/health
 
 Alerts: when an email you asked to be told about is first opened, or a link in it first clicked, every registered
@@ -21,6 +23,20 @@ Opens are graded, so the app can say how sure it is: Gmail fetches the image thr
 opens the email (real open); Apple Mail's privacy protection pre-loads every image with a bare "Mozilla/5.0" (only
 "delivered"); anything within 10 s of sending is the sender's own client (ignored). Clicks are always real.
 Only links registered by the app redirect, so this can't be used as an open redirect.
+
+The shared record: every device (Mac, iPhone, Windows) tells the server about each tracked email once Gmail has given
+it an ID, and reads them all back from here, so they all show the same thing. POST one record, or {"records": [...]}:
+  {"message": Gmail message ID, "thread": Gmail thread ID, "track": the email's tracking ID, "subject": "...",
+   "to": "Sarah Mitchell, Tom" (as shown), "notify": true/false, "sent": seconds since 1970,
+   "people": [{"track": tracking ID, "name": "...", "email": "..."}]  (tracked per person: one copy each)}
+or {"message": ..., "gone": true} to forget one everywhere. A record sent again replaces the last (sent time and
+thread are kept if left out). GET /v1/tracked?since=t answers {"records": [...], "next": t2, "more": false}: ask
+again with since=t2 (at once while "more"); since=0 is everything. Each record comes back with "pushes" (the server
+alerts the iPhone itself) and "tracking", worked out here from the opens and clicks:
+  {"status": 0 sent / 1 delivered / 2 opened / 3 clicked, "opens": n, "openedAt": t or null, "clicked": last link's
+   last part or null, "notify": bool, "events": newest 30 [{"kind", "at", "detail", "device", "who": person's email}],
+   "recipients": per person [{"trackID", "name", "email", "status", "opens", "openedAt"}] or null}
+A record's "updated" changes when it's sent again or something happens to it, which is what "since" looks at.
 
 Each open and click also records the kind of device (iphone, ipad, android, mac, pc, gmail, apple-private, unknown),
 worked out from the User-Agent, which itself is never stored. Gmail and Apple Mail fetch images through their own
@@ -46,9 +62,16 @@ DB.execute("CREATE TABLE IF NOT EXISTS devices (token TEXT PRIMARY KEY, env TEXT
 DB.execute("CREATE TABLE IF NOT EXISTS pushed (id TEXT, kind TEXT, PRIMARY KEY (id, kind))")
 DB.execute("CREATE TABLE IF NOT EXISTS gmail (one INTEGER PRIMARY KEY CHECK (one = 1), client TEXT, refresh TEXT, "
            "me TEXT, history TEXT)")
+DB.execute("CREATE TABLE IF NOT EXISTS tracked (message TEXT PRIMARY KEY, thread TEXT, track TEXT, subject TEXT, "
+           "recipient TEXT, people TEXT, notify INTEGER, sent REAL, updated REAL, gone INTEGER NOT NULL DEFAULT 0)")
+DB.execute("CREATE INDEX IF NOT EXISTS tracked_updated ON tracked (updated)")
+DB.execute("CREATE TABLE IF NOT EXISTS tracked_ids (track TEXT PRIMARY KEY, message TEXT)")   # every copy's ID → email
+DB.execute("CREATE INDEX IF NOT EXISTS events_id ON events (id)")
 LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+GMAIL_ID = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
+STATUS = {"sent": 0, "delivered": 1, "opened": 2, "clicked": 3}
 
 
 # Apple's push service: the team's key signs a short-lived token for each batch of pushes.
@@ -223,6 +246,84 @@ def watch_mail():
             time.sleep(20)
 
 
+def text(value, limit: int) -> str | None:
+    return str(value)[:limit] if isinstance(value, (str, int, float)) and str(value) else None
+
+
+def store_tracked(item: dict, now: float):
+    """Saves one shared record (called with LOCK held). Raises ValueError if it isn't one."""
+    message = item.get("message")
+    if not isinstance(message, str) or not GMAIL_ID.match(message):
+        raise ValueError
+    if item.get("gone"):
+        DB.execute("INSERT INTO tracked (message, updated, gone) VALUES (?, ?, 1) ON CONFLICT(message) DO UPDATE SET "
+                   "updated = excluded.updated, gone = 1", (message, now))
+        DB.execute("DELETE FROM tracked_ids WHERE message = ?", (message,))
+        return
+    track, thread = item.get("track"), item.get("thread")
+    if not isinstance(track, str) or not ID.match(track) or (thread is not None and not (isinstance(thread, str) and GMAIL_ID.match(thread))):
+        raise ValueError
+    people = []
+    for person in (item.get("people") or [])[:100]:
+        if not isinstance(person, dict) or not isinstance(person.get("track"), str) or not ID.match(person["track"]):
+            raise ValueError
+        people.append({"track": person["track"], "name": text(person.get("name"), 200) or "", "email": text(person.get("email"), 500) or ""})
+    sent = item.get("sent")
+    if not isinstance(sent, (int, float)):
+        row = DB.execute("SELECT sent FROM messages WHERE id = ?", (track,)).fetchone()   # when it was registered
+        sent = row[0] if row else None
+    DB.execute("INSERT INTO tracked (message, thread, track, subject, recipient, people, notify, sent, updated, gone) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0) ON CONFLICT(message) DO UPDATE SET "
+               "thread = COALESCE(excluded.thread, tracked.thread), track = excluded.track, subject = excluded.subject, "
+               "recipient = excluded.recipient, people = excluded.people, notify = excluded.notify, "
+               "sent = COALESCE(tracked.sent, excluded.sent), updated = excluded.updated, gone = 0",
+               (message, thread, track, text(item.get("subject"), 500), text(item.get("to"), 1000),
+                json.dumps(people) if people else None, 1 if item.get("notify") else 0, sent, now))
+    DB.execute("DELETE FROM tracked_ids WHERE message = ?", (message,))
+    for one in {track, *(p["track"] for p in people)}:
+        DB.execute("INSERT OR REPLACE INTO tracked_ids (track, message) VALUES (?, ?)", (one, message))
+
+
+def last_part(link: str | None) -> str | None:
+    if not link:
+        return None
+    parts = [p for p in urlparse(link).path.split("/") if p]
+    return parts[-1] if parts else "/"
+
+
+def tracked_json(row) -> dict:
+    """One shared record with its news, worked out from its opens and clicks (called with LOCK held)."""
+    message, thread, track, subject, to, people, notify, sent, updated, gone = row
+    if gone:
+        return {"message": message, "gone": True, "updated": updated}
+    people = json.loads(people) if people else []
+    ids = list(dict.fromkeys([track] + [p["track"] for p in people]))
+    marks = ",".join("?" * len(ids))
+    whose = {p["track"]: p["email"] for p in people}
+    total = {"status": 0, "opens": 0, "openedAt": None, "clicked": None, "notify": bool(notify)}
+    each = {p["track"]: {"trackID": p["track"], "name": p["name"], "email": p["email"], "status": 0, "opens": 0,
+                         "openedAt": None} for p in people}
+    events = []
+    for one, kind, at, detail, dev in DB.execute(f"SELECT id, kind, at, detail, device FROM events WHERE id IN ({marks}) "
+                                                 "ORDER BY at", ids):
+        if kind not in STATUS:
+            continue
+        for tally in [total] + ([each[one]] if one in each else []):
+            tally["status"] = max(tally["status"], STATUS[kind])
+            if kind == "opened":
+                tally["opens"] += 1
+            if kind != "delivered":
+                tally["openedAt"] = min(tally["openedAt"] or at, at)
+        if kind == "clicked":
+            total["clicked"] = last_part(detail)
+        events.append({"kind": kind, "at": at, "detail": detail or None, "device": dev, "who": whose.get(one)})
+    total["events"] = events[-30:]
+    total["recipients"] = [each[p["track"]] for p in people] if people else None
+    pushes = DB.execute(f"SELECT 1 FROM messages WHERE id IN ({marks}) AND alert IS NOT NULL LIMIT 1", ids).fetchone() is not None
+    return {"message": message, "thread": thread, "track": track, "subject": subject, "to": to, "notify": bool(notify),
+            "pushes": pushes, "sent": sent, "updated": updated, "tracking": total}
+
+
 def grade(agent: str, since_send: float) -> str | None:
     if since_send < 10:
         return None                      # the sender's own mail app showing what was just sent
@@ -275,8 +376,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def event(self, message, kind, detail=""):
         with LOCK:
+            now = time.time()
             DB.execute("INSERT INTO events (id, kind, at, detail, device) VALUES (?, ?, ?, ?, ?)",
-                       (message, kind, time.time(), detail, device(self.headers.get("User-Agent", ""))))
+                       (message, kind, now, detail, device(self.headers.get("User-Agent", ""))))
+            # Its shared record has news.
+            DB.execute("UPDATE tracked SET updated = ? WHERE message IN (SELECT message FROM tracked_ids WHERE track = ?)",
+                       (now, message))
             if kind not in ("opened", "clicked"):
                 return
             row = DB.execute("SELECT alert FROM messages WHERE id = ?", (message,)).fetchone()
@@ -317,15 +422,31 @@ class Handler(BaseHTTPRequestHandler):
                 rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
             events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3], "device": r[4]} for r in rows]
             return self.send(200, json.dumps({"events": events, "now": time.time()}).encode())
+        if url.path == "/v1/tracked":
+            if not self.authorised():
+                return self.send(401, b'{"error":"key"}')
+            try:
+                since = float(parse_qs(url.query).get("since", ["0"])[0])
+            except ValueError:
+                return self.send(400, b'{"error":"bad request"}')
+            with LOCK:
+                now = time.time()
+                rows = DB.execute("SELECT message, thread, track, subject, recipient, people, notify, sent, updated, gone "
+                                  "FROM tracked WHERE updated > ? ORDER BY updated LIMIT 300", (since,)).fetchall()
+                records = [tracked_json(row) for row in rows]
+            more = len(rows) == 300
+            # Ties at the cut-off are sent again next time rather than missed.
+            after = (rows[-1][8] - 0.000001) if more else now
+            return self.send(200, json.dumps({"records": records, "next": after, "more": more}).encode())
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail"):
+        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
         try:
-            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 200_000)))
+            body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 4_000_000)))
         except Exception:
             return self.send(400, b'{"error":"bad request"}')
         if self.path == "/v1/gmail":
@@ -337,6 +458,24 @@ class Handler(BaseHTTPRequestHandler):
                     DB.execute("INSERT INTO gmail (one, client, refresh, me, history) VALUES (1, ?, ?, ?, NULL)",
                                (str(body["client"]), str(body["refresh"]), json.dumps(me)))
             return self.send(200, b'{"ok":true}')
+        if self.path == "/v1/tracked":
+            items = body.get("records") if isinstance(body, dict) and "records" in body else [body]
+            if not isinstance(items, list) or len(items) > 500:
+                return self.send(400, b'{"error":"bad request"}')
+            try:
+                with LOCK:
+                    DB.execute("BEGIN")
+                    try:
+                        now = time.time()
+                        for item in items:
+                            store_tracked(item if isinstance(item, dict) else {}, now)
+                        DB.execute("COMMIT")
+                    except Exception:
+                        DB.execute("ROLLBACK")
+                        raise
+            except ValueError:
+                return self.send(400, b'{"error":"bad request"}')
+            return self.send(200, json.dumps({"ok": True, "saved": len(items)}).encode())
         if self.path == "/v1/devices":
             token, env = str(body.get("token", "")).lower(), body.get("env")
             if not TOKEN.match(token) or env not in ("sandbox", "production"):

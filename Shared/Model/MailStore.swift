@@ -1517,7 +1517,7 @@ final class MailStore {
             let email = try await prepare(draft)
             let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
             if let trackID = email.trackID {
-                tracker.remember(messageID: sent.message, trackID: trackID, notify: draft.notify, subject: draft.subject,
+                tracker.remember(messageID: sent.message, thread: sent.thread, trackID: trackID, notify: draft.notify, subject: draft.subject,
                                  to: Self.names(draft.to))
             }
             await finishedWithDraft(draft)
@@ -1573,7 +1573,7 @@ final class MailStore {
             }
         }
         if let sent {
-            tracker.remember(messageID: sent.id, trackID: people[0].trackID, notify: draft.notify, subject: draft.subject,
+            tracker.remember(messageID: sent.id, thread: sent.thread, trackID: people[0].trackID, notify: draft.notify, subject: draft.subject,
                              to: Self.names(draft.to), recipients: people)
             await finishedWithDraft(draft)
             await arrived(sent.thread)
@@ -1944,7 +1944,7 @@ final class MailStore {
         do {
             let sent = try await gmail.sendDraft(item.id)
             if let trackID = item.trackID {
-                tracker.remember(messageID: sent.message, trackID: trackID, notify: item.notify, subject: item.subject,
+                tracker.remember(messageID: sent.message, thread: sent.thread, trackID: trackID, notify: item.notify, subject: item.subject,
                                  to: Self.names(item.to))
             }
             scheduled.removeAll { $0.id == item.id }
