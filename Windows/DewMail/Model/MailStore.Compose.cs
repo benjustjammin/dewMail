@@ -72,18 +72,18 @@ public sealed partial class MailStore
             {
                 // An email further up: back to whoever sent it (or, one of yours, to whoever it went to).
                 draft.ReplyMessageID = message.Id;
-                draft.To = string.Join(", ", (message.IsFromMe ? message.To : [message.From]).Select(p => p.Email));
+                draft.To = string.Join(", ", (message.IsFromMe ? message.To : [message.From]).Select(GmailApi.AddressText));
             }
             else
             {
                 var other = thread.Messages.LastOrDefault(m => !m.IsFromMe);
-                draft.To = string.Join(", ", (other != null ? [other.From] : thread.Latest.To).Select(p => p.Email));
+                draft.To = string.Join(", ", (other != null ? [other.From] : thread.Latest.To).Select(GmailApi.AddressText));
             }
             if (all)
             {
                 var (to, cc) = ReplyAllPeople(thread, message);
-                draft.To = string.Join(", ", to.Select(p => p.Email));
-                draft.Cc = string.Join(", ", cc.Select(p => p.Email));
+                draft.To = string.Join(", ", to.Select(GmailApi.AddressText));
+                draft.Cc = string.Join(", ", cc.Select(GmailApi.AddressText));
             }
             draft.Subject = thread.Subject.StartsWith("re:", StringComparison.OrdinalIgnoreCase) ? thread.Subject : "Re: " + thread.Subject;
             var addressed = thread.Messages.Where(m => !m.IsFromMe).SelectMany(m => m.To).Select(p => p.Email.ToLowerInvariant()).ToHashSet();
@@ -401,7 +401,11 @@ public sealed partial class MailStore
     public static List<Person> PeopleIn(string text) => GmailApi.People(text).Where(p => p.Email.Length > 0).ToList();
 
     /// "Sarah Mitchell, Tom" from "Sarah Mitchell <sarah@…>, tom@…".
-    public static string Names(string to) => string.Join(", ", PeopleIn(to).Select(p => p.DisplayName));
+    /// The To recipients as people read them (the same rule as the Mac and iPhone, for the tracking server's "to" and
+    /// its alerts): each in order, its name if it has one (quotes taken off, encoded names decoded), else its address;
+    /// entries with no address are left out. "" when there's nobody.
+    public static string Names(string to) =>
+        string.Join(", ", GmailApi.People(to).Where(p => p.Email.Contains('@')).Select(p => p.Name.Length > 0 ? p.Name : p.Email));
 
     Person FromPerson(Draft draft) =>
         Aliases.FirstOrDefault(a => a.Id == draft.From) is { } alias ? new Person(alias.Name, alias.Email) : new Person("", Auth.Email ?? "");
@@ -483,7 +487,8 @@ public sealed partial class MailStore
         // Everyone in To and Cc gets their own copy; Bcc'd people share one (they can't be told apart anyway).
         var groups = PeopleIn(draft.To).Concat(PeopleIn(draft.Cc)).Select(p => (Name: p.Name, Emails: new List<string> { p.Email })).ToList();
         var bcc = PeopleIn(draft.Bcc);
-        if (bcc.Count > 0) groups.Add((bcc.Count == 1 ? bcc[0].DisplayName : $"Bcc ({bcc.Count})", bcc.Select(p => p.Email).ToList()));
+        // A person's name (or "", never their address, which goes in "email"); several Bcc'd people share one copy.
+        if (bcc.Count > 0) groups.Add((bcc.Count == 1 ? bcc[0].Name : $"Bcc ({bcc.Count})", bcc.Select(p => p.Email).ToList()));
         foreach (var group in groups)
         {
             var trackID = GoogleAuth.RandomString(16);

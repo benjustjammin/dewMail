@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
@@ -12,6 +13,9 @@ namespace DewMail.Model;
 /// A line-for-line port of the Mac's GmailAPI.swift.
 public sealed class GmailApi(GoogleAuth auth)
 {
+    // Older names' character sets (windows-1252 and the like), for decoding encoded names.
+    static GmailApi() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
     const string Base = "https://gmail.googleapis.com/gmail/v1/users/me/";
 
     public sealed class BusyException() : Exception("Gmail asked Dew Mail to slow down for a minute.");
@@ -274,6 +278,13 @@ public sealed class GmailApi(GoogleAuth auth)
         return (changed, latest);
     }
 
+    /// One message's To header as it is (null if it has none).
+    public async Task<string?> ToHeaderAsync(string id)
+    {
+        var json = await GetAsync($"messages/{id}", [("format", "metadata"), ("metadataHeaders", "To")]);
+        return Headers(json["payload"] as JsonObject).GetValueOrDefault("to");
+    }
+
     /// One message's HTML (null for plain text), to see whether it carries a tracking image.
     public async Task<string?> MessageHtmlAsync(string id)
     {
@@ -386,8 +397,47 @@ public sealed class GmailApi(GoogleAuth auth)
         var trimmed = text.Trim();
         int open = trimmed.LastIndexOf('<'), close = trimmed.LastIndexOf('>');
         if (open >= 0 && close > open)
-            return new Person(trimmed[..open].Trim(' ', '"'), trimmed[(open + 1)..close]);
+            return new Person(DecodeWords(trimmed[..open].Trim()).Trim().Trim('"').Trim(), trimmed[(open + 1)..close].Trim());
         return new Person("", trimmed);
+    }
+
+    /// "Name <address>" (the name in quotes if it has a comma, quote or angle bracket, so it reads back as one person),
+    /// or just the address.
+    public static string AddressText(Person person)
+    {
+        if (person.Name.Length == 0) return person.Email;
+        var name = person.Name.Replace("\"", "");
+        return name.IndexOfAny([',', '<', '>', ';']) >= 0 ? $"\"{name}\" <{person.Email}>" : $"{name} <{person.Email}>";
+    }
+
+    static readonly Regex EncodedWord = new(@"=\?([^?]+)\?([BbQq])\?([^?]*)\?=", RegexOptions.Compiled);
+
+    /// Decodes RFC 2047 encoded words in a header ("=?utf-8?B?…?=", "=?iso-8859-1?Q?…?="); whitespace between two
+    /// encoded words is dropped, as the standard says.
+    public static string DecodeWords(string text)
+    {
+        if (!text.Contains("=?")) return text;
+        var joined = Regex.Replace(text, @"(\?=)\s+(=\?)", "$1$2");
+        return EncodedWord.Replace(joined, match =>
+        {
+            try
+            {
+                var encoding = Encoding.GetEncoding(match.Groups[1].Value.Split('*')[0]);
+                var payload = match.Groups[3].Value;
+                if (match.Groups[2].Value is "B" or "b") return encoding.GetString(Convert.FromBase64String(payload));
+                // Q: underscores are spaces, =XX is a byte.
+                var bytes = new List<byte>();
+                for (var i = 0; i < payload.Length; i++)
+                {
+                    if (payload[i] == '_') bytes.Add((byte)' ');
+                    else if (payload[i] == '=' && i + 2 < payload.Length && byte.TryParse(payload.AsSpan(i + 1, 2), NumberStyles.HexNumber, null, out var b))
+                    { bytes.Add(b); i += 2; }
+                    else bytes.AddRange(Encoding.ASCII.GetBytes(payload[i].ToString()));
+                }
+                return encoding.GetString(bytes.ToArray());
+            }
+            catch { return match.Value; }
+        });
     }
 
     /// Every file in a message: parts with a file name, or pictures referenced by Content-ID.

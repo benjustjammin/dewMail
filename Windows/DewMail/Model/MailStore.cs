@@ -360,6 +360,7 @@ public sealed partial class MailStore
         try
         {
             await Tracker.HandOverAsync(Describe);   // once: what this PC knew before the server kept the record
+            await Tracker.FixNamesAsync(Gmail.ToHeaderAsync);   // once: names, not addresses, in older records' "to"
             var (_, announce) = await Tracker.RefreshAsync();
             ApplyTracking();
             Notify();

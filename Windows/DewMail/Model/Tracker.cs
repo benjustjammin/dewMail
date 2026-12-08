@@ -86,11 +86,11 @@ public sealed class Tracker
     }
 
     /// Gives the server the tracked emails it hasn't heard about.
-    async Task SendUnsentAsync()
+    async Task SendUnsentAsync(int perRequest = 200)
     {
         if (!IsSetUp) return;
         var waiting = unsent.Where(records.ContainsKey).ToList();
-        foreach (var batch in waiting.Chunk(200))
+        foreach (var batch in waiting.Chunk(perRequest))
         {
             var items = new JsonArray();
             foreach (var id in batch)
@@ -272,6 +272,37 @@ public sealed class Tracker
         Settings.Set("trackHandedOver", true);
         foreach (var old in new[] { "trackScan.json", "trackCopies.json", "trackEvents.json" })
             try { File.Delete(AppPaths.File(old)); } catch { }
+    }
+
+    /// Once: records whose "to" is addresses (from before the apps sent names) get people's names, worked out from
+    /// each email's own To header by the same rule as a new send, and go back to the server (at most 500 at a time),
+    /// keeping their tracking IDs, Notify, people, conversation and sent time. `toHeader` reads an email's To from
+    /// Gmail (null if it's gone).
+    public async Task FixNamesAsync(Func<string, Task<string?>> toHeader)
+    {
+        if (!IsSetUp || Settings.Get("trackNamesFixed", false) || unsent.Count > 0) return;
+        var fixedOnes = new List<string>();
+        foreach (var (message, record) in records.Where(p => p.Value.To == null || p.Value.To.Contains('@')).ToList())
+        {
+            string? header;
+            try { header = await toHeader(message); }
+            catch (GmailApi.GmailException e) when (e.IsNotFound) { continue; }   // deleted from Gmail: leave it
+            if (header == null) continue;
+            var names = MailStore.Names(header);
+            var to = names.Length == 0 ? null : names;
+            if (to == record.To) continue;
+            record.To = to;
+            fixedOnes.Add(message);
+        }
+        foreach (var batch in fixedOnes.Chunk(500))
+        {
+            unsent.UnionWith(batch);
+            Save();
+            await SendUnsentAsync(500);
+            if (unsent.Overlaps(batch)) return;   // the server didn't take them: next time
+        }
+        Settings.Set("trackNamesFixed", true);
+        Settings.Set("trackNamesFixedCount", fixedOnes.Count);
     }
 
     /// Whether the server answers to this key (Settings' Check button).

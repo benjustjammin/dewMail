@@ -76,6 +76,33 @@ public sealed partial class MainWindow : Window
         // Debug (sample mode): `--notify t1` shows a tracking notification about that conversation.
         if (MailStore.SampleOnly && Array.IndexOf(args, "--notify") is var n and >= 0 && n + 1 < args.Length && store.Find(args[n + 1]) is { } noted)
             Notifications.TrackingNews(noted, noted.Messages.First(m => m.IsFromMe), "opened");
+#if DEBUG
+        // Debug builds only: `--check-names` writes how recipients and alerts come out; `--send-tracked-test` sends a
+        // tracked email to "Test Person <your own address>" (checking the tracking server's "to").
+        if (args.Contains("--check-names"))
+        {
+            string[] samples = ["Bob Smith <bob@example.com>", "\"Smith, Bob\" <bob@example.com>", "bob@example.com",
+                "Bob Smith <bob@example.com>, sarah@example.com, Tom Jones <tom@example.com>", "=?utf-8?B?Sm9zw6kgR8OzbWV6?= <jose@example.com>",
+                "=?iso-8859-1?Q?Ren=E9e_Dupont?= <renee@example.com>", "Nobody", "", "  , bob@example.com,  "];
+            var lines = samples.Select(s => $"[{s}] -> [{MailStore.Names(s)}]").ToList();
+            foreach (var (subject, to, person) in new (string, string, string?)[] { ("Quote for the rewire", "Bob Smith", null), ("", "Bob Smith", null),
+                         ("Quote for the rewire", "", null), ("Quote for the rewire", "", "Bob Smith"), ("", "", "Bob Smith") })
+                lines.AddRange(Tracker.AlertText(subject, to, person).Select(p => $"alert {p.Key}: {p.Value}"));
+            File.WriteAllLines(Path.Combine(Path.GetTempPath(), "dew-names.txt"), lines);
+        }
+        if (args.Contains("--send-tracked-test") && store.IsSignedIn) Root.Loaded += async (_, _) =>
+        {
+            await Task.Delay(8000);   // signed in and synced
+            var draft = new Draft
+            {
+                To = $"Test Person <{store.Account}>", Subject = "Dew Mail for Windows: tracking test", Track = true, Notify = false,
+                BodyHtml = "<div>A test of the tracking server's recipient names. Safe to delete.</div>",
+                Text = "A test of the tracking server's recipient names. Safe to delete.", From = store.DefaultAlias?.Id,
+            };
+            var problem = await store.SendAsync(draft);
+            File.WriteAllText(Path.Combine(Path.GetTempPath(), "dew-send-test.txt"), problem ?? "queued");
+        };
+#endif
         // Debug (sample mode): `--popout t1 m1` opens one email in its own window.
         if (MailStore.SampleOnly && Array.IndexOf(args, "--popout") is var po and >= 0 && po + 2 < args.Length)
             Root.Loaded += (_, _) => ConversationWindow.Show(store, args[po + 1], Root.ActualTheme, args[po + 2]);
