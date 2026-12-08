@@ -52,13 +52,16 @@ public static class Theme
     public static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI");
     public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
+    /// A font size at the app's text size (Settings → Appearance), as the Mac's .dm(size:) does.
+    public static double Size(double size) => Math.Round(size * TextScale.Factor * 2) / 2;
+
     /// The Mac's .dm(size:weight:) font. Sizes are the same numbers (the Mac's points are Windows' pixels at 100%).
     public static TextBlock Label(string text, double size, FontWeight? weight = null, Brush? color = null, bool display = false)
     {
         var block = new TextBlock
         {
             Text = text,
-            FontSize = size + 0.5,   // Segoe sits a touch smaller than SF at the same size
+            FontSize = Size(size + 0.5),   // Segoe sits a touch smaller than SF at the same size
             FontFamily = display ? Display : Text,
             FontWeight = weight ?? FontWeights.Normal,
             Foreground = color ?? Primary,
@@ -73,10 +76,56 @@ public static class Theme
     {
         Glyph = glyph,
         FontFamily = Icons,
-        FontSize = size,
+        FontSize = Size(size),
         Foreground = color ?? Primary,
         VerticalAlignment = VerticalAlignment.Center,
     };
+}
+
+/// How big the app's text is (the Mac's TextScale): the Text size choice (Settings → Appearance), and, as on the Mac, a
+/// little bigger in a big window (a large display), in steps so resizing doesn't redraw at every pixel. Every font in
+/// the app goes through Theme.Size, so it all scales together, emails and the editor included.
+public static class TextScale
+{
+    public static readonly (string Id, string Title, double Factor)[] Choices =
+        [("smaller", "Smaller", 0.9), ("standard", "Standard", 1), ("larger", "Larger", 1.12), ("largest", "Largest", 1.25)];
+
+    public static string Choice
+    {
+        get => Model.Settings.Get("textSize", "standard");
+        set { Model.Settings.Set("textSize", value); Update(); }
+    }
+
+    static double fit = 1;
+    public static double Factor { get; private set; } = Compute();
+    /// The size changed: everything showing text redraws.
+    public static event Action? Changed;
+
+    static double Compute()
+    {
+        var choice = Choices.FirstOrDefault(c => c.Id == Model.Settings.Get("textSize", "standard")).Factor;
+        if (choice == 0) choice = 1;
+        // The window's growth and the choice together stay within what the layout can take.
+        return Math.Min(choice * fit, Math.Max(choice, 1.4));
+    }
+
+    static void Update()
+    {
+        var next = Compute();
+        if (Math.Abs(next - Factor) < 0.001) return;
+        Factor = next;
+        Changed?.Invoke();
+    }
+
+    /// Normal up to a 1440-wide window, then up to 30% bigger by 2560 (a 27-inch display, full screen).
+    public static void Fit(double width)
+    {
+        var grown = 1 + 0.3 * Math.Clamp((width - 1440) / 1120, 0, 1);
+        var stepped = Math.Floor(grown * 10) / 10;
+        if (Math.Abs(stepped - fit) < 0.001) return;
+        fit = stepped;
+        Update();
+    }
 }
 
 /// Segoe Fluent Icons code points standing in for the Mac's SF Symbols.

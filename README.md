@@ -71,9 +71,12 @@ dotnet build -p:Platform=x64
 bin/x64/Debug/net10.0-windows10.0.22621.0/DewMail.exe            # add --sample for sample mail only
 ```
 
-To install it (for you only, no admin needed): `pwsh Windows/install.ps1`. That makes a Release build in
-`%LOCALAPPDATA%ProgramsDew Mail` with a Start menu shortcut (`-Desktop` adds one on the desktop). Run it again to
-update; `-Uninstall` removes it (your settings and cached mail stay unless you add `-RemoveData`).
+To release it: `pwsh Windows/release.ps1 "what's new"` builds and packs the next version with Velopack into
+`Windows/Releases` (`DewMailApp-win-Setup.exe` installs it for you, no admin needed). Add `-Publish` (with a
+`GITHUB_TOKEN`) to upload it to GitHub as a pre-release tagged `win-<version>`, so the Mac's download link never points
+at it. Installed copies check for a new version daily, download it quietly and use it the next time they open
+(Settings → Account → Check for Updates does it now). `Windows/install.ps1` is the older by-hand install, kept for quick
+local builds.
 
 What works so far: Google sign-in; the inbox, Starred, Sent, Archive, Spam, the Bin, labels and search with its
 filters; designed HTML emails shown safely (no scripts, trackers blocked, pictures on request, dark mode); quotes

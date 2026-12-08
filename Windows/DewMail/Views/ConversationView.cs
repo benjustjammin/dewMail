@@ -24,6 +24,10 @@ public sealed class ConversationView
     readonly Action close;
     /// Opens a conversation in its own window (beside the list only).
     public Action<string>? PopOut { get; set; }
+    /// Opens one email (from anywhere in the conversation) in its own window.
+    public Action<string, string>? PopOutMessage { get; set; }
+    /// In its own window: the email it shows (one picked from further up), or null for the newest.
+    readonly string? windowMessage;
 
     public ScrollViewer Root { get; }
     readonly StackPanel content;
@@ -49,8 +53,9 @@ public sealed class ConversationView
         public string? Problem { get; set; }
     }
 
-    public ConversationView(MailStore store, Func<string?> threadID, bool inWindow, Action close)
+    public ConversationView(MailStore store, Func<string?> threadID, bool inWindow, Action close, string? windowMessage = null)
     {
+        this.windowMessage = windowMessage;
         this.store = store;
         this.threadID = threadID;
         this.inWindow = inWindow;
@@ -84,12 +89,12 @@ public sealed class ConversationView
         if (thread == null) { header.Child = null; footer.Child = null; return; }
 
         header.Child = Header(thread);
-        var messages = inWindow ? [thread.Latest] : store.NewestFirst ? thread.Messages.AsEnumerable().Reverse().ToList() : thread.Messages;
+        var messages = inWindow ? [thread.Messages.FirstOrDefault(m => m.Id == windowMessage) ?? thread.Latest] : store.NewestFirst ? thread.Messages.AsEnumerable().Reverse().ToList() : thread.Messages;
         var wanted = new List<FrameworkElement>();
         var keep = new HashSet<string>();
         foreach (var message in messages)
         {
-            var open = message.Id == thread.Latest.Id || expanded.Contains(message.Id);
+            var open = inWindow || message.Id == thread.Latest.Id || expanded.Contains(message.Id);   // alone in a window: always open
             var signature = Signature(message, open);
             keep.Add(message.Id);
             if (built.TryGetValue(message.Id, out var existing) && existing.Signature == signature)
@@ -153,7 +158,7 @@ public sealed class ConversationView
             allowImages.GetValueOrDefault(m.Id, store.LoadImages), originalColors.Contains(m.Id), Theme.IsDark, store.BlockTrackers,
             filled.ContainsKey(m.Id), f == null ? "" : $"{string.Join(",", f.Loading)}/{f.Saved.Count}/{f.Problem}",
             invite == null ? "" : $"{store.AnswerFor(invite)}/{answering.Contains(m.Id)}", store.IsUnsubscribed(m), unsubscribing.Contains(m.Id),
-            m.Tracking?.Status, m.Tracking?.Events?.Count, m.Tracking?.Opens);
+            m.Tracking?.Status, m.Tracking?.Events?.Count, m.Tracking?.Opens, TextScale.Factor);
     }
 
     // The top: actions and subject
@@ -199,7 +204,7 @@ public sealed class ConversationView
         subjectRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         subjectRow.Children.Add(new TextBlock
         {
-            Text = thread.Subject, FontSize = 20, FontWeight = FontWeights.SemiBold, FontFamily = Theme.Display,
+            Text = thread.Subject, FontSize = Theme.Size(20), FontWeight = FontWeights.SemiBold, FontFamily = Theme.Display,
             Foreground = Theme.Primary, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, CharacterSpacing = -5,
         });
         if (thread.IsStarred)
@@ -343,7 +348,17 @@ public sealed class ConversationView
         var trailing = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
         if (open && !message.IsFromMe && message.Unsubscribe != null) trailing.Children.Add(UnsubscribeButton(thread, message));
         if (open && !inWindow) trailing.Children.Add(ReplyMenu(thread, message));
+        // Just this email, on its own window (not in a window already).
+        if (open && !inWindow && PopOutMessage is { } popOutMessage)
+            trailing.Children.Add(Parts.IconButton("\uE8A7", "Open this email in its own window", () => popOutMessage(thread.Id, message.Id), 22, 10.5));
         trailing.Children.Add(Theme.Label(Format.Full(message.Date), 11, color: Theme.Secondary));
+        // An earlier email, open: its header folds it (the chevron says so); clicking in the email itself doesn't.
+        if (open && !inWindow && message.Id != thread.Latest.Id)
+        {
+            var fold = Theme.Icon("\uE70E", 10, Theme.Tertiary);
+            ToolTipService.SetToolTip(fold, "Fold this email");
+            trailing.Children.Add(fold);
+        }
         Grid.SetColumn(trailing, 2);
         head.Children.Add(trailing);
         stack.Children.Add(head);
@@ -454,7 +469,7 @@ public sealed class ConversationView
             grid.Children.Add(label);
             var values = new TextBlock
             {
-                Text = string.Join("\n", rows[i].Item2), FontSize = 12, FontFamily = Theme.Text, Foreground = Theme.Primary,
+                Text = string.Join("\n", rows[i].Item2), FontSize = Theme.Size(12), FontFamily = Theme.Text, Foreground = Theme.Primary,
                 IsTextSelectionEnabled = true, TextWrapping = TextWrapping.Wrap,
             };
             Grid.SetRow(values, i);
@@ -546,8 +561,8 @@ public sealed class ConversationView
     {
         var block = new RichTextBlock
         {
-            FontFamily = Theme.Text, FontSize = 14, Foreground = Theme.Primary, IsTextSelectionEnabled = true,
-            TextWrapping = TextWrapping.Wrap, LineHeight = 21,
+            FontFamily = Theme.Text, FontSize = Theme.Size(14), Foreground = Theme.Primary, IsTextSelectionEnabled = true,
+            TextWrapping = TextWrapping.Wrap, LineHeight = Theme.Size(21),
         };
         var paragraph = new Paragraph();
         var last = 0;

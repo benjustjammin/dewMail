@@ -11,3 +11,4 @@ secrets/
 Windows/**/bin/
 Windows/**/obj/
 Windows/DewMail/oauth.json
+Windows/Releases/

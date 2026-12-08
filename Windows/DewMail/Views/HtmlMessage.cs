@@ -124,7 +124,7 @@ public sealed class HtmlMessage
     /// Shows an email (only reloading when something about it changed).
     public void Load(string html, bool allowRemote, bool hideQuotes, bool dark, bool original)
     {
-        var key = $"{allowRemote}|{hideQuotes}|{dark}|{original}|{html.GetHashCode()}";
+        var key = $"{allowRemote}|{hideQuotes}|{dark}|{original}|{TextScale.Factor}|{html.GetHashCode()}";
         if (loaded == key) return;
         loaded = key;
         this.allowRemote = allowRemote;
@@ -232,7 +232,7 @@ public sealed class HtmlMessage
         <style>
           html, body { margin: 0; padding: 0; background: {{background}}; overflow: hidden; }
           #dm { display: flow-root; }
-          body { font: 14px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #1d1d1f; word-wrap: break-word; overflow-wrap: anywhere; }
+          body { font: {{Theme.Size(14).ToString(CultureInfo.InvariantCulture)}}px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #1d1d1f; word-wrap: break-word; overflow-wrap: anywhere; }
           pre { white-space: pre-wrap; }
           img, table { max-width: 100% !important; height: auto; }
           table[width], td[width], th[width] { width: auto !important; }

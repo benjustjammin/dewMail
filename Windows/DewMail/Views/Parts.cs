@@ -27,7 +27,7 @@ public static class Parts
         {
             Text = person.Initial,
             FontFamily = Theme.Text,
-            FontSize = size * 0.44,
+            FontSize = Theme.Size(size * 0.44),
             FontWeight = FontWeights.Medium,
             Foreground = new SolidColorBrush(color),
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -48,7 +48,7 @@ public static class Parts
         VerticalAlignment = VerticalAlignment.Center,
         Child = new TextBlock
         {
-            Text = key, FontSize = 10, FontWeight = FontWeights.Medium, FontFamily = Theme.Text,
+            Text = key, FontSize = Theme.Size(10), FontWeight = FontWeights.Medium, FontFamily = Theme.Text,
             Foreground = foreground ?? Theme.Secondary,
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         },
@@ -126,7 +126,7 @@ public static class Parts
         {
             grid.Children.Add(new FontIcon
             {
-                Glyph = "", FontFamily = Theme.Icons, FontSize = 6.5, Foreground = Theme.Blue, FontWeight = FontWeights.Bold,
+                Glyph = "", FontFamily = Theme.Icons, FontSize = Theme.Size(6.5), Foreground = Theme.Blue, FontWeight = FontWeights.Bold,
                 HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
                 Margin = new Thickness(0, 0, -4, -1),
             });

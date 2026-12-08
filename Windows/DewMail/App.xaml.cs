@@ -24,7 +24,8 @@ public partial class App : Application
         Notifications.Register();
         window = new MainWindow(Notifications.LaunchedFor());
         WindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        window.Closed += (_, _) => Notifications.Unregister();
+        window.Closed += (_, _) => { Notifications.Unregister(); Updates.ApplyOnExit(); };
         window.Activate();
+        Updates.Start();
     }
 }

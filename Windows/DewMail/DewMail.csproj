@@ -19,6 +19,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <ApplicationIcon>Assets\DewMail.ico</ApplicationIcon>
+    <!-- Our own Main (Program.cs): the updater has to run before anything else. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <!-- Your Google "Desktop app" OAuth client (not in git): copy oauth.example.json to oauth.json. -->
@@ -31,5 +33,6 @@
          machine-learning, search and widgets libraries would add ~50 MB. -->
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.7.0" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.7.0" />
+    <PackageReference Include="Velopack" Version="1.2.161" />
   </ItemGroup>
 </Project>

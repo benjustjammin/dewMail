@@ -19,19 +19,22 @@ public sealed class ConversationWindow : Window
     readonly Grid root;
     static readonly Dictionary<string, ConversationWindow> Open = [];
 
-    public static void Show(MailStore store, string id, ElementTheme theme)
+    /// A conversation in its own window, or (message) just one email from it.
+    public static void Show(MailStore store, string id, ElementTheme theme, string? message = null)
     {
-        if (Open.TryGetValue(id, out var existing)) { existing.Activate(); return; }
-        var window = new ConversationWindow(store, id, theme);
-        Open[id] = window;
+        var key = message == null ? id : id + "/" + message;
+        if (Open.TryGetValue(key, out var existing)) { existing.Activate(); return; }
+        var window = new ConversationWindow(store, id, theme, message);
+        Open[key] = window;
+        window.Closed += (_, _) => Open.Remove(key);
         window.Activate();
     }
 
-    ConversationWindow(MailStore store, string id, ElementTheme theme)
+    ConversationWindow(MailStore store, string id, ElementTheme theme, string? message)
     {
         this.store = store;
         this.id = id;
-        view = new ConversationView(store, () => id, inWindow: true, Close);
+        view = new ConversationView(store, () => id, inWindow: true, Close, message);
         root = new Grid { RequestedTheme = theme, Background = Theme.Background };
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(40) });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -41,7 +44,12 @@ public sealed class ConversationWindow : Window
         root.Children.Add(view.Root);
         Content = root;
 
-        Title = store.Find(id)?.Subject ?? "Conversation";
+        // The subject; for one email from further up, whose it is and when (as the Mac titles it).
+        var thread = store.Find(id);
+        var shown = message != null ? thread?.Messages.FirstOrDefault(m => m.Id == message) : null;
+        Title = shown != null && thread != null
+            ? $"{(shown.IsFromMe ? "You" : shown.From.DisplayName)}, {Format.Full(shown.Date)}: {thread.Subject}"
+            : thread?.Subject ?? "Conversation";
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(titleBar);
         AppWindow.TitleBar.ButtonBackgroundColor = Colors.Transparent;
@@ -57,7 +65,6 @@ public sealed class ConversationWindow : Window
         Closed += (_, _) =>
         {
             store.Changed -= Changed;
-            Open.Remove(id);
             view.Release();   // frees its emails
         };
         store.EnsureLoaded(id);

@@ -13,11 +13,11 @@ $ErrorActionPreference = "Stop"
 
 $project = Join-Path $PSScriptRoot "DewMail\DewMail.csproj"
 $target = Join-Path $env:LOCALAPPDATA "Programs\Dew Mail"
-$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Dew Mail.lnk"
-$desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "Dew Mail.lnk"
+$startMenu = Join-Path ([Environment]::GetFolderPath("Programs")) "Dew Mail (local build).lnk"
+$desktopLink = Join-Path ([Environment]::GetFolderPath("Desktop")) "Dew Mail (local build).lnk"
 
-# Dew Mail has to be closed to replace or remove it.
-Get-Process DewMail -ErrorAction SilentlyContinue | ForEach-Object {
+# This copy has to be closed to replace or remove it (not the Setup-installed one, which lives elsewhere).
+Get-Process DewMail -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$target\*" } | ForEach-Object {
     Write-Host "Closing Dew Mail…"
     $_.CloseMainWindow() | Out-Null
     if (-not $_.WaitForExit(5000)) { $_ | Stop-Process -Force }

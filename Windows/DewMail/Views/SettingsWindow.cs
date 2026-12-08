@@ -111,7 +111,7 @@ public sealed class SettingsWindow : Window
         page.Children.Add(title);
         switch (id)
         {
-            case "account": AccountPage(); break;
+            case "account": AccountPage(); UpdatesGroup(); break;
             case "inbox": InboxPage(); break;
             case "writing": WritingPage(); break;
             case "notifications": NotificationsPage(); break;
@@ -261,6 +261,28 @@ public sealed class SettingsWindow : Window
             result.Text = problem ?? "✓ Connected";
             result.Foreground = problem == null ? Theme.Green : Theme.Orange;
             if (problem == null) _ = store.CheckTrackingAsync();
+        }
+    }
+
+    /// Updates, as the Mac's Check for Updates: the version, and a newer one downloaded and ready.
+    void UpdatesGroup()
+    {
+        var result = Theme.Label(Updates.ReadyVersion != null ? $"Version {Updates.ReadyVersion} is ready." : "", 12, color: Theme.Secondary);
+        result.TextWrapping = TextWrapping.Wrap;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(result);
+        if (Updates.ReadyVersion != null) buttons.Children.Add(Action("Restart to Update", Updates.RestartNow));
+        else buttons.Children.Add(Action("Check for Updates", () => _ = Check()));
+        Group("Updates", Updates.CanUpdate
+                ? "Dew Mail looks for a new version each day and downloads it quietly; it's in place the next time you open it."
+                : "This copy was built or installed by hand, so it doesn't update itself. Install Dew Mail with its Setup to get updates.",
+            Row("Version", Theme.Label(Updates.Version, 13, color: Theme.Secondary)), Row("", buttons));
+
+        async Task Check()
+        {
+            result.Text = "Checking…";
+            result.Text = await Updates.CheckAsync();
+            if (Updates.ReadyVersion != null) Go(current);
         }
     }
 
@@ -438,14 +460,15 @@ public sealed class SettingsWindow : Window
 
     void AppearancePage()
     {
-        Group(null, "Automatic follows Windows (Settings → Personalisation → Colours). Emails are turned dark too, with Original colours on each one that has its own.",
+        Group(null, "Automatic follows Windows (Settings → Personalisation → Colours). Emails are turned dark too, with Original colours on each one that has its own. Text size covers everything, emails included; in a big window it grows a little more, as on the Mac.",
             Choice("Appearance", [("system", "Automatic"), ("light", "Light"), ("dark", "Dark")], Settings.Get("appearance", "system"), v =>
             {
                 applyAppearance(v);
                 root.RequestedTheme = v switch { "light" => ElementTheme.Light, "dark" => ElementTheme.Dark, _ => ElementTheme.Default };
                 root.Background = null;
                 DispatcherQueue.TryEnqueue(() => { Theme.IsDark = root.ActualTheme == ElementTheme.Dark; root.Background = Theme.Background; Go(current); });
-            }));
+            }),
+            Choice("Text size", TextScale.Choices.Select(c => (c.Id, c.Title)), TextScale.Choice, v => { TextScale.Choice = v; Go(current); }));
     }
 
     void PrivacyPage()

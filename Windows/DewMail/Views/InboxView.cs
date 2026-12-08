@@ -57,6 +57,13 @@ public sealed class InboxView
         };
     }
 
+    /// The text size changed: rows made at the old size are let go, and the list is drawn again with new ones.
+    public void ResetRows()
+    {
+        items.Clear();
+        list.ItemTemplate = new InboxElementFactory(store, this);
+    }
+
     public void Render()
     {
         var paneOpen = store.Selected != null;
@@ -279,7 +286,7 @@ public sealed class InboxView
             Grid.SetColumn(when, 1);
             top.Children.Add(when);
             lines.Children.Add(top);
-            var text = new TextBlock { FontFamily = Theme.Text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
+            var text = new TextBlock { FontFamily = Theme.Text, FontSize = Theme.Size(13), TextTrimming = TextTrimming.CharacterEllipsis, MaxLines = 1 };
             text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = item.Subject.Length == 0 ? "(No subject)" : item.Subject, Foreground = Theme.Primary });
             text.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "  " + item.Snippet, Foreground = Theme.Secondary });
             lines.Children.Add(text);

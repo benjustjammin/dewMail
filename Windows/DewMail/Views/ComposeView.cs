@@ -35,7 +35,7 @@ public sealed class ComposeView
     readonly StackPanel attachments = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
     readonly Grid signatureRow = new();
     readonly Border signaturePreview = new() { Height = 92, Opacity = 0.8, IsHitTestVisible = false };
-    readonly TextBlock problem = new() { FontSize = 12, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    readonly TextBlock problem = new() { FontSize = Theme.Size(12), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
     readonly Border laterPanel = new() { Visibility = Visibility.Collapsed };
     readonly Grid bottomBar = new();
     readonly TextBlock headerText = new();
@@ -304,7 +304,7 @@ public sealed class ComposeView
 
     FrameworkElement SubjectRow(Draft draft)
     {
-        subject = new TextBox { Text = draft.Subject, PlaceholderText = "Subject", FontSize = 13.5, Padding = new Thickness(0, 6, 0, 5), MinHeight = 0 };
+        subject = new TextBox { Text = draft.Subject, PlaceholderText = "Subject", FontSize = Theme.Size(13.5), Padding = new Thickness(0, 6, 0, 5), MinHeight = 0 };
         Borderless(subject);
         subject.TextChanged += (_, _) =>
         {
@@ -347,7 +347,7 @@ public sealed class ComposeView
     {
         var box = new AutoSuggestBox
         {
-            Text = text, PlaceholderText = prompt, FontSize = 13.5, UpdateTextOnSelect = false,
+            Text = text, PlaceholderText = prompt, FontSize = Theme.Size(13.5), UpdateTextOnSelect = false,
             ItemTemplate = SuggestionTemplate, MaxSuggestionListHeight = 260,
         };
         Borderless(box);

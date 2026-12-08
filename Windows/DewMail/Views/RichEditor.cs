@@ -83,7 +83,7 @@ public sealed class RichEditor
         <style>
           html, body { margin: 0; height: 100%; background: {{background}}; }
           #ed { box-sizing: border-box; min-height: 100%; padding: 4px 5px 12px; outline: none;
-                font: 14px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: {{(dark ? "#f2f2f2" : "#1c1c1e")}};
+                font: {{Theme.Size(14).ToString(System.Globalization.CultureInfo.InvariantCulture)}}px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: {{(dark ? "#f2f2f2" : "#1c1c1e")}};
                 word-wrap: break-word; overflow-wrap: anywhere; }
           #ed a { color: {{(dark ? "#6fa8ff" : "#2a6fe8")}}; }
           #ed ul, #ed ol { margin: 4px 0; padding-left: 22px; }

@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
         conversation = new ConversationView(store, () => store.SelectedID, inWindow: false, store.Close)
         {
             PopOut = id => { ConversationWindow.Show(store, id, Root.ActualTheme); store.Close(); },
+            PopOutMessage = (id, message) => ConversationWindow.Show(store, id, Root.ActualTheme, message),
         };
         ListHost.Child = inbox.Root;
         ConversationHost.Child = conversation.Root;
@@ -43,6 +44,17 @@ public sealed partial class MainWindow : Window
         UpdateTheme();
 
         store.Changed += Render;
+        SearchField.FontSize = Theme.Size(14);   // the text size from the start, not just when it changes
+        UndoText.FontSize = UndoButton.FontSize = Theme.Size(13);
+        // Text size (Settings → Appearance, and a little bigger in a big window, as on the Mac).
+        Root.SizeChanged += (_, _) => TextScale.Fit(Root.ActualWidth);
+        TextScale.Changed += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            inbox.ResetRows();
+            SearchField.FontSize = Theme.Size(14);
+            UndoText.FontSize = UndoButton.FontSize = Theme.Size(13);
+            Render();
+        });
         store.ComposeRequested += () => DispatcherQueue.TryEnqueue(() => { PlaceCompose(); composeWindow?.Activate(); });
         // Read tracking: a notification when a tracked email is first opened; clicking one opens it here.
         store.TrackingNews += Notifications.TrackingNews;
@@ -64,6 +76,9 @@ public sealed partial class MainWindow : Window
         // Debug (sample mode): `--notify t1` shows a tracking notification about that conversation.
         if (MailStore.SampleOnly && Array.IndexOf(args, "--notify") is var n and >= 0 && n + 1 < args.Length && store.Find(args[n + 1]) is { } noted)
             Notifications.TrackingNews(noted, noted.Messages.First(m => m.IsFromMe), "opened");
+        // Debug (sample mode): `--popout t1 m1` opens one email in its own window.
+        if (MailStore.SampleOnly && Array.IndexOf(args, "--popout") is var po and >= 0 && po + 2 < args.Length)
+            Root.Loaded += (_, _) => ConversationWindow.Show(store, args[po + 1], Root.ActualTheme, args[po + 2]);
         if (MailStore.SampleOnly && Array.IndexOf(args, "--notify-mail") is var nm and >= 0 && nm + 1 < args.Length && store.Find(args[nm + 1]) is { } arrived)
             Notifications.NewMail(arrived);
         if (Array.IndexOf(args, "--theme") is var t and >= 0 && t + 1 < args.Length)
@@ -412,7 +427,7 @@ public sealed partial class MainWindow : Window
                         Background = Theme.PrimaryFaded(0.07),
                         Child = new TextBlock
                         {
-                            Text = key, FontSize = 11, FontWeight = FontWeights.Medium, Foreground = Theme.Primary,
+                            Text = key, FontSize = Theme.Size(11), FontWeight = FontWeights.Medium, Foreground = Theme.Primary,
                             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
                         },
                     });

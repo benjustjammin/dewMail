@@ -92,7 +92,7 @@ public sealed class RowView
     readonly TextBlock time = Theme.Label("", 11.5);
     readonly FontIcon star = Theme.Icon(Glyphs.Star, 11.5);
     readonly StackPanel markers = new() { Orientation = Orientation.Horizontal };
-    readonly TextBlock text = new() { FontFamily = Theme.Text, FontSize = 13, TextTrimming = TextTrimming.CharacterEllipsis,
+    readonly TextBlock text = new() { FontFamily = Theme.Text, FontSize = Theme.Size(13), TextTrimming = TextTrimming.CharacterEllipsis,
         TextWrapping = TextWrapping.NoWrap, MaxLines = 1, VerticalAlignment = VerticalAlignment.Center };
     readonly Run subject = new(), snippet = new();
     readonly Rectangle divider = new() { Height = 1, Margin = new Thickness(56, 0, 0, 0), VerticalAlignment = VerticalAlignment.Bottom };
@@ -275,5 +275,5 @@ public sealed class RowView
     public static string SignatureOf(MailStore store, MailThread t) => string.Join("|", t.Subject, t.Messages.Count, t.Latest.Id,
         t.IsUnread, t.IsStarred, t.HasAttachments, t.Correspondent.Email, t.Correspondent.Name, Format.ListTime(t.Date),
         t.Tracking?.Status, t.Tracking?.Events?.Count, t.Tracking?.Opens, store.ShowDraftsInList && store.ScheduledIn(t.Id).Count > 0,
-        store.ShowDraftsInList && store.DraftsIn(t.Id).Count > 0, Theme.IsDark);
+        store.ShowDraftsInList && store.DraftsIn(t.Id).Count > 0, Theme.IsDark, TextScale.Factor);
 }
