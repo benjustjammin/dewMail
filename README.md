@@ -55,3 +55,39 @@ Signing in to Gmail needs a Google OAuth client of your own (an iOS-type client;
 and a long random key, and `docker compose up -d` it behind Traefik.
 
 Releases are made with `Tools/release-mac.sh "what's new"`.
+
+### Windows (in progress)
+
+`Windows/DewMail` is a WinUI 3 (.NET 10) version with the same design, for Gmail. It needs the .NET 10 SDK, and
+Windows 10 2004 or later (Windows 11 recommended).
+
+Signing in needs a Google OAuth client of type **Desktop app** (the Mac's iOS client can't redirect back to a desktop
+app). Create one in the same Google Cloud project, then copy `Windows/DewMail/oauth.example.json` to `oauth.json`
+and fill in its ID and secret (or drop in the JSON file Google gives you). It isn't committed to git.
+
+```
+cd Windows/DewMail
+dotnet build -p:Platform=x64
+bin/x64/Debug/net10.0-windows10.0.22621.0/DewMail.exe            # add --sample for sample mail only
+```
+
+To release it: `pwsh Windows/release.ps1 "what's new"` builds and packs the next version with Velopack into
+`Windows/Releases` (`DewMailApp-win-Setup.exe` installs it for you, no admin needed). Add `-Publish` (with a
+`GITHUB_TOKEN`) to upload it to GitHub as a pre-release tagged `win-<version>`, so the Mac's download link never points
+at it. Installed copies check for a new version daily, download it quietly and use it the next time they open
+(Settings → Account → Check for Updates does it now). `Windows/install.ps1` is the older by-hand install, kept for quick
+local builds.
+
+What works so far: Google sign-in; the inbox, Starred, Sent, Archive, Spam, the Bin, labels and search with its
+filters; designed HTML emails shown safely (no scripts, trackers blocked, pictures on request, dark mode); quotes
+trimmed; attachments (open, download, Save As); invitations (Accept / Maybe / Decline) and one-click unsubscribe;
+conversations in their own window; archive, star, read and delete with undo; offline changes; the Mac's single-key
+shortcuts (Ctrl+/ lists them); read tracking with notifications; and writing: new emails, Reply, Reply All and
+Forward (replies at the bottom of the conversation), formatting, your "Send mail as" addresses and Gmail signatures,
+name suggestions, attachments, drafts saved to Gmail as you type, Track and Notify (each person tracked separately
+on group emails), Send with undo, and Send Later. Also new-mail notifications (with Archive, Mark as Read, Delete and Reply right in the
+notification), the unread count on the taskbar icon, a Settings window (Ctrl+,) with signatures you can write and edit,
+and a divider you can drag (double-click it for automatic). Not yet: a proper installer with updates.
+
+Read tracking on Windows: set the server and key in Settings → Account. The server is the shared record of tracked
+emails (`/v1/tracked`), so emails tracked from the Mac, iPhone or Windows show the same everywhere, per person too.
