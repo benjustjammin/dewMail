@@ -489,6 +489,7 @@ public sealed class GmailApi(GoogleAuth auth)
 
     public static string StripHTML(string html)
     {
+        html = html.Replace("\r\n", "\n").Replace('\r', '\n');   // Windows line breaks, as plain ones
         var text = Regex.Replace(html, @"(?is)<(style|script|head)[^>]*>.*?</\1>", "");
         text = Regex.Replace(text, @"(?i)<br\s*/?>|</p>|</div>|</tr>|</h[1-6]>|</li>", "\n");
         text = Regex.Replace(text, "<[^>]+>", "");

@@ -60,7 +60,7 @@ public sealed class ConversationView
         this.threadID = threadID;
         this.inWindow = inWindow;
         this.close = close;
-        content = new StackPanel { Spacing = 10, Padding = new Thickness(22, 16, 22, 24), MaxWidth = 780 };
+        content = new StackPanel { Spacing = 10, Padding = new Thickness(22, 16, 22, 24) };   // fills the pane: no strips either side
         content.Children.Add(header);
         content.Children.Add(cards);
         content.Children.Add(footer);
@@ -74,11 +74,11 @@ public sealed class ConversationView
         Root.SizeChanged += (_, e) => { if (Roomy(e.NewSize.Width) != Roomy(e.PreviousSize.Width)) Render(); };
     }
 
-    static bool Roomy(double width) => width == 0 || width >= 860;
+    // The buttons' words when there's room for all of them (Reply, Reply All, Forward, Archive, Star, Unread, Delete, keys).
+    static bool Roomy(double width) => width == 0 || width >= 900;
     string? Words(string title) => Roomy(Root.ActualWidth) ? title : null;
 
     /// With the pane dragged to a width of its own, the email fills it; otherwise it keeps to a comfortable reading width.
-    public void FillPane(bool fill) => content.MaxWidth = fill ? double.PositiveInfinity : 780;
 
     void ScrollBy(double delta) => Root.ChangeView(null, Math.Max(0, Root.VerticalOffset + delta), null, disableAnimation: true);
 
@@ -341,7 +341,8 @@ public sealed class ConversationView
             toggle.HorizontalAlignment = HorizontalAlignment.Left;
             who.Children.Add(toggle);
         }
-        else who.Children.Add(Theme.Label(message.Body.Replace("\n", " "), 11.5, color: Theme.Secondary));
+        // Folded: the start of it on one line (every run of spaces and line breaks, \r included, as one space).
+        else who.Children.Add(Theme.Label(Regex.Replace(message.Body.Length > 400 ? message.Body[..400] : message.Body, @"\s+", " ").Trim(), 11.5, color: Theme.Secondary));
         Grid.SetColumn(who, 1);
         head.Children.Add(who);
 

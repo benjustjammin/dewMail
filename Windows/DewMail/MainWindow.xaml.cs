@@ -218,11 +218,10 @@ public sealed partial class MainWindow : Window
     void SizePane()
     {
         if (store.Selected == null) { PaneColumn.Width = new GridLength(0); return; }
-        if (paneWidth <= 0) { PaneColumn.Width = new GridLength(1.08, GridUnitType.Star); conversation.FillPane(false); return; }
+        if (paneWidth <= 0) { PaneColumn.Width = new GridLength(1.08, GridUnitType.Star); return; }
         // Never so wide the list disappears, or so narrow the email's cramped (the window may have got smaller since).
         var room = Body.ActualWidth > 0 ? Body.ActualWidth - 1 - MinList : paneWidth;
         PaneColumn.Width = new GridLength(Math.Max(MinPane, Math.Min(paneWidth, room)));
-        conversation.FillPane(true);
     }
 
     void SetUpSplitter()

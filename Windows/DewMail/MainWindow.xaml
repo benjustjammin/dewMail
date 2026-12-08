@@ -72,7 +72,7 @@
                 </Grid.RowDefinitions>
                 <Border x:Name="ConversationHost" />
                 <!-- A reply being written: at the bottom of the conversation it answers. -->
-                <Border x:Name="InlineComposeHost" Grid.Row="1" Margin="14,0,14,14" MaxWidth="780" />
+                <Border x:Name="InlineComposeHost" Grid.Row="1" Margin="14,0,14,14" />
             </Grid>
 
             <!-- "Archived · 8s  Undo" while the undo time runs. -->
