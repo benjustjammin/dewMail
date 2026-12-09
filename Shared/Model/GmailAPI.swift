@@ -330,7 +330,7 @@ struct GmailAPI {
         let millis = Double(json["internalDate"] as? String ?? "") ?? 0
         let snippet = decodeSnippet(json["snippet"] as? String ?? "")
         // Outlook's smileys: ":)" becomes a "J" in the Wingdings font, which only Windows draws as a face.
-        let (html, smileys) = outlookSmileys(full ? findPart(payload, "text/html") : nil)
+        let (html, smileys) = outlookSmileys(fixEmoji(full ? findPart(payload, "text/html") : nil))
         let id = json["id"] as? String ?? UUID().uuidString
         return Message(id: id, from: from,
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
@@ -492,6 +492,82 @@ struct GmailAPI {
         "Egrave": "È", "Eacute": "É", "Ecirc": "Ê", "Euml": "Ë", "Igrave": "Ì", "Iacute": "Í", "Icirc": "Î", "Iuml": "Ï",
         "Ntilde": "Ñ", "Ograve": "Ò", "Oacute": "Ó", "Ocirc": "Ô", "Otilde": "Õ", "Ouml": "Ö", "Oslash": "Ø", "Ugrave": "Ù",
         "Uacute": "Ú", "Ucirc": "Û", "Uuml": "Ü", "Yacute": "Ý"]
+
+    /// Emoji in an HTML email, ready to show (as Dew Mail for Windows does): Outlook's written in two halves joined into
+    /// one, and Gmail's sent as pictures turned back into the emoji.
+    nonisolated static func fixEmoji(_ html: String?) -> String? {
+        guard var html else { return nil }
+        if html.contains("&#") { html = joinHalves(html) }
+        if html.range(of: "<img", options: .caseInsensitive) != nil { html = emojiFromImages(html) }
+        return html
+    }
+
+    /// Outlook writes an emoji in HTML as the two halves of the character in separate codes ("&#55357;&#56911;"),
+    /// which a browser can't show one at a time (each becomes �): joined into one code, as Gmail does.
+    nonisolated private static func joinHalves(_ html: String) -> String {
+        replacing(surrogatePairPattern, in: html) { html, match in
+            func value(_ i: Int) -> UInt32? {
+                let code = html.substring(with: match.range(at: i))
+                return code.lowercased().hasPrefix("x") ? UInt32(code.dropFirst(), radix: 16) : UInt32(code)
+            }
+            guard let high = value(1), let low = value(2), (0xD800...0xDBFF).contains(high), (0xDC00...0xDFFF).contains(low) else { return nil }
+            return String(format: "&#x%X;", 0x10000 + ((high - 0xD800) << 10) + (low - 0xDC00))
+        }
+    }
+
+    /// Gmail (and Yahoo and others) put an emoji in an HTML email as a little picture from their servers, with the
+    /// emoji as its alt text. Remote pictures can wait until you allow them, and the emoji would vanish with them, so
+    /// each becomes the emoji character again: it shows straight away, in Apple's emoji, and nothing is fetched.
+    nonisolated private static func emojiFromImages(_ html: String) -> String {
+        replacing(imageTagPattern, in: html) { html, match in
+            let tag = html.substring(with: match.range)
+            var emoji = attribute(tag, "data-emoji")
+            if emoji == nil {
+                // No data-emoji: only an emoji site's picture whose alt text is itself an emoji.
+                guard attribute(tag, "src")?.range(of: "emoji", options: .caseInsensitive) != nil else { return nil }
+                emoji = attribute(tag, "alt")
+            }
+            guard let emoji, looksLikeEmoji(emoji) else { return nil }
+            return "<span class=\"dm-emoji\">" + escapeHTML(emoji) + "</span>"
+        }
+    }
+
+    nonisolated private static func attribute(_ tag: String, _ name: String) -> String? {
+        let pattern = "\\s" + NSRegularExpression.escapedPattern(for: name) + #"\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
+              let match = regex.firstMatch(in: tag, range: NSRange(location: 0, length: (tag as NSString).length)) else { return nil }
+        for group in 2...4 where match.range(at: group).location != NSNotFound {
+            return decodeEntities((tag as NSString).substring(with: match.range(at: group))).trimmingCharacters(in: .whitespaces)
+        }
+        return nil
+    }
+
+    /// A few characters, none of them letters or digits (so a picture's ordinary alt text is never shown instead).
+    nonisolated private static func looksLikeEmoji(_ text: String) -> Bool {
+        let units = text.utf16
+        return (1...16).contains(units.count) && !text.unicodeScalars.contains { CharacterSet.alphanumerics.contains($0) }
+            && units.contains { UTF16.isLeadSurrogate($0) || $0 > 0x2000 }
+    }
+
+    nonisolated private static func escapeHTML(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+    }
+
+    /// Each match replaced by what `with` gives (nil leaves it as it was).
+    nonisolated private static func replacing(_ regex: NSRegularExpression, in text: String,
+                                              with: (NSString, NSTextCheckingResult) -> String?) -> String {
+        let source = text as NSString
+        var out = "", last = 0
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            guard let replacement = with(source, match) else { continue }
+            out += source.substring(with: NSRange(location: last, length: match.range.location - last)) + replacement
+            last = match.range.location + match.range.length
+        }
+        return last == 0 ? text : out + source.substring(from: last)
+    }
+
+    nonisolated private static let surrogatePairPattern = try! NSRegularExpression(pattern: "&#(x[0-9a-f]{4}|[0-9]{5});&#(x[0-9a-f]{4}|[0-9]{5});", options: .caseInsensitive)
+    nonisolated private static let imageTagPattern = try! NSRegularExpression(pattern: "<img\\b[^>]*>", options: .caseInsensitive)
 
     /// Outlook writes ":)", ":|" and ":(" as "J", "K" and "L" in the Wingdings font (Windows draws them as faces;
     /// everything else shows the letters). The HTML with those turned into ☺, 😐 and ☹, and the ones it found, in order.
