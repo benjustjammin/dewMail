@@ -2049,7 +2049,17 @@ final class MailStore {
 
     private static func loadCache() -> [MailThread] {
         guard let data = try? Data(contentsOf: cacheURL) else { return [] }
-        return (try? JSONDecoder().decode([MailThread].self, from: data)) ?? []
+        var threads = (try? JSONDecoder().decode([MailThread].self, from: data)) ?? []
+        // Kept before HTML's codes were all decoded (emoji written as "&#128522;"): decoded once now.
+        if !UserDefaults.standard.bool(forKey: "cacheEntitiesDecoded") {
+            for t in threads.indices {
+                for m in threads[t].messages.indices {
+                    threads[t].messages[m].body = GmailAPI.decodeSnippet(threads[t].messages[m].body)
+                }
+            }
+            UserDefaults.standard.set(true, forKey: "cacheEntitiesDecoded")
+        }
+        return threads
     }
 
     // MARK: Plumbing

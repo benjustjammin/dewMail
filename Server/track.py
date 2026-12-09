@@ -43,7 +43,7 @@ worked out from the User-Agent, which itself is never stored. Gmail and Apple Ma
 servers, so for those the device stays hidden ("gmail", "apple-private"); clicks come from the reader's own browser.
 """
 from __future__ import annotations
-import json, os, re, sqlite3, time, hmac, base64, threading
+import html, json, os, re, sqlite3, time, hmac, base64, threading
 from email.utils import parseaddr
 from email.header import decode_header, make_header
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -159,6 +159,25 @@ def header(message: dict, name: str) -> str:
     return ""
 
 
+def preview(snippet: str) -> str:
+    """Gmail's preview line as text: it comes HTML-escaped, sometimes twice ("&amp;#128522;" for 😊), so it's undone
+    until it stops changing; then cut to 180 characters without splitting an emoji."""
+    for _ in range(2):
+        plain = html.unescape(snippet)
+        if plain == snippet:
+            break
+        snippet = plain
+    snippet = snippet.replace("\xa0", " ").strip()
+    if len(snippet) > 180:
+        cut = 180
+        # Don't leave half an emoji: skin tones, joins (‍) and variation selectors belong to the character before.
+        while cut > 0 and (0xFE00 <= ord(snippet[cut]) <= 0xFE0F or 0x1F3FB <= ord(snippet[cut]) <= 0x1F3FF
+                           or snippet[cut] == "\u200d" or snippet[cut - 1] == "\u200d"):
+            cut -= 1
+        snippet = snippet[:cut].rstrip() + "…"
+    return snippet
+
+
 def check_mail(client):
     with LOCK:
         row = DB.execute("SELECT me, history FROM gmail").fetchone()
@@ -204,9 +223,9 @@ def check_mail(client):
         if address.lower() in me:
             continue
         alert = {"title": name or address or "New email", "body": header(message, "Subject") or "(No subject)"}
-        snippet = message.get("snippet")
+        snippet = preview(message.get("snippet") or "")
         if snippet:
-            alert["subtitle"], alert["body"] = alert["body"], snippet[:180]
+            alert["subtitle"], alert["body"] = alert["body"], snippet
         thread = message.get("threadId", new.get("threadId", ""))
         # "category": the app's Archive, Mark as Read and Reply buttons.
         send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail"}, "thread": thread,

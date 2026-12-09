@@ -5,14 +5,21 @@ import Sparkle
 struct DewMailApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @State private var store = MailStore()
-    /// The download updates itself (Sparkle): it checks the feed in Info.plist daily and installs new versions in the
-    /// background, ready the next time Dew Mail opens. Off in sample-mode runs (screenshots and testing).
-    private let updater = SPUStandardUpdaterController(startingUpdater: !MailStore.sampleOnly, updaterDelegate: nil,
+    /// The download updates itself (Sparkle): it checks the feed in Info.plist daily and downloads new versions in the
+    /// background, ready the next time Dew Mail opens; the pop-up in the main window (UpdateNotice) shows it coming and
+    /// offers Restart Now. Off in sample-mode runs (screenshots and testing).
+    private let updater = SPUStandardUpdaterController(startingUpdater: !MailStore.sampleOnly, updaterDelegate: UpdateNotice.shared,
                                                        userDriverDelegate: nil)
+
+    init() {
+        let updater = updater
+        UpdateNotice.shared.checkNow = { updater.checkForUpdates(nil) }
+    }
 
     var body: some Scene {
         Window("Dew Mail", id: "main") {
             MailWindow().environment(store)
+                .overlay(alignment: .bottomTrailing) { UpdatePopUp() }
                 .onAppear { appDelegate.store = store }
                 .modifier(HandoffModifier(store: store))
                 .frame(minWidth: 900, minHeight: 520)

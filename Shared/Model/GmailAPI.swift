@@ -105,7 +105,7 @@ struct GmailAPI {
                         let headers = Self.headers(message["payload"] as? [String: Any] ?? [:])
                         let summary = DraftSummary(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "",
                                                    subject: headers["subject"] ?? "",
-                                                   snippet: Self.decodeEntities(message["snippet"] as? String ?? ""),
+                                                   snippet: Self.decodeSnippet(message["snippet"] as? String ?? ""),
                                                    date: Date(timeIntervalSince1970: (Double(message["internalDate"] as? String ?? "") ?? 0) / 1000))
                         return DraftInfo(summary: summary, messageID: message["id"] as? String ?? "",
                                          settings: Self.settings(headers["x-dewmail-draft"]))
@@ -328,14 +328,15 @@ struct GmailAPI {
         let labels = json["labelIds"] as? [String] ?? []
         let from = person(headers["from"] ?? "")
         let millis = Double(json["internalDate"] as? String ?? "") ?? 0
-        let snippet = decodeEntities(json["snippet"] as? String ?? "")
-        let html = full ? findPart(payload, "text/html") : nil
+        let snippet = decodeSnippet(json["snippet"] as? String ?? "")
+        // Outlook's smileys: ":)" becomes a "J" in the Wingdings font, which only Windows draws as a face.
+        let (html, smileys) = outlookSmileys(full ? findPart(payload, "text/html") : nil)
         let id = json["id"] as? String ?? UUID().uuidString
         return Message(id: id, from: from,
                        to: (headers["to"] ?? "").split(separator: ",").map { person(String($0)) },
                        cc: headers["cc"].map { $0.split(separator: ",").map { person(String($0)) } },
                        date: Date(timeIntervalSince1970: millis / 1000),
-                       body: full ? (bodyText(payload) ?? snippet) : snippet,
+                       body: full ? outlookSmileys(inText: bodyText(payload) ?? snippet, smileys) : snippet,
                        isFromMe: labels.contains("SENT") || me.contains(from.email.lowercased()),
                        subject: headers["subject"], html: html, messageID: headers["message-id"],
                        attachments: full ? attachments(in: payload, messageID: id) : [],
@@ -393,7 +394,10 @@ struct GmailAPI {
 
     /// The readable text of a message: its plain-text part, else its HTML part with the markup taken out.
     private static func bodyText(_ part: [String: Any]) -> String? {
-        if let plain = findPart(part, "text/plain"), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return plain }
+        if let plain = findPart(part, "text/plain"), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            // Some programs leave HTML's codes in the plain text ("&nbsp;", "&#128522;" for 😊).
+            return decodeEntities(plain)
+        }
         return findPart(part, "text/html").map(stripHTML)
     }
 
@@ -417,10 +421,134 @@ struct GmailAPI {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func decodeEntities(_ text: String) -> String {
+    /// HTML's character codes turned back into characters, in one pass (so "&amp;lt;" is "&lt;", not "<"): named
+    /// ones ("&nbsp;", "&rsquo;"…) and numbered ones, which is how many email programs write emoji ("&#128522;",
+    /// "&#x1F60A;", or as two halves, "&#55357;&#56842;"). Codes it doesn't know are left as they are.
+    nonisolated static func decodeEntities(_ text: String) -> String {
+        guard text.contains("&") else { return text }
+        let source = text as NSString
+        var out = "", last = 0
+        var pendingHigh: UInt32?   // the first half of an emoji written in two halves
+        func flushHigh() {
+            if pendingHigh != nil { out += "\u{FFFD}"; pendingHigh = nil }
+        }
+        for match in entityPattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            let between = source.substring(with: NSRange(location: last, length: match.range.location - last))
+            if !between.isEmpty { flushHigh(); out += between }
+            last = match.range.location + match.range.length
+            let code = source.substring(with: match.range(at: 1))
+            if code.hasPrefix("#") {
+                let digits = code.dropFirst()
+                let value = digits.first == "x" || digits.first == "X" ? UInt32(digits.dropFirst(), radix: 16) : UInt32(digits)
+                guard let value else { flushHigh(); out += source.substring(with: match.range); continue }
+                if (0xD800...0xDBFF).contains(value) {
+                    flushHigh()
+                    pendingHigh = value
+                } else if (0xDC00...0xDFFF).contains(value) {
+                    if let high = pendingHigh, let scalar = Unicode.Scalar(0x10000 + ((high - 0xD800) << 10) + (value - 0xDC00)) {
+                        out.unicodeScalars.append(scalar)
+                    } else {
+                        out += "\u{FFFD}"
+                    }
+                    pendingHigh = nil
+                } else {
+                    flushHigh()
+                    // Windows-1252's codes for curly quotes and dashes, which some programs write as numbers.
+                    let fixed = (0x80...0x9F).contains(value) ? cp1252[value] ?? value : value
+                    if fixed == 0 { out += "\u{FFFD}" } else if let scalar = Unicode.Scalar(fixed) { out.unicodeScalars.append(scalar) } else { out += "\u{FFFD}" }
+                }
+            } else {
+                flushHigh()
+                out += namedEntities[code] ?? namedEntities[code.lowercased()].flatMap { code.count > 2 ? $0 : nil } ?? source.substring(with: match.range)
+            }
+        }
+        flushHigh()
+        if last < source.length { out += source.substring(from: last) }
+        return out
+    }
+
+    nonisolated private static let entityPattern = try! NSRegularExpression(pattern: "&(#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+    nonisolated private static let cp1252: [UInt32: UInt32] = [0x80: 0x20AC, 0x82: 0x201A, 0x83: 0x0192, 0x84: 0x201E, 0x85: 0x2026, 0x86: 0x2020,
+        0x87: 0x2021, 0x88: 0x02C6, 0x89: 0x2030, 0x8A: 0x0160, 0x8B: 0x2039, 0x8C: 0x0152, 0x8E: 0x017D, 0x91: 0x2018, 0x92: 0x2019,
+        0x93: 0x201C, 0x94: 0x201D, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014, 0x98: 0x02DC, 0x99: 0x2122, 0x9A: 0x0161, 0x9B: 0x203A,
+        0x9C: 0x0153, 0x9E: 0x017E, 0x9F: 0x0178]
+
+    nonisolated private static let namedEntities: [String: String] = [
+        "nbsp": " ", "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'",
+        "rsquo": "’", "lsquo": "‘", "rdquo": "”", "ldquo": "“", "sbquo": "‚", "bdquo": "„", "prime": "′", "Prime": "″",
+        "ndash": "–", "mdash": "—", "hellip": "…", "bull": "•", "middot": "·", "laquo": "«", "raquo": "»", "lsaquo": "‹", "rsaquo": "›",
+        "pound": "£", "euro": "€", "cent": "¢", "yen": "¥", "dollar": "$", "copy": "©", "reg": "®", "trade": "™", "deg": "°",
+        "times": "×", "divide": "÷", "plusmn": "±", "frac12": "½", "frac14": "¼", "frac34": "¾", "sup2": "²", "sup3": "³",
+        "micro": "µ", "para": "¶", "sect": "§", "dagger": "†", "Dagger": "‡", "permil": "‰", "iexcl": "¡", "iquest": "¿",
+        "larr": "←", "rarr": "→", "uarr": "↑", "darr": "↓", "harr": "↔", "check": "✓", "hearts": "♥", "star": "☆", "starf": "★",
+        "zwj": "\u{200D}", "zwnj": "\u{200C}", "shy": "\u{00AD}", "ensp": "\u{2002}", "emsp": "\u{2003}", "thinsp": "\u{2009}",
+        "lrm": "\u{200E}", "rlm": "\u{200F}",
+        "agrave": "à", "aacute": "á", "acirc": "â", "atilde": "ã", "auml": "ä", "aring": "å", "aelig": "æ", "ccedil": "ç",
+        "egrave": "è", "eacute": "é", "ecirc": "ê", "euml": "ë", "igrave": "ì", "iacute": "í", "icirc": "î", "iuml": "ï",
+        "ntilde": "ñ", "ograve": "ò", "oacute": "ó", "ocirc": "ô", "otilde": "õ", "ouml": "ö", "oslash": "ø", "ugrave": "ù",
+        "uacute": "ú", "ucirc": "û", "uuml": "ü", "yacute": "ý", "yuml": "ÿ", "szlig": "ß",
+        "Agrave": "À", "Aacute": "Á", "Acirc": "Â", "Atilde": "Ã", "Auml": "Ä", "Aring": "Å", "AElig": "Æ", "Ccedil": "Ç",
+        "Egrave": "È", "Eacute": "É", "Ecirc": "Ê", "Euml": "Ë", "Igrave": "Ì", "Iacute": "Í", "Icirc": "Î", "Iuml": "Ï",
+        "Ntilde": "Ñ", "Ograve": "Ò", "Oacute": "Ó", "Ocirc": "Ô", "Otilde": "Õ", "Ouml": "Ö", "Oslash": "Ø", "Ugrave": "Ù",
+        "Uacute": "Ú", "Ucirc": "Û", "Uuml": "Ü", "Yacute": "Ý"]
+
+    /// Outlook writes ":)", ":|" and ":(" as "J", "K" and "L" in the Wingdings font (Windows draws them as faces;
+    /// everything else shows the letters). The HTML with those turned into ☺, 😐 and ☹, and the ones it found, in order.
+    nonisolated static func outlookSmileys(_ html: String?) -> (String?, [Character]) {
+        guard let html, html.range(of: "wingdings", options: .caseInsensitive) != nil else { return (html, []) }
+        let source = html as NSString
+        var out = "", last = 0, found: [Character] = []
+        for match in wingdingsPattern.matches(in: html, range: NSRange(location: 0, length: source.length)) {
+            let letter = source.substring(with: match.range(at: 2))
+            guard let face = wingdingsFace(letter) else { continue }
+            out += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            out += source.substring(with: match.range(at: 1)).replacingOccurrences(of: "wingdings", with: "inherit", options: .caseInsensitive)
+                + String(face) + source.substring(with: match.range(at: 3))
+            last = match.range.location + match.range.length
+            found.append(face)
+        }
+        return (out + source.substring(from: last), found)
+    }
+
+    /// The same smileys in the plain-text copy, where Outlook leaves a bare "J": only as many as the HTML had, and
+    /// only a J, K or L standing on its own.
+    nonisolated static func outlookSmileys(inText text: String, _ smileys: [Character]) -> String {
+        guard !smileys.isEmpty else { return text }
+        var remaining = smileys[...], out = text
+        let source = text as NSString
+        var replacements: [(NSRange, String)] = []
+        for match in loneLetterPattern.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            guard let next = remaining.first, wingdingsFace(source.substring(with: match.range)) == next else { continue }
+            replacements.append((match.range, String(next)))
+            remaining = remaining.dropFirst()
+        }
+        for (range, face) in replacements.reversed() { out = (out as NSString).replacingCharacters(in: range, with: face) }
+        return out
+    }
+
+    nonisolated private static func wingdingsFace(_ letter: String) -> Character? {
+        switch letter {
+        case "J", "&#74;", "&#x4A;", "&#x4a;": "☺"
+        case "K", "&#75;", "&#x4B;", "&#x4b;": "😐"
+        case "L", "&#76;", "&#x4C;", "&#x4c;": "☹"
+        default: nil
+        }
+    }
+
+    /// A span or font tag in Wingdings holding just J, K or L: `<span style="font-family:Wingdings">J</span>`.
+    nonisolated private static let wingdingsPattern = try! NSRegularExpression(
+        pattern: #"(<(?:span|font)\b[^>]*wingdings[^>]*>)\s*(J|K|L|&#7[4-6];|&#x4[ABCabc];)\s*(</(?:span|font)>)"#,
+        options: [.caseInsensitive])
+    nonisolated private static let loneLetterPattern = try! NSRegularExpression(pattern: #"(?<![\p{L}\p{N}.'’-])[JKL](?![\p{L}\p{N}'’-])"#)
+
+    /// Gmail's preview line: HTML-escaped, sometimes twice ("&amp;#128522;"), so undone until it stops changing.
+    nonisolated static func decodeSnippet(_ text: String) -> String {
         var out = text
-        for (entity, character) in ["&nbsp;": " ", "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&#x27;": "'", "&rsquo;": "’", "&lsquo;": "‘", "&ldquo;": "“", "&rdquo;": "”", "&ndash;": "–", "&mdash;": "—", "&pound;": "£"] {
-            out = out.replacingOccurrences(of: entity, with: character)
+        for _ in 0..<2 {
+            let next = decodeEntities(out)
+            if next == out { break }
+            out = next
         }
         return out
     }

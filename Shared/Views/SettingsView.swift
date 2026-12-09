@@ -173,7 +173,11 @@ private struct AccountSettings: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             #endif
+            #if os(macOS)
+            Section { UpdateSettingsRow() } footer: { VersionNote() }
+            #else
             Section { } footer: { VersionNote() }
+            #endif
         }
         .formStyle(.grouped)
         .onAppear { key = store.tracker.key; host = store.tracker.host }

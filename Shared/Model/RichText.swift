@@ -474,13 +474,7 @@ enum RichText {
         return out
     }
 
-    private static func decode(_ text: String) -> String {
-        var out = text
-        for (entity, character) in ["&nbsp;": " ", "&lt;": "<", "&gt;": ">", "&quot;": "\"", "&#39;": "'", "&amp;": "&"] {
-            out = out.replacingOccurrences(of: entity, with: character)
-        }
-        return out
-    }
+    private static func decode(_ text: String) -> String { GmailAPI.decodeEntities(text) }
 
     static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")

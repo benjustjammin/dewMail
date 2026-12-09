@@ -181,9 +181,9 @@ final class Tracker {
             let mixed = "dew-" + GoogleAuth.randomString(12)
             lines += ["Content-Type: multipart/mixed; boundary=\"\(mixed)\"", "", "--\(mixed)"] + alternative
             for file in attachments {
-                let name = Self.encodeHeader(file.name).replacingOccurrences(of: "\"", with: "'")
-                lines += ["--\(mixed)", "Content-Type: \(file.type); name=\"\(name)\"",
-                          "Content-Disposition: attachment; filename=\"\(name)\"", "Content-Transfer-Encoding: base64", "",
+                lines += ["--\(mixed)", "Content-Type: \(file.type); " + Self.fileNameParameters(file.name, "name"),
+                          "Content-Disposition: attachment; " + Self.fileNameParameters(file.name, "filename"),
+                          "Content-Transfer-Encoding: base64", "",
                           file.data.base64EncodedString(options: .lineLength76Characters)]
             }
             lines.append("--\(mixed)--")
@@ -458,12 +458,48 @@ final class Tracker {
             }
         }
         UNUserNotificationCenter.current()
-            .setNotificationCategories([UNNotificationCategory(identifier: mailCategory, actions: actions, intentIdentifiers: [])])
+            .setNotificationCategories(categories(mail: UNNotificationCategory(identifier: mailCategory, actions: actions, intentIdentifiers: [])))
     }
 
-    /// Non-ASCII subjects encoded for the header (RFC 2047).
-    static func encodeHeader(_ text: String) -> String {
-        text.allSatisfy(\.isASCII) ? text : "=?utf-8?B?" + Data(text.utf8).base64EncodedString() + "?="
+    /// Every kind of notification's buttons: new mail's, and on the Mac, an update's (Restart Now).
+    nonisolated private static func categories(mail: UNNotificationCategory) -> Set<UNNotificationCategory> {
+        #if os(macOS)
+        let restart = UNNotificationAction(identifier: "update.restart", title: "Restart Now",
+                                           icon: UNNotificationActionIcon(systemImageName: "arrow.clockwise"))
+        return [mail, UNNotificationCategory(identifier: "update", actions: [restart], intentIdentifiers: [])]
+        #else
+        return [mail]
+        #endif
+    }
+
+    /// Non-ASCII subjects and names encoded for the header (RFC 2047): in pieces of at most 75 characters, never
+    /// splitting a character (an emoji with its skin tone or joins stays whole), on folded lines, so every mail
+    /// program puts them back together. `folded: false` keeps it on one line (inside a quoted parameter).
+    static func encodeHeader(_ text: String, folded: Bool = true) -> String {
+        if text.allSatisfy(\.isASCII) { return text }
+        var words: [String] = [], piece = Data()
+        for character in text {
+            let bytes = Data(String(character).utf8)
+            // 45 bytes is 60 in base64: with "=?utf-8?B?" and "?=", 72 characters.
+            if !piece.isEmpty, piece.count + bytes.count > 45 {
+                words.append("=?utf-8?B?" + piece.base64EncodedString() + "?=")
+                piece = Data()
+            }
+            piece += bytes
+        }
+        if !piece.isEmpty { words.append("=?utf-8?B?" + piece.base64EncodedString() + "?=") }
+        return words.joined(separator: folded ? "\r\n " : " ")
+    }
+
+    /// A file name for an attachment's headers: plain if it's plain, else encoded both ways (RFC 2231 for the
+    /// programs that follow it, the RFC 2047 form that Gmail and Outlook themselves write for the rest).
+    static func fileNameParameters(_ name: String, _ parameter: String) -> String {
+        let plain = name.replacingOccurrences(of: "\"", with: "'").replacingOccurrences(of: "\\", with: "-")
+        if plain.allSatisfy({ $0.isASCII && !$0.isNewline }) { return "\(parameter)=\"\(plain)\"" }
+        var allowed = CharacterSet.alphanumerics.intersection(CharacterSet(charactersIn: Unicode.Scalar(0)..<Unicode.Scalar(128)))
+        allowed.insert(charactersIn: "!#$&+-.^_`|~")
+        let encoded = plain.addingPercentEncoding(withAllowedCharacters: allowed) ?? plain
+        return "\(parameter)=\"\(encodeHeader(plain, folded: false))\"; \(parameter)*=UTF-8''\(encoded)"
     }
 
     /// The web links in what you wrote, in order, once each.
@@ -487,6 +523,13 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let info = response.notification.request.content.userInfo
         TapLog.note("tap \(response.actionIdentifier) id=\(response.notification.request.identifier) thread=\(info["thread"] as? String ?? "-") message=\(info["message"] as? String ?? "-") track=\(info["track"] as? String ?? "-")")
+        // The Mac's "update ready" notification: Restart Now installs it (a plain click just brings Dew Mail forward).
+        if info["update"] != nil {
+            if response.actionIdentifier == "update.restart" {
+                await MainActor.run { NotificationCenter.default.post(name: .dewMailRestartToUpdate, object: nil) }
+            }
+            return
+        }
         // A button (Archive, Mark as Read, Reply): done without opening Dew Mail.
         if let button = MailStore.NotificationButton(rawValue: response.actionIdentifier), let thread = info["thread"] as? String {
             let text = (response as? UNTextInputNotificationResponse)?.userText
@@ -510,4 +553,6 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
 
 extension Notification.Name {
     static let dewMailOpenThread = Notification.Name("DewMailOpenThread")
+    /// "Restart Now" on the Mac's update notification.
+    static let dewMailRestartToUpdate = Notification.Name("DewMailRestartToUpdate")
 }
