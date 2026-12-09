@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (36)</title>
+      <sparkle:version>36</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Put pictures in your emails: add, paste and resize them. Block or mute a sender from an email&#x27;s menu: blocked emails go straight to the Bin, muted ones arrive quietly. Updates now show while they download, with Restart Now.</description>
+      <pubDate>Wed, 09 Dec 2026 16:17:44 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-36/DewMail.dmg" sparkle:edSignature="F0C6Sp0E7B49RLCQ4lh/htgATIUVG36vonXlXc3MnpWKCsObXgeHrLIfSsOx4lVY4DhkwFOhnpHZZQUUMrZvAA==" length="3068691" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (35)</title>
       <sparkle:version>35</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
