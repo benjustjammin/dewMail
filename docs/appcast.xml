@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (35)</title>
+      <sparkle:version>35</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Emoji show properly everywhere, including Gmail&#x27;s emoji pictures and Outlook&#x27;s smileys. Updates now show while they download, then offer Restart Now.</description>
+      <pubDate>Wed, 09 Dec 2026 15:59:08 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-35/DewMail.dmg" sparkle:edSignature="Ig6g1UZIiTdzaV8Yoym9NpAkYhCTTS/knrVEYO+dDe27B+t5ytkEbzkN9HEHfencaCPP261w/xHbf/zAEjO2Aw==" length="3026482" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (34)</title>
       <sparkle:version>34</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
