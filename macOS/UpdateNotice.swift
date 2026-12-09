@@ -27,6 +27,8 @@ final class UpdateNotice: NSObject {
     @ObservationIgnored private var installNow: (() -> Void)?
     /// Sparkle's own Check for Updates (its window, with progress), for Settings.
     @ObservationIgnored var checkNow: (() -> Void)?
+    /// A check in the background, without Sparkle's window (at launch).
+    @ObservationIgnored var checkQuietly: (() -> Void)?
 
     var build: String? {
         switch state {

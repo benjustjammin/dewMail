@@ -538,35 +538,51 @@ final class NotificationPresenter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationPresenter()
     /// A tapped notification not yet shown (Dew Mail was opened by it and is still starting).
     @MainActor static var waiting: [String: String]?
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
-        -> UNNotificationPresentationOptions { [.banner, .list, .sound] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async { completionHandler([.banner, .list, .sound]) }
+    }
 
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// A notification tapped, or one of its buttons. iOS must be told it's handled on the main thread: told from
+    /// anywhere else (which the async form of this does), UIKit's screen snapshot that follows can freeze the app or
+    /// stop it with an assertion. So the work goes to the main thread and iOS is told from there.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        TapLog.note("tap \(response.actionIdentifier) id=\(response.notification.request.identifier) thread=\(info["thread"] as? String ?? "-") message=\(info["message"] as? String ?? "-") track=\(info["track"] as? String ?? "-")")
+        let action = response.actionIdentifier
+        TapLog.note("tap \(action) id=\(response.notification.request.identifier) thread=\(info["thread"] as? String ?? "-") message=\(info["message"] as? String ?? "-") track=\(info["track"] as? String ?? "-")")
+        let done = { DispatchQueue.main.async { completionHandler() } }
         // The Mac's "update ready" notification: Restart Now installs it (a plain click just brings Dew Mail forward).
         if info["update"] != nil {
-            if response.actionIdentifier == "update.restart" {
-                await MainActor.run { NotificationCenter.default.post(name: .dewMailRestartToUpdate, object: nil) }
+            DispatchQueue.main.async {
+                if action == "update.restart" { NotificationCenter.default.post(name: .dewMailRestartToUpdate, object: nil) }
+                completionHandler()
             }
             return
         }
-        // A button (Archive, Mark as Read, Reply): done without opening Dew Mail.
-        if let button = MailStore.NotificationButton(rawValue: response.actionIdentifier), let thread = info["thread"] as? String {
+        // A button (Archive, Mark as Read, Reply): done without opening Dew Mail, then iOS is told.
+        if let button = MailStore.NotificationButton(rawValue: action), let thread = info["thread"] as? String {
             let text = (response as? UNTextInputNotificationResponse)?.userText
-            // Opened in the background just for this, the store may still be starting.
-            for _ in 0..<50 where await MainActor.run(body: { MailStore.current == nil }) { try? await Task.sleep(for: .milliseconds(100)) }
-            await MailStore.current?.handle(button, thread: thread, reply: text)
+            Task { @MainActor in
+                // Opened in the background just for this, the store may still be starting.
+                for _ in 0..<50 where MailStore.current == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                await MailStore.current?.handle(button, thread: thread, reply: text)
+                TapLog.note("button \(action) done")
+                completionHandler()
+            }
             return
         }
         var keys: [String: String] = [:]
         if let thread = info["thread"] as? String { keys["thread"] = thread }
         if let message = info["message"] as? String { keys["message"] = message }
         if let track = info["track"] as? String { keys["track"] = track }   // pushed by the tracking server
-        guard !keys.isEmpty else { return }
-        let found = keys   // a constant, so it can go to the main thread safely
-        await MainActor.run {
-            NotificationPresenter.waiting = found   // kept until the store takes it (it may not be listening yet)
+        guard !keys.isEmpty else { return done() }
+        let found = keys
+        DispatchQueue.main.async {
+            // Kept until the store takes it (it may not be listening yet), then iOS is told straight away; the
+            // email opens as the store gets to it.
+            NotificationPresenter.waiting = found
+            completionHandler()
             NotificationCenter.default.post(name: .dewMailOpenThread, object: nil, userInfo: found)
         }
     }

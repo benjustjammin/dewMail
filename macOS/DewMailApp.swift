@@ -14,6 +14,8 @@ struct DewMailApp: App {
     init() {
         let updater = updater
         UpdateNotice.shared.checkNow = { updater.checkForUpdates(nil) }
+        // Every launch looks for an update straight away (quietly; the pop-up shows one coming), as well as daily.
+        UpdateNotice.shared.checkQuietly = { if updater.updater.sessionInProgress == false { updater.updater.checkForUpdatesInBackground() } }
     }
 
     var body: some Scene {
@@ -314,6 +316,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         DispatchQueue.main.async { NSApp.windows.forEach(Self.list) }   // the main window, already open
+        // A moment after opening (Sparkle is started by then): is there a newer version?
+        if !MailStore.sampleOnly {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { UpdateNotice.shared.checkQuietly?() }
+        }
     }
 
     @MainActor private static func list(_ window: NSWindow) {
