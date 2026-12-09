@@ -209,9 +209,16 @@ public sealed class HtmlMessage
             using var message = JsonDocument.Parse(json);
             if (message.RootElement.TryGetProperty("wheel", out var wheel)) scrollBy(wheel.GetDouble());
             else if (message.RootElement.TryGetProperty("measure", out _)) _ = MeasureAsync();
+            else if (message.RootElement.TryGetProperty("key", out var key))
+                KeyPressed?.Invoke(this, (VirtualKey)key.GetInt32(),
+                    message.RootElement.GetProperty("ctrl").GetBoolean(), message.RootElement.GetProperty("shift").GetBoolean());
         }
         catch { }
     }
+
+    /// A shortcut key pressed while the email had the keyboard (after clicking in it, the browser has it, not the
+    /// app): handed to the window, so R, J, E and the rest work wherever you clicked.
+    public static event Action<HtmlMessage, VirtualKey, bool, bool>? KeyPressed;
 
     /// Frees the browser behind it (its card has gone).
     public void Close()
@@ -283,6 +290,19 @@ public sealed class HtmlMessage
             clearTimeout(resizing);
             resizing = setTimeout(function () { post({ measure: 1 }); }, 60);
           });
+          // Dew Mail's shortcuts, to the app: single keys (when nothing's being typed into), and its few Ctrl ones.
+          // Copying, selecting all and the like stay with the email.
+          window.addEventListener('keydown', function (e) {
+            if (e.altKey || e.metaKey || e.isComposing) { return; }
+            var t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+            var k = e.keyCode, ctrl = e.ctrlKey;
+            var mine = ctrl
+              ? [75, 70, 78, 90, 191, 188].indexOf(k) >= 0 || (k === 82 && e.shiftKey)
+              : !typing && ((k >= 65 && k <= 90) || [27, 46, 8, 116, 191, 38, 40].indexOf(k) >= 0);
+            if (!mine) { return; }
+            e.preventDefault();
+            post({ key: k, ctrl: ctrl, shift: e.shiftKey });
+          }, true);
           window.__dew = 1;
         })();
         """;

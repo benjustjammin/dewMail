@@ -129,9 +129,13 @@ public sealed partial class MainWindow : Window
         Root.KeyDown += OnKey;
         Root.IsTabStop = true;
         Root.Loaded += (_, _) => Root.Focus(FocusState.Programmatic);
+        HtmlMessage.KeyPressed += OnEmailKey;
+        Closed += (_, _) => HtmlMessage.KeyPressed -= OnEmailKey;
+        FocusManager.LostFocus += (_, _) => DispatcherQueue.TryEnqueue(KeepKeyboard);
         Activated += (_, e) =>
         {
             if (e.WindowActivationState == WindowActivationState.Deactivated) return;
+            DispatcherQueue.TryEnqueue(KeepKeyboard);
             store.LookedAtInbox();   // what's here now isn't "new" any more (the taskbar number, if it counts new ones)
             _ = store.RefreshAsync();
         };
@@ -298,8 +302,20 @@ public sealed partial class MainWindow : Window
         if (FocusManager.GetFocusedElement(Content.XamlRoot) is TextBox) return;
         var ctrl = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         var shift = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
+        if (HandleKey(e.Key, ctrl, shift)) e.Handled = true;
+    }
+
+    /// A shortcut from an email in this window (it had the keyboard, having been clicked in).
+    void OnEmailKey(HtmlMessage email, VirtualKey key, bool ctrl, bool shift)
+    {
+        if (Content.XamlRoot is { } root && ReferenceEquals(email.View.XamlRoot, root)) HandleKey(key, ctrl, shift);
+    }
+
+    /// The keyboard shortcuts. False: not one of them.
+    bool HandleKey(VirtualKey key, bool ctrl, bool shift)
+    {
         var target = inbox.HoveredID ?? store.SelectedID;
-        switch (e.Key)
+        switch (key)
         {
             case VirtualKey.K when ctrl:
             case VirtualKey.F when ctrl:
@@ -354,10 +370,22 @@ public sealed partial class MainWindow : Window
                 if (store.PendingItems.LastOrDefault() is { } item) store.Undo(item.Id);
                 break;
             default:
-                return;
+                return false;
         }
-        e.Handled = true;
+        return true;
     }
+
+    /// The keyboard back to the window when nothing has it: a button that had it was redrawn away (the conversation
+    /// and list redraw as mail changes), or a compose box closed. Otherwise shortcuts would stop until you clicked.
+    void KeepKeyboard()
+    {
+        if (Content.XamlRoot is not { } root || FocusManager.GetFocusedElement(root) != null) return;
+        if (GetForegroundWindow() != WinRT.Interop.WindowNative.GetWindowHandle(this)) return;   // another window has it
+        Root.Focus(FocusState.Programmatic);
+    }
+
+    [DllImport("user32.dll")]
+    static extern IntPtr GetForegroundWindow();
 
     /// J and K: the next or previous conversation.
     void Move(int step)
