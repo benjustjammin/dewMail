@@ -472,7 +472,7 @@ final class MailNSTextView: NSTextView {
     /// The words, in your email's style rather than the website's or document's; a picture (a screenshot, a copied
     /// image, or a picture file copied in Finder) goes in as a picture.
     override func paste(_ sender: Any?) {
-        if let data = Self.picture(on: .general), MainActor.assumeIsolated({ controller?.insertPicture(data) }) == true { return }
+        if let data = Self.picture(on: .general), controller?.insertPicture(data) == true { return }
         pasteAsPlainText(sender)
     }
 
@@ -495,7 +495,7 @@ final class MailNSTextView: NSTextView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = super.menu(for: event) ?? NSMenu()
         let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
-        guard let controller, let (picture, range) = MainActor.assumeIsolated({ controller.picture(at: index) }) else { return menu }
+        guard let controller, let (picture, range) = controller.picture(at: index) else { return menu }
         let sizes = NSMenu(title: "Picture Size")
         for size in InlinePicture.sizes {
             let item = NSMenuItem(title: size.title, action: #selector(resizePicture(_:)), keyEquivalent: "")
@@ -518,12 +518,12 @@ final class MailNSTextView: NSTextView {
     @objc private func resizePicture(_ item: NSMenuItem) {
         guard let values = item.representedObject as? [Any], let picture = values[0] as? InlinePicture,
               let range = values[1] as? NSRange, let width = values[2] as? CGFloat else { return }
-        MainActor.assumeIsolated { controller?.resize(picture, at: range, to: width) }
+        controller?.resize(picture, at: range, to: width)
     }
 
     @objc private func removePicture(_ item: NSMenuItem) {
         guard let range = item.representedObject as? NSRange else { return }
-        MainActor.assumeIsolated { controller?.removePicture(at: range) }
+        controller?.removePicture(at: range)
     }
 
     /// ⌘B ⌘I ⌘U bold, italic, underline; ⇧⌘8 bullets, ⇧⌘7 numbers (as in Gmail and Notes); ⌘K link; ⌘\ clear.
