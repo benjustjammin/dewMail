@@ -48,8 +48,8 @@ public static class Theme
 
     public static Color WithOpacity(Color c, double opacity) => Color.FromArgb((byte)(c.A * opacity), c.R, c.G, c.B);
 
-    public static readonly FontFamily Text = new("Segoe UI Variable Text, Segoe UI");
-    public static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI");
+    public static readonly FontFamily Text = new("Segoe UI Variable Text, Segoe UI, Segoe UI Emoji");
+    public static readonly FontFamily Display = new("Segoe UI Variable Display, Segoe UI, Segoe UI Emoji");
     public static readonly FontFamily Icons = new("Segoe Fluent Icons, Segoe MDL2 Assets");
 
     /// A font size at the app's text size (Settings → Appearance), as the Mac's .dm(size:) does.

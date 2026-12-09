@@ -239,8 +239,9 @@ public sealed class HtmlMessage
         <style>
           html, body { margin: 0; padding: 0; background: {{background}}; overflow: hidden; }
           #dm { display: flow-root; }
-          body { font: {{Theme.Size(14).ToString(CultureInfo.InvariantCulture)}}px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif; color: #1d1d1f; word-wrap: break-word; overflow-wrap: anywhere; }
+          body { font: {{Theme.Size(14).ToString(CultureInfo.InvariantCulture)}}px/1.55 "Segoe UI Variable Text", "Segoe UI", sans-serif, "Segoe UI Emoji"; color: #1d1d1f; word-wrap: break-word; overflow-wrap: anywhere; }
           pre { white-space: pre-wrap; }
+          .dm-emoji { font-family: "Segoe UI Emoji", sans-serif; }
           img, table { max-width: 100% !important; height: auto; }
           table[width], td[width], th[width] { width: auto !important; }
           table { max-width: 100% !important; table-layout: auto; }
