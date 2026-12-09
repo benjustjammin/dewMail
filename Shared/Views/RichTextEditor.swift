@@ -1,9 +1,11 @@
 import SwiftUI
+import UniformTypeIdentifiers
 #if os(macOS)
 import AppKit
 typealias PlatformTextView = NSTextView
 #else
 import UIKit
+import PhotosUI
 typealias PlatformTextView = UITextView
 #endif
 
@@ -17,6 +19,8 @@ final class RichTextController {
     private(set) var list: RichText.ListKind?
     /// The link prompt (Add Link): what to show in it, and the text it applies to.
     var askingLink = false
+    /// Choosing a picture to put in (Photos on the iPhone, a file on the Mac).
+    var choosingPicture = false
     var linkAddress = ""
     @ObservationIgnored private var linkRange = NSRange(location: 0, length: 0)
     @ObservationIgnored weak var view: PlatformTextView?
@@ -120,6 +124,55 @@ final class RichTextController {
         if range.length > 0 { edit(range) { RichText.clear(in: $0, range: range) } }
         view.typingAttributes = RichText.baseAttributes
         refresh()
+    }
+
+    // MARK: Pictures
+
+    /// Puts a picture in where the cursor is (from a file, Photos or the clipboard). False if it isn't one.
+    @discardableResult
+    func insertPicture(_ data: Data) -> Bool {
+        guard let view, let picture = InlinePicture.make(from: data) else { return false }
+        let range = selection
+        var attributes = view.typingAttributes
+        attributes.removeValue(forKey: .link)
+        attributes[.attachment] = picture
+        edit(range) { $0.replaceCharacters(in: range, with: NSAttributedString(string: "\u{FFFC}", attributes: attributes)) }
+        selection = NSRange(location: range.location + 1, length: 0)
+        return true
+    }
+
+    /// The picture at (or just before) a place in the text.
+    func picture(at location: Int) -> (InlinePicture, NSRange)? {
+        guard let storage else { return nil }
+        for index in [location, location - 1] where index >= 0 && index < storage.length {
+            if let picture = storage.attribute(.attachment, at: index, effectiveRange: nil) as? InlinePicture {
+                return (picture, NSRange(location: index, length: 1))
+            }
+        }
+        return nil
+    }
+
+    /// The first picture in a stretch of text (what's selected).
+    func picture(in range: NSRange) -> (InlinePicture, NSRange)? {
+        guard let storage, range.length > 0, NSMaxRange(range) <= storage.length else { return nil }
+        var found: (InlinePicture, NSRange)?
+        storage.enumerateAttribute(.attachment, in: range) { value, at, stop in
+            if let picture = value as? InlinePicture { found = (picture, at); stop.pointee = true }
+        }
+        return found
+    }
+
+    /// Small, Medium, Large or Full Width: here and in the email.
+    func resize(_ picture: InlinePicture, at range: NSRange, to width: CGFloat) {
+        edit(range) { storage in
+            picture.resize(to: width)
+            storage.addAttribute(.attachment, value: picture, range: range)   // lays it out again at the new size
+        }
+    }
+
+    func removePicture(at range: NSRange) {
+        edit(range) { $0.deleteCharacters(in: range) }
+        selection = NSRange(location: range.location, length: 0)
     }
 
     /// Opens the link prompt for the selection (with its current link, or a web address on the clipboard).
@@ -230,9 +283,11 @@ struct FormatBar: View {
             }
             Divider().frame(height: 14).padding(.horizontal, 4)
             button("link", "Add link (⌘K)", on: false) { controller.requestLink() }
+            button("photo", "Add a picture (or paste one)", on: false) { controller.choosingPicture = true }
             button("eraser", "Clear formatting (⌘\\)", on: false) { controller.clear() }
             Spacer(minLength: 0)
         }
+        .modifier(PicturePicker(controller: controller))
     }
 
     private func button(_ symbol: String, _ help: String, on: Bool, action: @escaping () -> Void) -> some View {
@@ -248,6 +303,39 @@ struct FormatBar: View {
         .help(help)
         .accessibilityLabel(help)
         .accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+
+/// Choosing pictures to put in what you write: from Photos on the iPhone, from files on the Mac.
+struct PicturePicker: ViewModifier {
+    @Bindable var controller: RichTextController
+    #if os(iOS)
+    @State private var items: [PhotosPickerItem] = []
+    #endif
+
+    func body(content: Content) -> some View {
+        #if os(macOS)
+        content.fileImporter(isPresented: $controller.choosingPicture, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            for url in (try? result.get()) ?? [] {
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                if let data = try? Data(contentsOf: url) { controller.insertPicture(data) }
+            }
+        }
+        #else
+        content
+            .photosPicker(isPresented: $controller.choosingPicture, selection: $items, maxSelectionCount: 10, matching: .images)
+            .onChange(of: items) {
+                let chosen = items
+                guard !chosen.isEmpty else { return }
+                items = []
+                Task {
+                    for item in chosen {
+                        if let data = try? await item.loadTransferable(type: Data.self) { controller.insertPicture(data) }
+                    }
+                }
+            }
+        #endif
     }
 }
 
@@ -381,8 +469,62 @@ struct MailTextEditor: NSViewRepresentable {
 final class MailNSTextView: NSTextView {
     weak var controller: RichTextController?
 
-    /// The words, in your email's style rather than the website's or document's.
-    override func paste(_ sender: Any?) { pasteAsPlainText(sender) }
+    /// The words, in your email's style rather than the website's or document's; a picture (a screenshot, a copied
+    /// image, or a picture file copied in Finder) goes in as a picture.
+    override func paste(_ sender: Any?) {
+        if let data = Self.picture(on: .general), MainActor.assumeIsolated({ controller?.insertPicture(data) }) == true { return }
+        pasteAsPlainText(sender)
+    }
+
+    private static func picture(on board: NSPasteboard) -> Data? {
+        // A picture file copied in Finder (its name comes as text too, so this goes first).
+        if let url = (board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL])?.first {
+            guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true else { return nil }
+            return try? Data(contentsOf: url)
+        }
+        // Image data, unless there's text too that isn't just the image's web address.
+        if let text = board.string(forType: .string), !text.isEmpty, !(text.hasPrefix("http://") || text.hasPrefix("https://")) { return nil }
+        for type in [NSPasteboard.PasteboardType.png, NSPasteboard.PasteboardType(UTType.jpeg.identifier),
+                     NSPasteboard.PasteboardType(UTType.heic.identifier), .tiff] {
+            if let data = board.data(forType: type) { return data }
+        }
+        return nil
+    }
+
+    /// Right-clicking a picture: its size, or take it out.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = super.menu(for: event) ?? NSMenu()
+        let index = characterIndexForInsertion(at: convert(event.locationInWindow, from: nil))
+        guard let controller, let (picture, range) = MainActor.assumeIsolated({ controller.picture(at: index) }) else { return menu }
+        let sizes = NSMenu(title: "Picture Size")
+        for size in InlinePicture.sizes {
+            let item = NSMenuItem(title: size.title, action: #selector(resizePicture(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = [picture, range, size.width] as [Any]
+            item.state = abs(picture.width - min(size.width, 640)) < 1 ? .on : .off
+            sizes.addItem(item)
+        }
+        let sizeItem = NSMenuItem(title: "Picture Size", action: nil, keyEquivalent: "")
+        sizeItem.submenu = sizes
+        let remove = NSMenuItem(title: "Remove Picture", action: #selector(removePicture(_:)), keyEquivalent: "")
+        remove.target = self
+        remove.representedObject = range
+        menu.insertItem(sizeItem, at: 0)
+        menu.insertItem(remove, at: 1)
+        menu.insertItem(.separator(), at: 2)
+        return menu
+    }
+
+    @objc private func resizePicture(_ item: NSMenuItem) {
+        guard let values = item.representedObject as? [Any], let picture = values[0] as? InlinePicture,
+              let range = values[1] as? NSRange, let width = values[2] as? CGFloat else { return }
+        MainActor.assumeIsolated { controller?.resize(picture, at: range, to: width) }
+    }
+
+    @objc private func removePicture(_ item: NSMenuItem) {
+        guard let range = item.representedObject as? NSRange else { return }
+        MainActor.assumeIsolated { controller?.removePicture(at: range) }
+    }
 
     /// ⌘B ⌘I ⌘U bold, italic, underline; ⇧⌘8 bullets, ⇧⌘7 numbers (as in Gmail and Notes); ⌘K link; ⌘\ clear.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
@@ -472,6 +614,23 @@ struct MailTextEditor: UIViewRepresentable {
             MainActor.assumeIsolated { controller.refresh() }
         }
 
+        /// A picture selected (tap it): its size, or take it out, in the edit menu.
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange, suggestedActions: [UIMenuElement]) -> UIMenu? {
+            MainActor.assumeIsolated {
+                guard let (picture, at) = controller.picture(in: range) else { return nil }
+                let controller = controller
+                let sizes = InlinePicture.sizes.map { size in
+                    UIAction(title: size.title, state: abs(picture.width - min(size.width, 640)) < 1 ? .on : .off) { _ in
+                        controller.resize(picture, at: at, to: size.width)
+                    }
+                }
+                let remove = UIAction(title: "Remove Picture", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in
+                    controller.removePicture(at: at)
+                }
+                return UIMenu(children: [UIMenu(title: "Picture Size", image: UIImage(systemName: "photo"), children: sizes), remove] + suggestedActions)
+            }
+        }
+
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             if text == " " { return !MainActor.assumeIsolated { controller.autoBullet(range: range, replacement: text) } }
             if text == "\t" { return !MainActor.assumeIsolated { controller.indent(true) } }   // a keyboard's Tab in a list
@@ -486,7 +645,14 @@ final class MailUITextView: UITextView {
 
     /// The words, in your email's style rather than the source's.
     override func paste(_ sender: Any?) {
-        if let string = UIPasteboard.general.string { insertText(string) } else { super.paste(sender) }
+        let board = UIPasteboard.general
+        // A picture (a screenshot or copied image), unless there's text too that isn't just its web address.
+        let text = board.string ?? ""
+        if board.hasImages, text.isEmpty || text.hasPrefix("http://") || text.hasPrefix("https://"),
+           let data = board.data(forPasteboardType: UTType.png.identifier) ?? board.data(forPasteboardType: UTType.jpeg.identifier)
+            ?? board.data(forPasteboardType: UTType.heic.identifier) ?? board.image?.pngData(),
+           controller?.insertPicture(data) == true { return }
+        if let string = board.string { insertText(string) } else { super.paste(sender) }
     }
 
     override var keyCommands: [UIKeyCommand]? {

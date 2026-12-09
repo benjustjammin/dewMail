@@ -61,6 +61,8 @@ final class MailStore {
 
     @ObservationIgnored let auth = GoogleAuth()
     @ObservationIgnored let tracker = Tracker()
+    /// Blocked and muted senders (shared through Dew's server).
+    @ObservationIgnored private(set) lazy var senders = SenderRules(tracker: tracker)
     /// Who you might be writing to (suggested in To, Cc and Bcc).
     @ObservationIgnored let people = People(keeps: !MailStore.sampleOnly)
     @ObservationIgnored private var refreshLoop: Task<Void, Never>?
@@ -487,6 +489,8 @@ final class MailStore {
         await loadDrafts()      // picks up emails scheduled on any device (one light request if nothing's changed)
         await checkScheduled()
         if await tracker.refresh() { applyTracking() }
+        await senders.sync()
+        binBlocked()
     }
 
     /// Brings the lists up to date. The first time (or if Gmail's history has expired) it lists the inbox, starred and
@@ -516,6 +520,7 @@ final class MailStore {
             error = nil
             status = nil
             retrySoon = false
+            binBlocked()
             announceNewMail()
             tidyNotifications()
             updateBadge()
@@ -950,6 +955,45 @@ final class MailStore {
         }
     }
 
+    // MARK: Blocked and muted senders
+
+    /// Who a conversation's newest email from someone else is from (what Block and Mute apply to).
+    func lastSender(_ thread: MailThread) -> Person? { thread.messages.last { !$0.isFromMe }?.from }
+
+    /// Its newest email is from someone muted or blocked: no notification, not on the badge.
+    func isQuiet(_ thread: MailThread) -> Bool {
+        guard !thread.latest.isFromMe else { return false }
+        return senders.rule(for: thread.latest.from.email) != nil
+    }
+
+    /// Blocks a sender: their conversations in the inbox go to the Bin now (with Undo), and anything new from them
+    /// goes straight there.
+    func block(_ person: Person) {
+        senders.set(.block, for: person.email)
+        let theirs = threads.filter { isInInbox($0) && !$0.isInBin && !$0.latest.isFromMe && $0.latest.from.email.lowercased() == person.email.lowercased() }
+        if !theirs.isEmpty { delete(theirs.map(\.id)) }
+        updateBadge()
+    }
+
+    /// Mutes a sender (or unmutes, or unblocks, with nil).
+    func setRule(_ rule: SenderRules.Rule?, for person: Person) {
+        if rule == .block { block(person); return }
+        senders.set(rule, for: person.email)
+        updateBadge()
+    }
+
+    /// New mail from blocked senders, out of the inbox and into the Bin (quietly: you asked for it).
+    func binBlocked() {
+        let blocked = threads.filter { isInInbox($0) && !$0.isInBin && !$0.latest.isFromMe && senders.isBlocked($0.latest.from.email) }
+        guard !blocked.isEmpty else { return }
+        for thread in blocked {
+            update(thread.id) { $0.labels.insert("TRASH"); $0.labels.remove("INBOX"); $0.isArchived = true }
+            remote(.trash(thread.id))
+        }
+        tidyNotifications(gone: Set(blocked.map(\.id)))
+        updateBadge()
+    }
+
     /// Into Spam (Gmail learns from it).
     func reportSpam(_ ids: [MailThread.ID]) {
         leave(ids, ids.count == 1 ? "Reported as spam" : "Reported \(ids.count) as spam", symbol: "exclamationmark.octagon") { store, id in
@@ -1357,7 +1401,11 @@ final class MailStore {
             draft.cc = fetched.cc
             draft.bcc = fetched.bcc
             draft.subject = fetched.subject
-            draft.body = fetched.bodyHTML.map(RichText.attributed(fromHTML:))
+            var pictures: [String: (data: Data, type: String)] = [:]
+            for file in fetched.pictures {
+                if let id = file.contentID, let data = try? await gmail.attachment(file) { pictures[id] = (data, file.type) }
+            }
+            draft.body = fetched.bodyHTML.map { RichText.attributed(fromHTML: $0, pictures: pictures) }
                 ?? NSAttributedString(string: fetched.text, attributes: RichText.baseAttributes)
             let settings = fetched.settings
             draft.track = settings["track"] == "1"
@@ -1660,9 +1708,10 @@ final class MailStore {
     /// Puts the count on the app icon (all unread, or just the ones that arrived since you last looked).
     func updateBadge() {
         guard isSignedIn else { return }
+        // Muted (and blocked) senders don't count.
         let count = switch badgeCount {
-        case .allUnread: unreadCount
-        case .newOnly: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && $0.date > lastLooked }.map(\.id)).count
+        case .allUnread: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && !isQuiet($0) }.map(\.id)).count
+        case .newOnly: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && $0.date > lastLooked && !isQuiet($0) }.map(\.id)).count
         }
         #if os(macOS)
         NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
@@ -1711,7 +1760,7 @@ final class MailStore {
         #if os(iOS)
         if instantMail, UserDefaults.standard.bool(forKey: "pushRegistered") { return }   // the server already told you
         #endif
-        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen }
+        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen && !isQuiet($0) }
             .sorted { $0.date > $1.date }
         guard !fresh.isEmpty else { return }
         if fresh.count > 5 {

@@ -141,7 +141,8 @@ struct GmailAPI {
         return FetchedDraft(id: id, threadID: message["threadId"] as? String, to: headers["to"] ?? "", cc: headers["cc"] ?? "",
                             bcc: headers["bcc"] ?? "", subject: headers["subject"] ?? "",
                             bodyHTML: body, text: Self.bodyText(payload) ?? "", settings: settings, from: headers["from"] ?? "",
-                            attachments: Self.attachments(in: payload, messageID: messageID).filter { $0.contentID == nil })
+                            attachments: Self.attachments(in: payload, messageID: messageID).filter { $0.contentID == nil },
+                            pictures: Self.attachments(in: payload, messageID: messageID).filter { $0.contentID != nil })
     }
 
     private static func headers(_ payload: [String: Any]) -> [String: String] {

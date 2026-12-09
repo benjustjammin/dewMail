@@ -9,6 +9,8 @@
   GET  /v1/events?since=t   (app, with the key) opens and clicks since t (seconds since 1970)
   POST /v1/tracked          (app, with the key) the shared record of a tracked sent email (see below)
   GET  /v1/tracked?since=t  (app, with the key) tracked emails new or changed since t, each with its news
+  POST /v1/senders          (app, with the key) block or mute a sender, or neither again
+  GET  /v1/senders          (app, with the key) every blocked and muted sender
   GET  /v1/health
 
 Alerts: when an email you asked to be told about is first opened, or a link in it first clicked, every registered
@@ -37,6 +39,11 @@ alerts the iPhone itself) and "tracking", worked out here from the opens and cli
    last part or null, "notify": bool, "events": newest 30 [{"kind", "at", "detail", "device", "who": person's email}],
    "recipients": per person [{"trackID", "name", "email", "status", "opens", "openedAt"}] or null}
 A record's "updated" changes when it's sent again or something happens to it, which is what "since" looks at.
+
+Blocked and muted senders, shared by every device: {"address": "bob@example.com", "rule": "block" | "mute" | null}
+(null: neither any more), or {"senders": [...]} for several. GET answers {"senders": {"bob@example.com": "block", ...}}.
+Each app does what the rule means with whichever email provider the account is on (blocked: straight to the Bin;
+muted: no alert, not on the badge); the server leaves both out of its new-mail alerts.
 
 Each open and click also records the kind of device (iphone, ipad, android, mac, pc, gmail, apple-private, unknown),
 worked out from the User-Agent, which itself is never stored. Gmail and Apple Mail fetch images through their own
@@ -67,6 +74,7 @@ DB.execute("CREATE TABLE IF NOT EXISTS tracked (message TEXT PRIMARY KEY, thread
 DB.execute("CREATE INDEX IF NOT EXISTS tracked_updated ON tracked (updated)")
 DB.execute("CREATE TABLE IF NOT EXISTS tracked_ids (track TEXT PRIMARY KEY, message TEXT)")   # every copy's ID → email
 DB.execute("CREATE INDEX IF NOT EXISTS events_id ON events (id)")
+DB.execute("CREATE TABLE IF NOT EXISTS senders (address TEXT PRIMARY KEY, rule TEXT NOT NULL, updated REAL)")
 LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -221,6 +229,10 @@ def check_mail(client):
         message = full.json()
         name, address = parseaddr(header(message, "From"))
         if address.lower() in me:
+            continue
+        with LOCK:
+            quiet = DB.execute("SELECT 1 FROM senders WHERE address = ?", (address.lower(),)).fetchone()
+        if quiet:                            # blocked or muted: no alert
             continue
         alert = {"title": name or address or "New email", "body": header(message, "Subject") or "(No subject)"}
         snippet = preview(message.get("snippet") or "")
@@ -441,6 +453,12 @@ class Handler(BaseHTTPRequestHandler):
                 rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
             events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3], "device": r[4]} for r in rows]
             return self.send(200, json.dumps({"events": events, "now": time.time()}).encode())
+        if url.path == "/v1/senders":
+            if not self.authorised():
+                return self.send(401, b'{"error":"key"}')
+            with LOCK:
+                rows = DB.execute("SELECT address, rule FROM senders").fetchall()
+            return self.send(200, json.dumps({"senders": {a: r for a, r in rows}}).encode())
         if url.path == "/v1/tracked":
             if not self.authorised():
                 return self.send(401, b'{"error":"key"}')
@@ -460,7 +478,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked"):
+        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked", "/v1/senders"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
@@ -477,6 +495,25 @@ class Handler(BaseHTTPRequestHandler):
                     DB.execute("INSERT INTO gmail (one, client, refresh, me, history) VALUES (1, ?, ?, ?, NULL)",
                                (str(body["client"]), str(body["refresh"]), json.dumps(me)))
             return self.send(200, b'{"ok":true}')
+        if self.path == "/v1/senders":
+            items = body.get("senders") if isinstance(body, dict) and "senders" in body else [body]
+            if not isinstance(items, list) or len(items) > 1000:
+                return self.send(400, b'{"error":"bad request"}')
+            changes = []
+            for item in items:
+                address = item.get("address") if isinstance(item, dict) else None
+                rule = item.get("rule") if isinstance(item, dict) else None
+                if not isinstance(address, str) or "@" not in address or len(address) > 320 or rule not in ("block", "mute", None):
+                    return self.send(400, b'{"error":"bad request"}')
+                changes.append((address.strip().lower(), rule))
+            with LOCK:
+                now = time.time()
+                for address, rule in changes:
+                    if rule:
+                        DB.execute("INSERT OR REPLACE INTO senders (address, rule, updated) VALUES (?, ?, ?)", (address, rule, now))
+                    else:
+                        DB.execute("DELETE FROM senders WHERE address = ?", (address,))
+            return self.send(200, json.dumps({"ok": True, "saved": len(changes)}).encode())
         if self.path == "/v1/tracked":
             items = body.get("records") if isinstance(body, dict) and "records" in body else [body]
             if not isinstance(items, list) or len(items) > 500:

@@ -851,6 +851,7 @@ private struct UnsubscribeButton: View {
 private struct MessageReplyMenu: View {
     @Environment(MailStore.self) private var store
     let message: Message
+    @State private var blocking: Person?
 
     var body: some View {
         if let thread = store.threads.first(where: { $0.messages.contains { $0.id == message.id } }) {
@@ -860,6 +861,10 @@ private struct MessageReplyMenu: View {
                     Button("Reply All", systemImage: "arrowshape.turn.up.left.2") {
                         store.compose(replyingTo: thread, all: true, message: message)
                     }
+                }
+                if !message.isFromMe {
+                    Divider()
+                    SenderMenuItems(person: message.from, blocking: $blocking)
                 }
             } label: {
                 Image(systemName: store.canReplyAll(thread, message: message) ? "arrowshape.turn.up.left.2" : "arrowshape.turn.up.left")
@@ -873,8 +878,9 @@ private struct MessageReplyMenu: View {
             #endif
             .fixedSize()
             .foregroundStyle(.secondary)
-            .help("Reply to this email (the arrow beside it: Reply All)")
+            .help("Reply to this email (the arrow beside it: Reply All, Mute or Block the sender)")
             .accessibilityLabel("Reply to this email")
+            .blockConfirmation($blocking)
         }
     }
 }

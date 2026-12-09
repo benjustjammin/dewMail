@@ -221,6 +221,32 @@ private struct InboxSettings: View {
                 #endif
             }
             Section {
+                let list = store.senders.list
+                if list.isEmpty {
+                    Text("No one. Mute or block a sender from an email's reply menu, or by right-clicking a conversation (long press on iPhone).")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(list, id: \.address) { item in
+                    HStack {
+                        Image(systemName: item.rule == .block ? "hand.raised.fill" : "bell.slash.fill")
+                            .foregroundStyle(item.rule == .block ? Color.red : Color.secondary).frame(width: 20)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.address).lineLimit(1).truncationMode(.middle)
+                            Text(item.rule == .block ? "Blocked" : "Muted").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(item.rule == .block ? "Unblock" : "Unmute") {
+                            store.setRule(nil, for: Person(name: "", email: item.address))
+                        }
+                    }
+                }
+            } header: {
+                Text("Blocked and muted")
+            } footer: {
+                Text("Blocked: their emails go straight to the Bin. Muted: their emails still arrive, without a notification, and don't count on the badge. The same on all your devices, Windows too (kept on your Dew server, so it works with any email provider).")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section {
                 Picker("Swipe left", selection: Bindable(store).swipeLeft) {
                     ForEach(SwipeAction.allCases) { Text($0.title).tag($0) }
                 }

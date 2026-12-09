@@ -318,13 +318,22 @@ enum RichText {
     static func plain(_ text: NSAttributedString) -> String {
         var out = ""
         text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { value, range, _ in
-            let words = (text.string as NSString).substring(with: range)
+            let words = (text.string as NSString).substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
             out += words
             if let url = (value as? URL) ?? (value as? String).flatMap(URL.init(string:)), url.absoluteString != words {
                 out += " <\(url.absoluteString.replacingOccurrences(of: "mailto:", with: ""))>"
             }
         }
         return out
+    }
+
+    /// The pictures placed in it, in order (each goes in the email once).
+    static func pictures(in text: NSAttributedString) -> [InlinePicture] {
+        var found: [InlinePicture] = []
+        text.enumerateAttribute(.attachment, in: NSRange(location: 0, length: text.length)) { value, _, _ in
+            if let picture = value as? InlinePicture, !found.contains(where: { $0 === picture }) { found.append(picture) }
+        }
+        return found
     }
 
     /// The links you added (and web addresses you typed), in order, once each: what read tracking routes.
@@ -380,7 +389,12 @@ enum RichText {
     private static func inline(_ text: NSAttributedString, link: (URL) -> String) -> String {
         var out = ""
         text.enumerateAttributes(in: NSRange(location: 0, length: text.length)) { attributes, range, _ in
-            let words = (text.string as NSString).substring(with: range)
+            if let picture = attributes[.attachment] as? InlinePicture {
+                out += "<img src=\"cid:\(escape(picture.pictureID))\" width=\"\(Int(picture.width))\" height=\"\(Int(picture.height))\" "
+                    + "style=\"max-width:100%;height:auto\" alt=\"\">"
+                return
+            }
+            let words = (text.string as NSString).substring(with: range).replacingOccurrences(of: "\u{FFFC}", with: "")
             var piece: String
             let url = (attributes[.link] as? URL) ?? (attributes[.link] as? String).flatMap(URL.init(string:))
             if let url {
@@ -416,7 +430,7 @@ enum RichText {
 
     /// Turns HTML written by `html(_:)` (divs, br, b, i, u, a, ul/ol/li) back into formatted text, for reopening a
     /// draft. Anything else is treated as plain words.
-    static func attributed(fromHTML html: String) -> NSAttributedString {
+    static func attributed(fromHTML html: String, pictures: [String: (data: Data, type: String)] = [:]) -> NSAttributedString {
         let out = NSMutableAttributedString()
         var bold = 0, italic = 0, underline = 0
         var links: [URL?] = []
@@ -449,6 +463,18 @@ enum RichText {
                 links.append(href.flatMap { URL(string: decode($0)) })
             case ("a", true): _ = links.popLast()
             case ("br", _): append("\n")
+            case ("img", false):
+                // A picture of ours (cid:…), with the width it had.
+                func value(_ name: String) -> String? {
+                    rest.range(of: name + #"="([^"]*)""#, options: .regularExpression).map { String(rest[$0].dropFirst(name.count + 2).dropLast()) }
+                }
+                if let source = value("src"), source.hasPrefix("cid:"), let file = pictures[decode(String(source.dropFirst(4)))],
+                   let picture = InlinePicture.reopened(data: file.data, type: file.type, id: decode(String(source.dropFirst(4))),
+                                                        width: value("width").flatMap(Double.init).map { CGFloat($0) }) {
+                    var attributes = baseAttributes
+                    attributes[.attachment] = picture
+                    out.append(NSAttributedString(string: "\u{FFFC}", attributes: attributes))
+                }
             case ("div", false), ("p", false): if !atLineStart() { append("\n") }
             case ("div", true), ("p", true): if !atLineStart() { append("\n") }
             case ("ul", false): lists.append((.bullet, 0))

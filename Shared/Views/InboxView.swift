@@ -346,6 +346,7 @@ struct InboxRow: View {
     let thread: MailThread
     var isOpen = false
     @State private var hovering = false
+    @State private var blocking: Person?
 
     var body: some View {
         let unread = thread.isUnread
@@ -441,8 +442,58 @@ struct InboxRow: View {
                 if !thread.isSpam, !thread.isInBin {
                     Button("Report Spam", systemImage: "exclamationmark.octagon") { store.reportSpam([thread.id]) }
                 }
+                if let sender = store.lastSender(thread) {
+                    Divider()
+                    SenderMenuItems(person: sender, blocking: $blocking)
+                }
+                Divider()
                 Button(store.deleteLabel(thread), systemImage: "trash", role: .destructive) { store.delete(thread.id) }
             }
+        }
+        .blockConfirmation($blocking)
+    }
+}
+
+/// Mute and Block for a sender (or Unmute, Unblock), in a menu. Block asks first (see `blockConfirmation`).
+struct SenderMenuItems: View {
+    @Environment(MailStore.self) private var store
+    let person: Person
+    @Binding var blocking: Person?
+
+    var body: some View {
+        let rule = store.senders.rule(for: person.email)
+        let who = person.name.isEmpty ? person.email : person.name.split(separator: " ").first.map(String.init) ?? person.name
+        if rule == .mute {
+            Button("Unmute \(who)", systemImage: "bell") { store.setRule(nil, for: person) }
+        } else if rule != .block {
+            Button("Mute \(who)", systemImage: "bell.slash") { store.setRule(.mute, for: person) }
+        }
+        if rule == .block {
+            Button("Unblock \(who)", systemImage: "hand.raised.slash") { store.setRule(nil, for: person) }
+        } else {
+            Button("Block \(who)…", systemImage: "hand.raised") { blocking = person }
+        }
+    }
+}
+
+extension View {
+    /// "Block Bob?": their emails in the inbox go to the Bin, and new ones go straight there.
+    func blockConfirmation(_ person: Binding<Person?>) -> some View {
+        modifier(BlockConfirmation(person: person))
+    }
+}
+
+private struct BlockConfirmation: ViewModifier {
+    @Environment(MailStore.self) private var store
+    @Binding var person: Person?
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Block \(person?.displayName ?? "")?", isPresented: Binding(get: { person != nil }, set: { if !$0 { person = nil } }),
+                                   titleVisibility: .visible, presenting: person) { person in
+            Button("Block", role: .destructive) { store.block(person) }
+            Button("Cancel", role: .cancel) {}
+        } message: { person in
+            Text("Emails from \(person.email) will go straight to the Bin, on all your devices. Their conversations in your inbox go there now. Unblock them in Settings › Inbox.")
         }
     }
 }

@@ -182,6 +182,8 @@ struct FetchedDraft {
     var settings: [String: String]
     var from: String
     var attachments: [MailAttachment]
+    /// Pictures in what was written (`<img src="cid:…">`).
+    var pictures: [MailAttachment] = []
 }
 
 /// A file going out with an email.

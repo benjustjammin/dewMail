@@ -50,6 +50,14 @@ final class Tracker {
         return (response as? HTTPURLResponse)?.statusCode == 200
     }
 
+    /// A call to Dew's server (the key with it): its JSON answer, or nil if there's no key or it didn't answer yes.
+    func serverJSON(_ path: String, body: [String: Any]? = nil) async -> [String: Any]? {
+        guard !key.isEmpty, let request = Self.serverRequest(host: host, key: key, path, body: body),
+              let (data, response) = try? await URLSession.mail.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+
     /// The server's key: entered once in Settings, then synced to your other devices.
     var key: String {
         get { cloud.string(forKey: "trackKey") ?? "" }
@@ -170,10 +178,23 @@ final class Tracker {
         let boundary = "dew-" + GoogleAuth.randomString(12)
         let plain = Data(plainText.utf8).base64EncodedString(options: .lineLength76Characters)
         let html = Data(("<div dir=\"ltr\">" + htmlText + "</div>").utf8).base64EncodedString(options: .lineLength76Characters)
+        var htmlPart = ["Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", html]
+        // Pictures in what you wrote: the HTML and the pictures it shows travel together (multipart/related).
+        let pictures = richBody.map(RichText.pictures(in:)) ?? []
+        if !pictures.isEmpty {
+            let related = "dew-" + GoogleAuth.randomString(12)
+            var part = ["Content-Type: multipart/related; boundary=\"\(related)\"", "", "--\(related)"] + htmlPart
+            for picture in pictures {
+                part += ["--\(related)", "Content-Type: \(picture.mimeType); " + Self.fileNameParameters(picture.fileName, "name"),
+                         "Content-Transfer-Encoding: base64", "Content-ID: <\(picture.pictureID)>",
+                         "Content-Disposition: inline; " + Self.fileNameParameters(picture.fileName, "filename"), "",
+                         picture.pictureData.base64EncodedString(options: .lineLength76Characters)]
+            }
+            htmlPart = part + ["--\(related)--"]
+        }
         let alternative = ["Content-Type: multipart/alternative; boundary=\"\(boundary)\"", "",
                   "--\(boundary)", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", plain,
-                  "--\(boundary)", "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "", html,
-                  "--\(boundary)--"]
+                  "--\(boundary)"] + htmlPart + ["--\(boundary)--"]
         if attachments.isEmpty {
             lines += alternative
         } else {
