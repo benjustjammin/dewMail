@@ -75,6 +75,21 @@
                 <Border x:Name="InlineComposeHost" Grid.Row="1" Margin="14,0,14,14" />
             </Grid>
 
+            <!-- A new version: "Downloading update… 42%", then "Dew Mail 1.0.5 is ready  Restart". -->
+            <Border x:Name="UpdateBar" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                    Margin="0,0,0,18" Height="36" CornerRadius="18" Padding="16,0,6,0" Visibility="Collapsed">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                    <TextBlock x:Name="UpdateText" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                    <ProgressBar x:Name="UpdateProgress" Width="80" Minimum="0" Maximum="100" VerticalAlignment="Center" />
+                    <Button x:Name="UpdateRestart" Content="Restart" Style="{StaticResource DewPlainButton}" FontSize="13"
+                            FontWeight="SemiBold" Foreground="#2973F2" VerticalAlignment="Center" />
+                    <Button x:Name="UpdateLater" Style="{StaticResource DewPlainButton}" VerticalAlignment="Center" Padding="6"
+                            ToolTipService.ToolTip="Later: it goes in when Dew Mail closes">
+                        <FontIcon x:Name="UpdateLaterIcon" Glyph="&#xE711;" FontSize="11" />
+                    </Button>
+                </StackPanel>
+            </Border>
+
             <!-- "Archived · 8s  Undo" while the undo time runs. -->
             <Border x:Name="UndoBar" Grid.ColumnSpan="3" HorizontalAlignment="Center" VerticalAlignment="Bottom"
                     Margin="0,0,0,18" Height="36" CornerRadius="18" Padding="16,0" Visibility="Collapsed">

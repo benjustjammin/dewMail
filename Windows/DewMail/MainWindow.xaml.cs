@@ -125,6 +125,17 @@ public sealed partial class MainWindow : Window
         ShortcutsButton.Flyout = shortcuts;
         UndoButton.Click += (_, _) => { if (store.PendingItems.LastOrDefault() is { } item) store.Undo(item.Id); };
         undoTimer.Tick += (_, _) => UpdateUndoBar();
+        UpdateRestart.Click += (_, _) => _ = Updates.RestartNowAsync();
+        UpdateLater.Click += (_, _) => { updateDismissed = true; UpdateUpdateBar(); };
+        Updates.BeforeRestart = store.FlushPendingAsync;
+        Updates.Changed += UpdateUpdateBar;
+        Closed += (_, _) => Updates.Changed -= UpdateUpdateBar;
+        UpdateUpdateBar();
+#if DEBUG
+        // Debug: `--update-bar 42` shows the bar downloading (at 42%), `--update-bar ready` ready.
+        if (Array.IndexOf(args, "--update-bar") is var ub and >= 0 && ub + 1 < args.Length)
+            Updates.Pretend(args[ub + 1]);
+#endif
 
         Root.KeyDown += OnKey;
         Root.IsTabStop = true;
@@ -262,8 +273,32 @@ public sealed partial class MainWindow : Window
         Body.SizeChanged += (_, _) => SizePane();
     }
 
+    bool updateDismissed;
+
+    /// A new version on its way, then ready: under the list, until you restart or say later (it then goes in when
+    /// Dew Mail closes). Above the undo bar when that's showing too.
+    void UpdateUpdateBar()
+    {
+        var downloading = Updates.DownloadingVersion;
+        var ready = Updates.ReadyVersion;
+        if (downloading == null && (ready == null || updateDismissed))
+        {
+            UpdateBar.Visibility = Visibility.Collapsed;
+            return;
+        }
+        UpdateText.Text = downloading != null ? $"Downloading Dew Mail {downloading}… {Updates.Progress}%" : $"Dew Mail {ready} is ready";
+        UpdateProgress.Visibility = downloading != null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProgress.Value = Updates.Progress;
+        UpdateRestart.Visibility = UpdateLater.Visibility = downloading == null ? Visibility.Visible : Visibility.Collapsed;
+        UpdateBar.Padding = new Thickness(16, 0, downloading == null ? 6 : 16, 0);
+        UpdateBar.Margin = new Thickness(0, 0, 0, UndoBar.Visibility == Visibility.Visible ? 64 : 18);
+        UpdateBar.Visibility = Visibility.Visible;
+    }
+
     void UpdateUndoBar()
     {
+        if (UpdateBar.Visibility == Visibility.Visible)
+            UpdateBar.Margin = new Thickness(0, 0, 0, store.PendingItems.Count > 0 ? 64 : 18);
         if (store.PendingItems.LastOrDefault() is not { } item)
         {
             UndoBar.Visibility = Visibility.Collapsed;
@@ -279,8 +314,8 @@ public sealed partial class MainWindow : Window
     void UpdateTheme()
     {
         Theme.IsDark = Root.ActualTheme == ElementTheme.Dark;
-        UndoBar.Background = Theme.Compose;
-        UndoText.Foreground = Theme.ComposeText;
+        UndoBar.Background = UpdateBar.Background = Theme.Compose;
+        UndoText.Foreground = UpdateText.Foreground = UpdateLaterIcon.Foreground = Theme.ComposeText;
         SearchHint.Background = Theme.Chip;
         var foreground = Theme.IsDark ? Colors.White : Color.FromArgb(255, 0x1C, 0x1C, 0x1E);
         AppWindow.TitleBar.ButtonForegroundColor = foreground;

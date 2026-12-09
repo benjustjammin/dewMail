@@ -267,22 +267,45 @@ public sealed class SettingsWindow : Window
     /// Updates, as the Mac's Check for Updates: the version, and a newer one downloaded and ready.
     void UpdatesGroup()
     {
-        var result = Theme.Label(Updates.ReadyVersion != null ? $"Version {Updates.ReadyVersion} is ready." : "", 12, color: Theme.Secondary);
+        var result = Theme.Label("", 12, color: Theme.Secondary);
         result.TextWrapping = TextWrapping.Wrap;
+        var bar = new ProgressBar { Width = 140, Minimum = 0, Maximum = 100, VerticalAlignment = VerticalAlignment.Center };
+        Button check = null!, restart = null!;
+        check = Action("Check for Updates", () => _ = Check());
+        restart = Action("Restart to Update", () => _ = Updates.RestartNowAsync());
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         buttons.Children.Add(result);
-        if (Updates.ReadyVersion != null) buttons.Children.Add(Action("Restart to Update", Updates.RestartNow));
-        else buttons.Children.Add(Action("Check for Updates", () => _ = Check()));
+        buttons.Children.Add(bar);
+        buttons.Children.Add(check);
+        buttons.Children.Add(restart);
         Group("Updates", Updates.CanUpdate
-                ? "Dew Mail looks for a new version each day and downloads it quietly; it's in place the next time you open it."
+                ? "Dew Mail looks for a new version each day and downloads it. Restart to use it then, or it's in place the next time you open Dew Mail."
                 : "This copy was built or installed by hand, so it doesn't update itself. Install Dew Mail with its Setup to get updates.",
             Row("Version", Theme.Label(Updates.Version, 13, color: Theme.Secondary)), Row("", buttons));
+
+        Show();
+        Updates.Changed += Show;
+        result.Unloaded += (_, _) => Updates.Changed -= Show;
+
+        // Downloading (with how far it's got), ready (Restart), or neither (Check, and what the last check found).
+        void Show()
+        {
+            var downloading = Updates.DownloadingVersion;
+            var ready = Updates.ReadyVersion;
+            bar.Visibility = downloading != null ? Visibility.Visible : Visibility.Collapsed;
+            bar.Value = Updates.Progress;
+            check.Visibility = downloading == null && ready == null ? Visibility.Visible : Visibility.Collapsed;
+            restart.Visibility = ready != null ? Visibility.Visible : Visibility.Collapsed;
+            if (downloading != null) result.Text = $"Downloading version {downloading}… {Updates.Progress}%";
+            else if (ready != null) result.Text = $"Version {ready} is ready.";
+        }
 
         async Task Check()
         {
             result.Text = "Checking…";
-            result.Text = await Updates.CheckAsync();
-            if (Updates.ReadyVersion != null) Go(current);
+            var said = await Updates.CheckAsync();
+            Show();
+            if (Updates.ReadyVersion == null) result.Text = said;
         }
     }
 

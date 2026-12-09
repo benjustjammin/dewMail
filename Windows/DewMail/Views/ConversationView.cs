@@ -372,7 +372,7 @@ public sealed class ConversationView
             var inline = InlineIDs(message);
             if (message.Html is { } source)
             {
-                var (clean, removed) = TrackerFilter.Clean(Emoji.FromImages(source), store.BlockTrackers, store.TrackHost);
+                var (clean, removed) = TrackerFilter.Clean(Emoji.Fix(source), store.BlockTrackers, store.TrackHost);
                 var page = filled.GetValueOrDefault(message.Id) ?? clean;
                 if (inline.Count > 0 && !filled.ContainsKey(message.Id)) _ = FillInlineAsync(message, clean);
                 var images = allowImages.GetValueOrDefault(message.Id, store.LoadImages);

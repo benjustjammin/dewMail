@@ -9,6 +9,26 @@ namespace DewMail.Model;
 /// and nothing is fetched.
 public static partial class Emoji
 {
+    /// Emoji the way Outlook writes them in HTML: as the two halves of the character in separate codes
+    /// (&amp;#55357;&amp;#56911;), which a browser can't show one at a time (each becomes �). Joined into one, as Gmail
+    /// does.
+    public static string JoinHalves(string html)
+    {
+        if (html.IndexOf("&#", StringComparison.Ordinal) < 0) return html;
+        return SurrogatePair().Replace(html, pair =>
+        {
+            static int Value(Group g) => g.Value.StartsWith('x') || g.Value.StartsWith('X')
+                ? Convert.ToInt32(g.Value[1..], 16) : int.Parse(g.Value);
+            var high = Value(pair.Groups[1]);
+            var low = Value(pair.Groups[2]);
+            if (high is < 0xD800 or > 0xDBFF || low is < 0xDC00 or > 0xDFFF) return pair.Value;
+            return $"&#x{char.ConvertToUtf32((char)high, (char)low):X};";
+        });
+    }
+
+    /// Both of the above: the emoji in an HTML email, ready to show.
+    public static string Fix(string html) => FromImages(JoinHalves(html));
+
     public static string FromImages(string html)
     {
         if (html.IndexOf("<img", StringComparison.OrdinalIgnoreCase) < 0) return html;
@@ -39,6 +59,9 @@ public static partial class Emoji
     /// A few characters, none of them letters or digits (so a picture's ordinary alt text is never shown instead).
     static bool LooksLikeEmoji(string text) =>
         text.Length is > 0 and <= 16 && !text.Any(char.IsLetterOrDigit) && text.Any(c => char.IsSurrogate(c) || c > 0x2000);
+
+    [GeneratedRegex(@"&#(x[0-9a-f]{4}|\d{5});&#(x[0-9a-f]{4}|\d{5});", RegexOptions.IgnoreCase)]
+    private static partial Regex SurrogatePair();
 
     [GeneratedRegex(@"<img\b[^>]*>", RegexOptions.IgnoreCase)]
     private static partial Regex ImageTag();

@@ -39,7 +39,7 @@ public static class Composer
             var when = quote.Date.LocalDateTime.ToString("ddd, d MMM yyyy", CultureInfo.CurrentCulture) + " at " +
                        quote.Date.LocalDateTime.ToString("t", CultureInfo.CurrentCulture);
             // Our own tracking images come out of what's quoted, so they don't travel on and register false opens.
-            var original = quote.Html != null ? TrackerFilter.Clean(quote.Html, false, host).Html : Escape(quote.Text).Replace("\n", "<br>");
+            var original = quote.Html != null ? TrackerFilter.Clean(Emoji.Fix(quote.Html), false, host).Html : Escape(quote.Text).Replace("\n", "<br>");
             if (quote.Forwarded)
             {
                 var toList = string.Join(", ", (quote.To ?? []).Select(p => $"{p.DisplayName} <{p.Email}>"));
