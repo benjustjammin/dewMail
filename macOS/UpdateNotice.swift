@@ -81,7 +81,7 @@ final class UpdateNotice: NSObject {
     nonisolated static let restartAction = "update.restart"
 }
 
-extension UpdateNotice: @preconcurrency SPUUpdaterDelegate {
+extension UpdateNotice: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
         notes = notes(of: item)
         if case .ready = state { return }
