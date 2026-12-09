@@ -9,6 +9,17 @@ extension URLSession {
         configuration.timeoutIntervalForRequest = 20
         return URLSession(configuration: configuration)
     }()
+
+    /// `flush`, but never waiting more than a moment for it: it can fail to come back at all (just woken, or opened by
+    /// a notification), and everything after it would wait with it.
+    func flush(within seconds: Double) async {
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await self.flush() }
+            group.addTask { try? await Task.sleep(for: .seconds(seconds)) }
+            await group.next()
+            group.cancelAll()
+        }
+    }
 }
 
 /// The bits of the Gmail API Dew Mail uses: list conversations, read one, change its labels (star, read, archive) and

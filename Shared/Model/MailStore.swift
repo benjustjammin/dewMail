@@ -559,7 +559,7 @@ final class MailStore {
     /// rather than waiting for the loop.
     func cameForward() {
         Task {
-            await URLSession.mail.flush()
+            await URLSession.mail.flush(within: 2)
             await refresh()
         }
     }
@@ -1876,11 +1876,23 @@ final class MailStore {
     func openFromNotification(thread threadID: String?, message messageID: String?) {
         mailbox = .inbox
         searchText = ""
+        var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
+        let loaded = id.map { id in threads.contains { $0.id == id } } ?? false
+        TapLog.note("looking for \(id ?? "message " + (messageID ?? "?")) (\(loaded ? "here already" : "to fetch"))")
+        // Straight to its screen ("Loading…" until it's here), rather than waiting on the network first.
+        if let id {
+            selectedID = id
+            requestedThread = id
+        }
+        guard !loaded else { return finishOpening(id!, message: messageID) }
+        openingFailed = nil
+        openingThread = id
+        lastOpenRequest = (threadID, messageID)
         Task {
             // Opened by the tap, the network may still be waking (or a moment behind the alert): fresh connections,
             // and keep trying a while.
-            var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
-            if id == nil || !threads.contains(where: { $0.id == id }) { await URLSession.mail.flush() }
+            await URLSession.mail.flush(within: 2)
+            TapLog.note("connections fresh, fetching")
             for attempt in 0..<8 where id == nil || !threads.contains(where: { $0.id == id }) {
                 if attempt > 0 { try? await Task.sleep(for: .seconds(1.5)) }
                 do {
@@ -1890,19 +1902,38 @@ final class MailStore {
                     TapLog.note("attempt \(attempt + 1) didn't reach it: \(error.localizedDescription)")
                 }
             }
-            guard let id, let thread = threads.first(where: { $0.id == id }) else {
+            openingThread = nil
+            guard let id, threads.contains(where: { $0.id == id }) else {
                 TapLog.note("gave up: conversation \(id ?? "unknown") not found (signed in: \(isSignedIn), \(threads.count) conversations)")
+                openingFailed = id
                 return
             }
-            TapLog.note("opening \(id)")
-            focusMessage = messageID   // that email, open and in view
-            open(thread)
-            requestedThread = id   // iPhone: show it full screen
-            #if os(macOS)
-            NSApp.activate()
-            NSApp.windows.first { $0.isVisible || $0.isMiniaturized }?.makeKeyAndOrderFront(nil)
-            #endif
+            if requestedThread == nil, selectedID != id { requestedThread = id }   // it wasn't known until now
+            finishOpening(id, message: messageID)
         }
+    }
+
+    /// The conversation's here: open it, with the email the notification was about open and in view.
+    private func finishOpening(_ id: MailThread.ID, message messageID: String?) {
+        guard let thread = threads.first(where: { $0.id == id }) else { return }
+        TapLog.note("opening \(id)")
+        focusMessage = messageID   // that email, open and in view
+        open(thread)
+        #if os(macOS)
+        NSApp.activate()
+        NSApp.windows.first { $0.isVisible || $0.isMiniaturized }?.makeKeyAndOrderFront(nil)
+        #endif
+    }
+
+    /// A conversation being fetched because a notification about it was tapped (its screen says "Loading…"), or one
+    /// that couldn't be (it offers Try Again).
+    private(set) var openingThread: MailThread.ID?
+    private(set) var openingFailed: MailThread.ID?
+    @ObservationIgnored private var lastOpenRequest: (thread: String?, message: String?)?
+
+    func retryOpening() {
+        guard let request = lastOpenRequest else { return }
+        openFromNotification(thread: request.thread, message: request.message)
     }
     // MARK: Handoff
 

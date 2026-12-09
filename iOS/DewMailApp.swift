@@ -85,12 +85,43 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 /// iPhone Duo folded (the same) or open (the list and the conversation side by side). On the Duo the buttons live in
 /// its side column, under the clock: the mailboxes above Compose, Refresh and Settings; in a conversation, Back above
 /// Reply, Archive, Star, Unread and Delete.
+/// "Loading…" for a tapped notification's email that isn't here yet (or Try Again if it couldn't be fetched).
+private struct OpeningPlaceholder: View {
+    @Environment(MailStore.self) private var store
+    let id: MailThread.ID
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if store.openingFailed == id {
+                Image(systemName: "wifi.exclamationmark").font(.system(size: 34)).foregroundStyle(.secondary)
+                Text("Couldn't load this email").font(.dm(size: 17, weight: .semibold))
+                Text("Check your connection and try again.").font(.dm(size: 14)).foregroundStyle(.secondary)
+                Button("Try Again") { store.retryOpening() }.buttonStyle(.borderedProminent)
+            } else {
+                ProgressView()
+                Text("Loading…").font(.dm(size: 14)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.background.ignoresSafeArea())
+    }
+}
+
 struct PhoneMail: View {
     @Environment(MailStore.self) private var store
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var path: [MailThread.ID] = []
+    @Environment(\.scenePhase) private var scenePhase
     /// A setup link from the Mac's QR code, waiting for you to say yes.
     @State private var setup: SetupLink?
+
+    /// A conversation asked for (a tapped notification): full screen on the iPhone and the folded Duo.
+    private func showRequested(_ when: String) {
+        guard let id = store.requestedThread else { return }
+        TapLog.note("showing \(id)\(when) (size class \(sizeClass == .regular ? "regular" : sizeClass == .compact ? "compact" : "unknown"), path was \(path.count))")
+        if sizeClass != .regular { path = [id] }
+        store.requestedThread = nil
+    }
 
     var body: some View {
         @Bindable var store = store
@@ -145,12 +176,9 @@ struct PhoneMail: View {
             store.requestedThread = nil
         }
         // A notification was tapped: show its conversation (full screen on the iPhone and folded Duo).
-        .onChange(of: store.requestedThread) {
-            guard let id = store.requestedThread else { return }
-            TapLog.note("showing \(id) (size class \(sizeClass == .regular ? "regular" : sizeClass == .compact ? "compact" : "unknown"), path was \(path.count))")
-            if sizeClass != .regular { path = [id] }
-            store.requestedThread = nil
-        }
+        .onChange(of: store.requestedThread) { showRequested("") }
+        // In case the request came while the screen wasn't listening (Dew Mail still coming to the front).
+        .onChange(of: scenePhase) { if scenePhase == .active { showRequested(" on becoming active") } }
         .onOpenURL { url in setup = SetupLink(url: url) }
         .alert("Use your Mac's settings?", isPresented: Binding(get: { setup != nil }, set: { if !$0 { setup = nil } })) {
             Button("Use Them") { setup?.apply(to: store); setup = nil }
@@ -242,6 +270,8 @@ private struct NarrowMail: View {
                 if let thread = store.threads.first(where: { $0.id == id }) {
                     ThreadView(thread: thread)
                         .toolbar(isDuo ? .hidden : .automatic, for: .navigationBar)
+                } else {
+                    OpeningPlaceholder(id: id)   // a tapped notification's email, still on its way
                 }
             }
         }
