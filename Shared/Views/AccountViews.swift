@@ -36,6 +36,37 @@ struct AccountSwitcher: View {
             .fixedSize()
             .help("Show every account's mail together, or one account's")
         }
+        FocusFilterButton()
+    }
+}
+
+/// With a Focus filter on, a small "Focus" pill: tap it to see every account for now, again to filter once more
+/// (like Calendar's).
+struct FocusFilterButton: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if store.focusFilter != nil, store.hasSeveralAccounts {
+            let paused = store.focusPaused
+            Button {
+                withAnimation(.snappy) { store.focusPaused.toggle() }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: paused ? "moon" : "moon.fill").font(.dm(size: 10, weight: .semibold))
+                    #if os(macOS)
+                    Text(paused ? "Focus Off" : "Focus").lineLimit(1)   // the iPhone's row has only room for the moon
+                    #endif
+                }
+                .font(.dm(size: 12, weight: .medium))
+                .foregroundStyle(paused ? Color.secondary : Color.white)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(paused ? AnyShapeStyle(.quaternary.opacity(0.6)) : AnyShapeStyle(Color.indigo), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize()
+            .help(paused ? "Showing every account: filter by your Focus again" : "Filtered by your Focus: show every account for now")
+            .accessibilityLabel(paused ? "Focus filter off. Turn it back on" : "Focus filter on. Show every account")
+        }
     }
 }
 

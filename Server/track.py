@@ -40,6 +40,18 @@ alerts the iPhone itself) and "tracking", worked out here from the opens and cli
    "recipients": per person [{"trackID", "name", "email", "status", "opens", "openedAt"}] or null}
 A record's "updated" changes when it's sent again or something happens to it, which is what "since" looks at.
 
+Your other accounts: POST /v1/watch {"accounts": [...], "keep": [keys]} watches each account given (replacing what it
+had for that key) and stops watching any not given or kept. One account:
+  {"key": "ab12cd", "kind": "imap", "host": "imap.mail.me.com", "port": 993, "user": "...", "password": app password,
+   "me": [your addresses]}   (iCloud and other mailboxes: the inbox is watched with IMAP IDLE, so alerts come at once)
+  {"key": "ab12cd", "kind": "gmail", "refresh": a header-only grant, "client": "...", "me": [...]}   (more Google
+   accounts, asked like the main one)
+Passwords and grants are kept encrypted with a key made from DEWMAIL_KEY. GET /v1/watch lists the keys watched and
+how each is doing (never the passwords). Each alert names its account the way the app does ("~ab12cd~…" IDs) and
+carries the account in "filter-criteria", so a Focus that leaves an account out keeps its alerts quiet; the main
+Gmail account's are "main". For IMAP, only the headers are read to say who it's from and what about, and the start of
+the text for the preview line; nothing is kept beyond which emails it has already told you about.
+
 Blocked and muted senders, shared by every device: {"address": "bob@example.com", "rule": "block" | "mute" | null}
 (null: neither any more), or {"senders": [...]} for several. GET answers {"senders": {"bob@example.com": "block", ...}}.
 Each app does what the rule means with whichever email provider the account is on (blocked: straight to the Bin;
@@ -75,6 +87,8 @@ DB.execute("CREATE INDEX IF NOT EXISTS tracked_updated ON tracked (updated)")
 DB.execute("CREATE TABLE IF NOT EXISTS tracked_ids (track TEXT PRIMARY KEY, message TEXT)")   # every copy's ID → email
 DB.execute("CREATE INDEX IF NOT EXISTS events_id ON events (id)")
 DB.execute("CREATE TABLE IF NOT EXISTS senders (address TEXT PRIMARY KEY, rule TEXT NOT NULL, updated REAL)")
+DB.execute("CREATE TABLE IF NOT EXISTS watches (key TEXT PRIMARY KEY, kind TEXT NOT NULL, secret BLOB NOT NULL, "
+           "state TEXT, problem TEXT, added REAL)")   # your other accounts (secret: encrypted settings and password)
 LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
@@ -138,23 +152,42 @@ GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
 _google = {"token": "", "until": 0.0}
 
 
-def gmail_get(client, path: str, params=None):
-    with LOCK:
-        row = DB.execute("SELECT client, refresh FROM gmail").fetchone()
-    if not row:
+class MainGmail:
+    """The Google account you sign in with: its grant and place are in the gmail table. Its IDs have no prefix."""
+    prefix, focus = "", "main"
+
+    def __init__(self):
+        self.cache = _google
+
+    def grant(self):
+        with LOCK:
+            row = DB.execute("SELECT client, refresh, me, history FROM gmail").fetchone()
+        return None if not row else {"client": row[0], "refresh": row[1], "me": json.loads(row[2] or "[]"), "history": row[3]}
+
+    def save_history(self, history):
+        with LOCK:
+            DB.execute("UPDATE gmail SET history = ?", (history,))
+
+    def withdrawn(self):
+        with LOCK:
+            DB.execute("DELETE FROM gmail")
+
+
+def gmail_get(client, source, path: str, params=None):
+    grant = source.grant()
+    if not grant:
         return None
-    if time.time() > _google["until"]:
+    if time.time() > source.cache["until"]:
         reply = client.post("https://oauth2.googleapis.com/token", data={
-            "client_id": row[0], "refresh_token": row[1], "grant_type": "refresh_token"})
+            "client_id": grant["client"], "refresh_token": grant["refresh"], "grant_type": "refresh_token"})
         if reply.status_code != 200:
-            print("gmail sign-in:", reply.status_code, reply.text[:200])
+            print("gmail sign-in:", source.focus, reply.status_code, reply.text[:200])
             if "invalid_grant" in reply.text:   # withdrawn: stop until the app turns it on again
-                with LOCK:
-                    DB.execute("DELETE FROM gmail")
+                source.withdrawn()
             return None
-        _google["token"] = reply.json()["access_token"]
-        _google["until"] = time.time() + reply.json().get("expires_in", 3600) - 120
-    return client.get(GMAIL + path, params=params, headers={"authorization": "Bearer " + _google["token"]})
+        source.cache["token"] = reply.json()["access_token"]
+        source.cache["until"] = time.time() + reply.json().get("expires_in", 3600) - 120
+    return client.get(GMAIL + path, params=params, headers={"authorization": "Bearer " + source.cache["token"]})
 
 
 def header(message: dict, name: str) -> str:
@@ -186,30 +219,27 @@ def preview(snippet: str) -> str:
     return snippet
 
 
-def check_mail(client):
-    with LOCK:
-        row = DB.execute("SELECT me, history FROM gmail").fetchone()
-    if not row:
+def check_mail(client, source):
+    grant = source.grant()
+    if not grant:
         return
-    me = set(json.loads(row[0] or "[]"))
-    if not row[1]:                       # first time: start from now, without telling you about old mail
-        profile = gmail_get(client, "/profile")
+    me = set(grant["me"])
+    if not grant["history"]:             # first time: start from now, without telling you about old mail
+        profile = gmail_get(client, source, "/profile")
         if profile is not None and profile.status_code == 200:
-            with LOCK:
-                DB.execute("UPDATE gmail SET history = ?", (profile.json()["historyId"],))
+            source.save_history(profile.json()["historyId"])
         return
     # New mail, and mail dealt with anywhere (read, archived, deleted, spam), so the iPhone can clear its alerts.
-    reply = gmail_get(client, "/history", [("startHistoryId", row[1]), ("historyTypes", "messageAdded"),
-                                           ("historyTypes", "labelRemoved"), ("historyTypes", "labelAdded"),
-                                           ("historyTypes", "messageDeleted")])
+    reply = gmail_get(client, source, "/history", [("startHistoryId", grant["history"]), ("historyTypes", "messageAdded"),
+                                                   ("historyTypes", "labelRemoved"), ("historyTypes", "labelAdded"),
+                                                   ("historyTypes", "messageDeleted")])
     if reply is None:
         return
     if reply.status_code == 404:         # too far back for Gmail: start again from now
-        with LOCK:
-            DB.execute("UPDATE gmail SET history = NULL")
+        source.save_history(None)
         return
     if reply.status_code != 200:
-        print("gmail history:", reply.status_code, reply.text[:200])
+        print("gmail history:", source.focus, reply.status_code, reply.text[:200])
         return
     data = reply.json()
     history = data.get("history", [])
@@ -219,36 +249,44 @@ def check_mail(client):
         if "INBOX" not in labels or "UNREAD" not in labels or labels & {"SENT", "DRAFT", "SPAM", "TRASH"}:
             continue
         with LOCK:
-            fresh = DB.execute("INSERT OR IGNORE INTO pushed (id, kind) VALUES (?, 'mail')", (new["id"],)).rowcount == 1
+            fresh = DB.execute("INSERT OR IGNORE INTO pushed (id, kind) VALUES (?, 'mail')",
+                               (source.prefix + new["id"],)).rowcount == 1
         if not fresh:
             continue
-        full = gmail_get(client, f"/messages/{new['id']}", [("format", "metadata"), ("metadataHeaders", "From"),
-                                                             ("metadataHeaders", "Subject")])
+        full = gmail_get(client, source, f"/messages/{new['id']}", [("format", "metadata"), ("metadataHeaders", "From"),
+                                                                     ("metadataHeaders", "Subject")])
         if full is None or full.status_code != 200:
             continue
         message = full.json()
         name, address = parseaddr(header(message, "From"))
         if address.lower() in me:
             continue
-        with LOCK:
-            quiet = DB.execute("SELECT 1 FROM senders WHERE address = ?", (address.lower(),)).fetchone()
-        if quiet:                            # blocked or muted: no alert
+        if quiet_sender(address):            # blocked or muted: no alert
             continue
-        alert = {"title": name or address or "New email", "body": header(message, "Subject") or "(No subject)"}
-        snippet = preview(message.get("snippet") or "")
-        if snippet:
-            alert["subtitle"], alert["body"] = alert["body"], snippet
         thread = message.get("threadId", new.get("threadId", ""))
-        # "category": the app's Archive, Mark as Read and Reply buttons.
-        send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail"}, "thread": thread,
-                   "message": new["id"]}, "mail." + new["id"])
-    tidy_alerts(history)
+        mail_alert(source.focus, source.prefix + thread, source.prefix + new["id"], name or address,
+                   header(message, "Subject"), preview(message.get("snippet") or ""))
+    tidy_alerts(history, source.prefix)
     if data.get("historyId"):
-        with LOCK:
-            DB.execute("UPDATE gmail SET history = ?", (data["historyId"],))
+        source.save_history(data["historyId"])
 
 
-def tidy_alerts(history: list):
+def quiet_sender(address: str) -> bool:
+    with LOCK:
+        return DB.execute("SELECT 1 FROM senders WHERE address = ?", (address.lower(),)).fetchone() is not None
+
+
+def mail_alert(focus: str, thread: str, message: str, sender: str, subject: str, snippet: str):
+    """A new email's alert. "filter-criteria": its account, for Focus filters; "category": the app's Archive, Mark as
+    Read and Reply buttons."""
+    alert = {"title": sender or "New email", "body": subject or "(No subject)"}
+    if snippet:
+        alert["subtitle"], alert["body"] = alert["body"], snippet
+    send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail",
+                       "filter-criteria": focus}, "thread": thread, "message": message}, "mail." + message[-50:])
+
+
+def tidy_alerts(history: list, prefix: str = ""):
     """Conversations you were alerted about and have since dealt with (read, archived, deleted, marked as spam, here
     or on any device): a silent push tells the iPhone, which takes their alerts off the lock screen."""
     dealt = [m["message"] for h in history for m in h.get("labelsRemoved", [])
@@ -259,22 +297,307 @@ def tidy_alerts(history: list):
     threads = set()
     for message in dealt:
         with LOCK:
-            alerted = DB.execute("SELECT 1 FROM pushed WHERE id = ? AND kind = 'mail'", (message.get("id", ""),)).fetchone()
+            alerted = DB.execute("SELECT 1 FROM pushed WHERE id = ? AND kind = 'mail'",
+                                 (prefix + message.get("id", ""),)).fetchone()
         if alerted and message.get("threadId"):
-            threads.add(message["threadId"])
+            threads.add(prefix + message["threadId"])
+    tidy(threads)
+
+
+def tidy(threads):
     if threads:
         send_push({"aps": {"content-available": 1}, "tidy": sorted(threads)}, "tidy", background=True)
 
 
 def watch_mail():
     import httpx
+    main = MainGmail()
     with httpx.Client(timeout=20) as client:
         while True:
-            try:
-                check_mail(client)
-            except Exception as error:   # keep going: a bad moment with Gmail shouldn't stop the alerts
-                print("gmail check failed:", error)
+            for source in [main] + google_watches():
+                try:
+                    check_mail(client, source)
+                except Exception as error:   # keep going: a bad moment with Gmail shouldn't stop the alerts
+                    print("gmail check failed:", source.focus, error)
             time.sleep(20)
+
+
+# Your other accounts. Their settings (with the password or grant) are sealed with AES-GCM under a key made from
+# DEWMAIL_KEY, so a copy of the database alone gives nothing away.
+def _box():
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    import hashlib
+    return AESGCM(hashlib.sha256(b"dewmail watch\0" + KEY.encode()).digest())
+
+
+def seal(settings: dict) -> bytes:
+    nonce = os.urandom(12)
+    return nonce + _box().encrypt(nonce, json.dumps(settings).encode(), None)
+
+
+def unseal(blob: bytes) -> dict:
+    return json.loads(_box().decrypt(blob[:12], blob[12:], None))
+
+
+def watch_rows(kind: str):
+    with LOCK:
+        rows = DB.execute("SELECT key, secret, added FROM watches WHERE kind = ?", (kind,)).fetchall()
+    found = []
+    for key, secret, added in rows:
+        try:
+            found.append((key, unseal(secret), added))
+        except Exception as error:
+            print("watch", key, "can't be read:", error)
+    return found
+
+
+def watch_state(key: str) -> dict:
+    with LOCK:
+        row = DB.execute("SELECT state FROM watches WHERE key = ?", (key,)).fetchone()
+    return json.loads(row[0]) if row and row[0] else {}
+
+
+def save_watch_state(key: str, state: dict, problem: str | None = None):
+    with LOCK:
+        DB.execute("UPDATE watches SET state = ?, problem = ? WHERE key = ?", (json.dumps(state), problem, key))
+
+
+_google_tokens: dict[str, dict] = {}
+
+
+class OtherGmail:
+    """Another Google account, through its own header-only grant. Its IDs start "~<key>~", as in the app."""
+
+    def __init__(self, key: str, settings: dict):
+        self.key, self.settings = key, settings
+        self.prefix, self.focus = f"~{key}~", key
+        self.cache = _google_tokens.setdefault(key + settings.get("refresh", "")[-12:], {"token": "", "until": 0.0})
+
+    def grant(self):
+        if not self.settings.get("refresh"):
+            return None
+        return {"client": self.settings.get("client", ""), "refresh": self.settings["refresh"],
+                "me": self.settings.get("me", []), "history": watch_state(self.key).get("history")}
+
+    def save_history(self, history):
+        state = watch_state(self.key)
+        state["history"] = history
+        save_watch_state(self.key, state)
+
+    def withdrawn(self):
+        save_watch_state(self.key, {}, "Google withdrew the grant: turn instant alerts on again in Dew Mail.")
+        self.settings["refresh"] = ""
+        with LOCK:
+            DB.execute("DELETE FROM watches WHERE key = ?", (self.key,))
+
+
+def google_watches():
+    return [OtherGmail(key, settings) for key, settings, _ in watch_rows("gmail")]
+
+
+def fnv(text: str) -> str:
+    """The app's short name for an email or conversation (FNV-1a, in base 36), so a tap opens the right one."""
+    value = 0xcbf29ce484222325
+    for byte in text.encode():
+        value = ((value ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+    out = ""
+    while True:
+        value, rest = divmod(value, 36)
+        out = digits[rest] + out
+        if not value:
+            return out
+
+
+MESSAGE_IDS = re.compile(r"<[^<>]*>")
+
+
+def mail_text(raw: bytes) -> str:
+    """The start of an email's words, for the preview line: its plain text, else its HTML without the tags."""
+    import email, email.policy
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        part = message.get_body(preferencelist=("plain", "html"))
+        if part is None:
+            return ""
+        # Decoded here rather than by get_content(), which gives up on text cut off part-way (as it is here).
+        raw_text = part.get_payload(decode=False)
+        raw_text = raw_text if isinstance(raw_text, str) else ""
+        encoding = str(part.get("Content-Transfer-Encoding", "")).strip().lower()
+        if encoding == "base64":
+            letters = re.sub(r"[^A-Za-z0-9+/]", "", raw_text)
+            data = base64.b64decode(letters[:len(letters) // 4 * 4])
+        else:
+            data = part.get_payload(decode=True) or b""
+        charset = part.get_content_charset() or "utf-8"
+        try:
+            words = data.decode("cp1252" if charset in ("iso-8859-1", "latin-1", "us-ascii") else charset, "replace")
+        except LookupError:
+            words = data.decode("utf-8", "replace")
+        if part.get_content_type() == "text/html":
+            words = re.sub(r"(?is)<(style|script|head)\b.*?(</\1>|$)", " ", words)
+            words = html.unescape(re.sub(r"<[^>]+>", " ", words))
+        # Quoted replies and signatures' dashes aren't news.
+        lines = [line for line in words.splitlines() if not line.lstrip().startswith(">")]
+        words = re.sub(r"[-_=*~]{4,}", " ", " ".join(lines))   # rules drawn with dashes aren't words
+        return re.sub(r"\s+", " ", words).strip()
+    except Exception:
+        return ""
+
+
+class IMAPWatch(threading.Thread):
+    """Watches one account's inbox: IMAP IDLE tells it the moment something changes; then it looks for new unread
+    email to alert you about, and for ones it alerted you about that you've since read or moved, to tidy away."""
+
+    def __init__(self, key: str, settings: dict, added: float):
+        super().__init__(daemon=True)
+        self.key, self.settings, self.added = key, settings, added
+        self.stopped = False
+        self.imap = None
+
+    def stop(self):
+        self.stopped = True
+        try:
+            if self.imap:
+                self.imap.shutdown()
+        except Exception:
+            pass
+
+    def run(self):
+        wait = 5
+        while not self.stopped:
+            try:
+                self.watch()
+                wait = 5
+            except Exception as error:
+                if self.stopped:
+                    break
+                problem = str(error)[:200] or type(error).__name__
+                print("imap", self.key, "-", problem)
+                save_watch_state(self.key, watch_state(self.key), problem)
+                # Wrong password: no point asking again soon.
+                time.sleep(1800 if "AUTHENTICATIONFAILED" in problem.upper() or "LOGIN" in problem.upper() else wait)
+                wait = min(wait * 2, 300)
+
+    def watch(self):
+        import imaplib, ssl
+        s = self.settings
+        port = int(s.get("port") or 993)
+        if port == 993:
+            self.imap = imaplib.IMAP4_SSL(s["host"], port, ssl_context=ssl.create_default_context(), timeout=60)
+        else:
+            self.imap = imaplib.IMAP4(s["host"], port, timeout=60)
+            self.imap.starttls(ssl.create_default_context())
+        try:
+            self.imap.login(s["user"], s["password"])
+            self.gmail = b"X-GM-EXT-1" in b" ".join(c.encode() if isinstance(c, str) else c for c in self.imap.capabilities)
+            self.imap.select("INBOX", readonly=True)
+            self.validity = int((self.imap.response("UIDVALIDITY")[1] or [b"0"])[-1] or 0)
+            save_watch_state(self.key, watch_state(self.key), None)
+            while not self.stopped:
+                self.check()
+                # IDLE until something happens (or 9 minutes, to keep the connection fresh), then look again.
+                with self.imap.idle(duration=9 * 60) as idler:
+                    for _ in idler.burst(interval=2):
+                        pass
+        finally:
+            try:
+                self.imap.logout()
+            except Exception:
+                pass
+
+    def fetch(self, uids: list[int], items: str) -> dict[int, dict]:
+        """{uid: {"meta": b"...", "data": b"..."}} for a FETCH ("data": its sections' text, one after the other)."""
+        typ, data = self.imap.uid("FETCH", ",".join(map(str, uids)), items)
+        found, current = {}, None
+        for item in data or []:
+            # With a section's text it's (meta, text); without, the line alone. A second section's meta doesn't
+            # repeat the UID: it belongs to the email before.
+            meta, text = item if isinstance(item, tuple) else (item, b"")
+            uid = re.search(rb"UID (\d+)", meta or b"")
+            if uid:
+                current = int(uid.group(1))
+                found[current] = {"meta": meta, "data": b""}
+            if current is not None and isinstance(item, tuple):
+                found[current]["data"] += text
+                if b"X-GM-THRID" in (meta or b"") and not uid:
+                    found[current]["meta"] += meta
+        return found
+
+    def check(self):
+        state = watch_state(self.key)
+        validity = self.validity
+        if state.get("validity") != validity or "last" not in state:
+            # First time (or the inbox was rebuilt): start from now, without telling you about old mail.
+            typ, data = self.imap.uid("SEARCH", "ALL")
+            uids = [int(u) for u in (data[0] or b"").split()] if typ == "OK" else []
+            state = {"validity": validity, "last": max(uids, default=0), "alerted": []}
+            save_watch_state(self.key, state)
+            return
+        last = state["last"]
+        typ, data = self.imap.uid("SEARCH", f"UID {last + 1}:*")
+        new = sorted(u for u in (int(x) for x in (data[0] or b"").split()) if u > last) if typ == "OK" else []
+        alerted = state.get("alerted", [])
+        if new:
+            state["last"] = new[-1]
+            me = {a.lower() for a in self.settings.get("me", [])}
+            sizes = self.fetch(new[-20:], "(UID FLAGS)")
+            for uid in new[-20:]:
+                meta = sizes.get(uid, {}).get("meta", b"")
+                if not meta or b"\\Seen" in meta:
+                    continue
+                # The headers and the start of the text (enough for the preview line, without the pictures).
+                got = self.fetch([uid], f"(UID{' X-GM-THRID' if self.gmail else ''} BODY.PEEK[HEADER] BODY.PEEK[TEXT]<0.30000>)").get(uid)
+                if not got:
+                    continue
+                import email, email.policy
+                headers = email.message_from_bytes(got["data"], policy=email.policy.default)
+                name, address = parseaddr(str(headers.get("From", "")))
+                if address.lower() in me or quiet_sender(address):
+                    continue
+                own = str(headers.get("Message-ID", "")).strip() or f"<INBOX/{validity}/{uid}@{self.key}>"
+                chain = MESSAGE_IDS.findall(str(headers.get("References", ""))) + MESSAGE_IDS.findall(str(headers.get("In-Reply-To", "")))
+                gmail_thread = re.search(rb"X-GM-THRID (\d+)", got["meta"])
+                # The same names the app gives them (its first guess, when it hasn't seen the conversation).
+                thread = f"~{self.key}~t~" + (gmail_thread.group(1).decode() if gmail_thread else fnv(chain[0] if chain else own))
+                message = f"~{self.key}~m~" + fnv(own)
+                with LOCK:
+                    fresh = DB.execute("INSERT OR IGNORE INTO pushed (id, kind) VALUES (?, 'mail')", (message,)).rowcount == 1
+                if not fresh:
+                    continue
+                snippet = preview(html.escape(mail_text(got["data"])))
+                mail_alert(self.key, thread, message, name or address, str(headers.get("Subject", "")), snippet)
+                alerted.append([uid, thread, time.time()])
+        # Alerted emails you've since read, or moved out of the inbox (anywhere): their alerts can go.
+        alerted = [a for a in alerted if time.time() - a[2] < 3 * 86400][-200:]
+        if alerted:
+            typ, data = self.imap.uid("SEARCH", "UID " + ",".join(str(a[0]) for a in alerted) + " UNSEEN")
+            waiting = {int(x) for x in (data[0] or b"").split()} if typ == "OK" else {a[0] for a in alerted}
+            dealt = [a for a in alerted if a[0] not in waiting]
+            tidy({a[1] for a in dealt})
+            alerted = [a for a in alerted if a[0] in waiting]
+        state["alerted"] = alerted
+        save_watch_state(self.key, state)
+
+
+def watch_imap():
+    """Keeps one IMAPWatch running for each IMAP account (a fresh one when its settings change)."""
+    running: dict[str, tuple[IMAPWatch, float]] = {}
+    while True:
+        try:
+            wanted = {key: (settings, added) for key, settings, added in watch_rows("imap")}
+            for key, (watcher, added) in list(running.items()):
+                if key not in wanted or wanted[key][1] != added:
+                    watcher.stop()
+                    del running[key]
+            for key, (settings, added) in wanted.items():
+                if key not in running:
+                    watcher = IMAPWatch(key, settings, added)
+                    watcher.start()
+                    running[key] = (watcher, added)
+        except Exception as error:
+            print("imap watches:", error)
+        time.sleep(15)
 
 
 def text(value, limit: int) -> str | None:
@@ -453,6 +776,13 @@ class Handler(BaseHTTPRequestHandler):
                 rows = DB.execute("SELECT id, kind, at, detail, device FROM events WHERE at > ? ORDER BY at LIMIT 1000", (since,)).fetchall()
             events = [{"id": r[0], "kind": r[1], "at": r[2], "detail": r[3], "device": r[4]} for r in rows]
             return self.send(200, json.dumps({"events": events, "now": time.time()}).encode())
+        if url.path == "/v1/watch":
+            if not self.authorised():
+                return self.send(401, b'{"error":"key"}')
+            with LOCK:
+                rows = DB.execute("SELECT key, kind, problem, added FROM watches").fetchall()
+            watching = [{"key": k, "kind": kind, "problem": p, "since": a} for k, kind, p, a in rows]
+            return self.send(200, json.dumps({"accounts": watching}).encode())
         if url.path == "/v1/senders":
             if not self.authorised():
                 return self.send(401, b'{"error":"key"}')
@@ -478,7 +808,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked", "/v1/senders"):
+        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked", "/v1/senders", "/v1/watch"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
@@ -495,6 +825,33 @@ class Handler(BaseHTTPRequestHandler):
                     DB.execute("INSERT INTO gmail (one, client, refresh, me, history) VALUES (1, ?, ?, ?, NULL)",
                                (str(body["client"]), str(body["refresh"]), json.dumps(me)))
             return self.send(200, b'{"ok":true}')
+        if self.path == "/v1/watch":
+            accounts, keep = body.get("accounts", []), body.get("keep", [])
+            if not isinstance(accounts, list) or not isinstance(keep, list) or len(accounts) > 50:
+                return self.send(400, b'{"error":"bad request"}')
+            watches = []
+            for item in accounts:
+                if not isinstance(item, dict) or not re.match(r"^[A-Za-z0-9]{1,32}$", str(item.get("key", ""))):
+                    return self.send(400, b'{"error":"bad request"}')
+                me = [str(a).lower() for a in item.get("me", []) if isinstance(a, str)][:50]
+                if item.get("kind") == "imap" and all(isinstance(item.get(f), str) and item.get(f) for f in ("host", "user", "password")):
+                    settings = {"host": item["host"], "port": int(item.get("port") or 993), "user": item["user"],
+                                "password": item["password"], "me": me}
+                elif item.get("kind") == "gmail" and isinstance(item.get("refresh"), str) and item["refresh"]:
+                    settings = {"refresh": item["refresh"], "client": str(item.get("client", "")), "me": me}
+                else:
+                    return self.send(400, b'{"error":"bad request"}')
+                watches.append((str(item["key"]), item["kind"], seal(settings)))
+            wanted = {k for k, _, _ in watches} | {str(k) for k in keep}
+            with LOCK:
+                now = time.time()
+                for key, kind, secret in watches:
+                    DB.execute("INSERT OR REPLACE INTO watches (key, kind, secret, state, problem, added) VALUES (?, ?, ?, NULL, NULL, ?)",
+                               (key, kind, secret, now))
+                for (key,) in DB.execute("SELECT key FROM watches").fetchall():
+                    if key not in wanted:
+                        DB.execute("DELETE FROM watches WHERE key = ?", (key,))
+            return self.send(200, json.dumps({"ok": True, "watching": sorted(wanted)}).encode())
         if self.path == "/v1/senders":
             items = body.get("senders") if isinstance(body, dict) and "senders" in body else [body]
             if not isinstance(items, list) or len(items) > 1000:
@@ -555,4 +912,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     threading.Thread(target=watch_mail, daemon=True).start()
+    threading.Thread(target=watch_imap, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

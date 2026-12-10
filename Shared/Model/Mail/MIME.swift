@@ -294,19 +294,21 @@ enum MIME {
         if let paren = text.firstIndex(of: "(") { text = String(text[..<paren]).trimmingCharacters(in: .whitespaces) }
         if let comma = text.firstIndex(of: ",") { text = String(text[text.index(after: comma)...]).trimmingCharacters(in: .whitespaces) }
         text = text.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-        for format in ["d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm Z", "d MMM yy HH:mm:ss Z", "d MMM yyyy HH:mm:ss z", "d MMM yyyy HH:mm z"] {
-            dateFormatter.dateFormat = format
-            if let date = dateFormatter.date(from: text) { return date }
+        for formatter in dateFormatters {
+            if let date = formatter.date(from: text) { return date }
         }
         return nil
     }
 
-    nonisolated(unsafe) private static let dateFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(identifier: "UTC")
-        return formatter
-    }()
+    /// One formatter per format, never changed once made, so dates can be read from any thread at once.
+    private static let dateFormatters: [DateFormatter] =
+        ["d MMM yyyy HH:mm:ss Z", "d MMM yyyy HH:mm Z", "d MMM yy HH:mm:ss Z", "d MMM yyyy HH:mm:ss z", "d MMM yyyy HH:mm z"].map { format in
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.timeZone = TimeZone(identifier: "UTC")
+            formatter.dateFormat = format
+            return formatter
+        }
 
     /// Message-ID-style lists ("<a@b> <c@d>") → the IDs, with their angle brackets.
     static func messageIDs(_ header: String?) -> [String] {

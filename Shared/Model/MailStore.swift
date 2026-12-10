@@ -481,18 +481,38 @@ final class MailStore {
 
     /// The accounts the Focus that's on shows (their focus keys: "main" for the Google sign-in one); nil when no
     /// Focus has a Dew Mail filter. Set by `AccountsFocusFilter`.
-    var focusAccounts: Set<String>? = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init) {
+    private(set) var focusFilter: Set<String>? = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init) {
         didSet {
-            if let accountFilter, let focusAccounts, !focusAccounts.contains(accountFilter.isEmpty ? "main" : accountFilter) {
-                self.accountFilter = nil
-            }
+            guard focusFilter != oldValue else { return }
+            focusPaused = false   // a new Focus filters again
+            leaveHiddenAccount()
             updateBadge()
         }
     }
 
-    /// In an account the current Focus shows (every account when there's no Focus filter).
+    /// Every account shown for now, though a Focus filter is on (as Calendar does); the filter's back when you say
+    /// so or the Focus changes. Alerts stay filtered meanwhile.
+    var focusPaused = false {
+        didSet { leaveHiddenAccount() }
+    }
+
+    /// The accounts shown: the Focus filter's, unless it's paused (nil: every account).
+    var focusAccounts: Set<String>? { focusPaused ? nil : focusFilter }
+
+    private func leaveHiddenAccount() {
+        if let accountFilter, let focusAccounts, !focusAccounts.contains(accountFilter.isEmpty ? "main" : accountFilter) {
+            self.accountFilter = nil
+        }
+    }
+
+    /// In an account shown with the current Focus (every account when there's no Focus filter, or it's paused).
     func inFocus(_ thread: MailThread) -> Bool {
         focusAccounts.map { $0.contains(MailAccount.focusKey(of: thread.id)) } ?? true
+    }
+
+    /// In an account the Focus filter lets alert you, paused or not.
+    func alertsInFocus(_ thread: MailThread) -> Bool {
+        focusFilter.map { $0.contains(MailAccount.focusKey(of: thread.id)) } ?? true
     }
 
     /// Asks which Focus filter is on (it may have changed while Dew Mail wasn't running).
@@ -505,7 +525,7 @@ final class MailStore {
 
     /// A Focus filter came on or went off (it saves its accounts first).
     func focusChanged() {
-        focusAccounts = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init)
+        focusFilter = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init)
     }
 
     // MARK: Account settings
@@ -600,6 +620,11 @@ final class MailStore {
             return
         }
         save(MailAccount.new(.google, email: email, name: ""), secret: token)
+        // With instant alerts on, Google asks again: header-only access for the server (once the first sign-in's gone).
+        if instantMail {
+            try? await Task.sleep(for: .seconds(0.8))
+            await watchAccounts(asking: true)
+        }
     }
 
     enum AccountError: LocalizedError {
@@ -649,6 +674,7 @@ final class MailStore {
         guard isSignedIn else { return }
         if refreshLoop == nil { startRefreshing() }
         if !added.isEmpty || force { Task { await refresh(); await loadDrafts(); await refreshAliases() } }
+        Task { await watchAccounts(asking: false) }   // new mailboxes watched, removed ones let go
     }
 
     /// Every account's addresses again (a new Google account brings its "Send mail as" names and signatures).
@@ -793,6 +819,7 @@ final class MailStore {
     /// rather than waiting for the loop.
     func cameForward() {
         Task { await checkFocus() }
+        Task { await watchAccounts(asking: false) }
         Task {
             await URLSession.mail.flush(within: 2)
             await refresh()
@@ -1991,21 +2018,74 @@ final class MailStore {
         didSet { UserDefaults.standard.set(instantMail, forKey: "instantMail") }
     }
 
-    /// Turns the server's new-mail alerts on (Google asks you to allow header-only access) or off.
+    /// The accounts the server watches for this iPhone: "main" for the Google sign-in one, and the others' keys.
+    /// (Before there were other accounts, alerts being on meant the Google one was watched.)
+    private(set) var watchedAccounts = Set(UserDefaults.standard.stringArray(forKey: "watchedAccounts")
+                                           ?? (UserDefaults.standard.bool(forKey: "instantMail") ? ["main"] : [])) {
+        didSet { UserDefaults.standard.set(Array(watchedAccounts), forKey: "watchedAccounts") }
+    }
+
+    /// Turns the server's new-mail alerts on (Google asks you to allow header-only access, once for each Google
+    /// account) or off, for every account.
     func setInstantMail(_ on: Bool) async {
         do {
             guard !tracker.key.isEmpty else { throw Tracker.TrackError.noKey }
             if on {
-                let grant = try await auth.headerOnlyGrant()
-                try await tracker.setMailAlerts(grant: grant, me: Array(myAddresses))
+                if auth.isSignedIn {
+                    let grant = try await auth.headerOnlyGrant()
+                    try await tracker.setMailAlerts(grant: grant, me: Array(myAddresses))
+                    watchedAccounts.insert("main")
+                }
+                instantMail = true
+                await watchAccounts(asking: true)
             } else {
                 try await tracker.setMailAlerts(grant: nil, me: [])
+                try await tracker.setWatches([], keep: [])
+                watchedAccounts = []
+                instantMail = false
             }
-            instantMail = on
         } catch GoogleAuth.AuthError.cancelled {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// Gives the server the accounts it isn't watching yet and lets go of removed ones. iCloud and other mailboxes go
+    /// with their app password; another Google account needs you to allow header-only access, so it's only asked
+    /// (`asking`) when you've just turned alerts on or added it here.
+    func watchAccounts(asking: Bool) async {
+        #if os(iOS)
+        guard instantMail, !tracker.key.isEmpty else { return }
+        var entries: [[String: Any]] = []
+        var adding: Set<String> = []
+        for account in otherAccounts where !watchedAccounts.contains(account.id) {
+            let me = [account.email.lowercased()]
+            if account.kind == .google {
+                guard asking else { continue }
+                do {
+                    let grant = try await GoogleAuth(account: account.id, email: account.email).headerOnlyGrant()
+                    entries.append(["key": account.id, "kind": "gmail", "refresh": grant, "client": GoogleAuth.clientID, "me": me])
+                } catch {
+                    continue   // not allowed: this device's own checks carry on alerting for it
+                }
+            } else if let login = account.imapLogin {
+                entries.append(["key": account.id, "kind": "imap", "host": login.host, "port": login.port, "user": login.user,
+                                "password": login.password, "me": me])
+            } else {
+                continue
+            }
+            adding.insert(account.id)
+        }
+        let others = watchedAccounts.subtracting(["main"])
+        let keep = others.filter { key in otherAccounts.contains { $0.id == key } }
+        guard !entries.isEmpty || keep != others else { return }
+        do {
+            try await tracker.setWatches(entries, keep: Array(keep))
+            watchedAccounts = watchedAccounts.intersection(keep.union(["main"])).union(adding)
+        } catch {
+            if asking { self.error = error.localizedDescription }
+        }
+        #endif
     }
 
     /// Notifies about unread inbox emails newer than the last ones this device told you about (the first time, it
@@ -2017,10 +2097,14 @@ final class MailStore {
         let newest = inbox.map { $0.latest.date.timeIntervalSince1970 }.max() ?? Date().timeIntervalSince1970
         defer { defaults.set(max(seen, newest), forKey: "mailSeenUpTo") }
         guard seen > 0, notifyNewMail else { return }
+        // Accounts the server watches have told you already.
         #if os(iOS)
-        if instantMail, UserDefaults.standard.bool(forKey: "pushRegistered") { return }   // the server already told you
+        let toldAlready = instantMail && UserDefaults.standard.bool(forKey: "pushRegistered") ? watchedAccounts : []
+        #else
+        let toldAlready: Set<String> = []
         #endif
-        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen && !isQuiet($0) && inFocus($0) }
+        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen && !isQuiet($0) && alertsInFocus($0)
+            && !toldAlready.contains(MailAccount.focusKey(of: $0.id)) }
             .sorted { $0.date > $1.date }
         guard !fresh.isEmpty else { return }
         if fresh.count > 5 {
@@ -2136,7 +2220,8 @@ final class MailStore {
     func openFromNotification(thread threadID: String?, message messageID: String?) {
         mailbox = .inbox
         searchText = ""
-        var id = threadID ?? threads.first { $0.messages.contains { $0.id == messageID } }?.id
+        // The email itself first: it's always in the right conversation (the server can only guess for some accounts).
+        var id = threads.first { $0.messages.contains { $0.id == messageID } }?.id ?? threadID
         let loaded = id.map { id in threads.contains { $0.id == id } } ?? false
         TapLog.note("looking for \(id ?? "message " + (messageID ?? "?")) (\(loaded ? "here already" : "to fetch"))")
         // Straight to its screen ("Loading…" until it's here), rather than waiting on the network first.
@@ -2159,6 +2244,16 @@ final class MailStore {
                     if id == nil, let messageID { id = try await gmail.threadID(ofMessage: messageID) }
                     if let id, !threads.contains(where: { $0.id == id }) { try await fetch([id]) }
                 } catch {
+                    // The server names an iCloud (or other mailbox) conversation by how the email starts it; if the
+                    // app has it in another conversation, the email itself says which (once its inbox is looked at).
+                    if let messageID, !MailAccount.key(of: messageID).isEmpty,
+                       let found = try? await gmail.threadID(ofMessage: messageID), found != id {
+                        TapLog.note("its email is in \(found)")
+                        id = found
+                        selectedID = found
+                        requestedThread = found
+                        continue
+                    }
                     TapLog.note("attempt \(attempt + 1) didn't reach it: \(error.localizedDescription)")
                 }
             }

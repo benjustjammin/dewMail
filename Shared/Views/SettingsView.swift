@@ -288,7 +288,7 @@ private struct NotificationSettings: View {
                 #endif
             } footer: {
                 #if os(iOS)
-                Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them. Straight away: your tracking server checks for new mail every 20 seconds and alerts this iPhone, even when it's locked. Google asks you to let it see emails' headers only (who from, the subject), never what they say.")
+                Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them. Straight away: your tracking server watches each account and alerts this iPhone as mail arrives, even when it's locked. For Google accounts, Google asks you to let it see emails' headers only (who from, the subject); for iCloud and other mailboxes it signs in with the app password, kept encrypted, and reads only the start of each new email for the alert.")
                     .font(.footnote).foregroundStyle(.secondary)
                 #else
                 Text("Opens and clicks on tracked emails notify you if Notify me was on when you sent them.")

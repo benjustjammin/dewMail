@@ -351,6 +351,13 @@ final class Tracker {
         guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/gmail", body: body)) else { throw TrackError.server }
     }
 
+    /// Gives the server your other accounts to watch for new mail (each one given replaces what it had), and stops it
+    /// watching any not given or in `keep`.
+    func setWatches(_ accounts: [[String: Any]], keep: [String]) async throws {
+        let body: [String: Any] = ["accounts": accounts, "keep": keep]
+        guard await Self.accepted(Self.serverRequest(host: host, key: key, "/v1/watch", body: body)) else { throw TrackError.server }
+    }
+
     /// Gives the tracking server this iPhone's push address, so alerts arrive at once (locked, Dew Mail closed).
     static func registerDevice(_ token: Data) async {
         let cloud = NSUbiquitousKeyValueStore.default
