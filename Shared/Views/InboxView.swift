@@ -37,9 +37,9 @@ struct InboxView: View {
                     titleRow
                     if store.searchResults != nil, store.showUnreadFilter { SearchFilters() }
                     if store.mailbox == .drafts {
-                        if !store.scheduled.isEmpty { ScheduledSection() }
-                        if !store.draftList.isEmpty { DraftsSection() }
-                        if store.scheduled.isEmpty, store.draftList.isEmpty {
+                        if !store.shownScheduled.isEmpty { ScheduledSection() }
+                        if !store.shownDrafts.isEmpty { DraftsSection() }
+                        if store.shownScheduled.isEmpty, store.shownDrafts.isEmpty {
                             ContentUnavailableView("No drafts", systemImage: "doc.text",
                                                    description: Text("What you're writing is saved here (and in Gmail) as you go."))
                                 .padding(.top, 30)
@@ -224,7 +224,7 @@ struct DraftsSection: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Drafts").font(.dm(size: 11.5, weight: .medium)).foregroundStyle(.secondary).padding(.leading, 4)
             VStack(spacing: 0) {
-                ForEach(Array(store.draftList.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(store.shownDrafts.enumerated()), id: \.element.id) { index, item in
                     Button {
                         opening = item.id
                         Task { await store.openDraft(item); opening = nil }
@@ -254,7 +254,7 @@ struct DraftsSection: View {
                     .contextMenu {
                         Button("Delete Draft", systemImage: "trash", role: .destructive) { store.deleteGmailDraft(item.id) }
                     }
-                    if index < store.draftList.count - 1 { Divider().padding(.leading, 56) }
+                    if index < store.shownDrafts.count - 1 { Divider().padding(.leading, 56) }
                 }
             }
             .background(Theme.card)
@@ -278,7 +278,7 @@ struct ScheduledSection: View {
             .foregroundStyle(.secondary)
             .padding(.leading, 4)
             VStack(spacing: 0) {
-                ForEach(Array(store.scheduled.enumerated()), id: \.element.id) { index, item in
+                ForEach(Array(store.shownScheduled.enumerated()), id: \.element.id) { index, item in
                     HStack(spacing: 10) {
                         Image(systemName: "clock.arrow.circlepath").font(.dm(size: 15)).foregroundStyle(Theme.opened)
                             .frame(width: 30, height: 30)
@@ -299,7 +299,7 @@ struct ScheduledSection: View {
                         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).foregroundStyle(.secondary).fixedSize()
                     }
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    if index < store.scheduled.count - 1 { Divider().padding(.leading, 56) }
+                    if index < store.shownScheduled.count - 1 { Divider().padding(.leading, 56) }
                 }
             }
             .background(Theme.card)
@@ -923,12 +923,12 @@ struct TitleActions: View {
             LabelsMenu { Image(systemName: store.shownLabel == nil ? "tag" : "tag.fill").font(.dm(size: 14, weight: .medium))
                     .foregroundStyle(store.shownLabel == nil ? Color.secondary : Theme.opened).frame(width: 34, height: 34).contentShape(Rectangle()) }
                 .help("Labels")
-            button("clock", store.scheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.scheduled.count))") {
+            button("clock", store.shownScheduled.isEmpty ? "Scheduled emails (none)" : "Scheduled emails (\(store.shownScheduled.count))") {
                 store.show(.drafts)
             }
             .overlay(alignment: .topTrailing) {
-                if !store.scheduled.isEmpty {
-                    Text("\(store.scheduled.count)").font(.dm(size: 9, weight: .bold)).foregroundStyle(.white)
+                if !store.shownScheduled.isEmpty {
+                    Text("\(store.shownScheduled.count)").font(.dm(size: 9, weight: .bold)).foregroundStyle(.white)
                         .frame(minWidth: 14, minHeight: 14).background(Theme.opened, in: Circle()).offset(x: -2, y: 3)
                 }
             }

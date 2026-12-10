@@ -766,9 +766,18 @@ final class IMAPMailbox {
         }
     }
 
+    /// The draft's copies in Drafts (normally one). Read from each draft's own header rather than searched for:
+    /// iCloud can't search a header it doesn't know ("NO [UNAVAILABLE] Unexpected exception").
     private func draftUIDs(_ key: String, in drafts: String) async throws -> [UInt32] {
         try await client.select(drafts)
-        return try await client.uidSearch([.text("HEADER \(Self.draftKeyHeader) "), .string(key)])
+        let uids = try await client.uidSearch(["NOT DELETED"])
+        guard !uids.isEmpty else { return [] }
+        let fetched = try await client.uidFetch(Self.set(Array(uids.suffix(500))),
+                                                "UID BODY.PEEK[HEADER.FIELDS (\(Self.draftKeyHeader))]")
+        return fetched.filter { item in
+            guard let header = item.section("BODY[HEADER") else { return false }
+            return MIME.parse(header).header(Self.draftKeyHeader)?.trimmingCharacters(in: .whitespaces) == key
+        }.map(\.uid)
     }
 
     func drafts(known: [String: DraftInfo]) async throws -> [DraftInfo] {
@@ -879,6 +888,9 @@ final class IMAPMailbox {
     }
 
     func disconnect() async { await client.logout() }
+
+    /// What it signs in with (to notice a password changed on another device).
+    var login: IMAPClient.Login { client.login }
 }
 
 /// Taking headers out of a raw email (Bcc before it's filed; Dew Mail's draft headers before it's sent).

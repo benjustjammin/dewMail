@@ -36,7 +36,10 @@ final class MailHub {
         for account in accounts {
             if account.kind == .google {
                 if googles[account.id]?.account != account { googles[account.id] = GoogleMailbox(account) }
-            } else if mailboxes[account.id]?.account != account {
+            } else if mailboxes[account.id]?.account != account
+                        || account.imapLogin.map({ $0 != mailboxes[account.id]?.login }) ?? false {
+                // New, changed, or its password changed (here, or on another device through iCloud Keychain); a
+                // keychain that can't be read just now changes nothing.
                 if let old = mailboxes[account.id] { Task { await old.disconnect() } }
                 mailboxes[account.id] = IMAPMailbox(account)
             }

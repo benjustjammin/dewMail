@@ -38,9 +38,9 @@ struct ComposeView: View {
         let reply = store.draft?.replyTo
         VStack(spacing: inline ? 8 : 10) {
             header(reply: reply)
-            if !inline || store.aliases.count > 1 || copiesShown {
+            if !inline || store.sendingAliases.count > 1 || copiesShown {
                 VStack(spacing: 0) {
-                    if store.aliases.count > 1 {
+                    if store.sendingAliases.count > 1 {
                         fromRow
                         if !inline || copiesShown { Divider() }
                     }
@@ -207,7 +207,7 @@ struct ComposeView: View {
             Text("From").font(.dm(size: 12)).foregroundStyle(.secondary).frame(width: 52, alignment: .leading)
             // A plain menu (the address and a chevron), like the signature menu.
             Menu {
-                ForEach(store.aliases) { alias in
+                ForEach(store.sendingAliases) { alias in
                     Button(alias.name.isEmpty ? alias.email : "\(alias.name) <\(alias.email)>") {
                         store.draft?.from = alias.id
                         // Each address (and account) brings its own signature.
@@ -347,11 +347,15 @@ struct ComposeView: View {
 
     /// Which signature this email ends with.
     @ViewBuilder private var signaturePicker: some View {
-        if !store.signatures.all.isEmpty {
+        let choices = store.signatureChoices(from: store.draft?.from)
+        if !choices.isEmpty || signature != nil {
             Menu {
                 Picker("Signature", selection: draft.signatureID) {
                     Text("No signature").tag(Signature.ID?.none)
-                    ForEach(store.signatures.all) { Text($0.name).tag(Signature.ID?.some($0.id)) }
+                    // This account's signatures (and the one the draft has, if it came from elsewhere).
+                    ForEach(choices + (signature.map { chosen in choices.contains { $0.id == chosen.id } ? [] : [chosen] } ?? [])) {
+                        Text($0.name).tag(Signature.ID?.some($0.id))
+                    }
                 }
                 .pickerStyle(.inline)
             } label: {

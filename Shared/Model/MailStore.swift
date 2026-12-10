@@ -171,9 +171,9 @@ final class MailStore {
     /// Starred first (they never scroll away), then the rest, newest first.
     var starredThreads: [MailThread] { starred(everyAccount: false) }
 
-    /// `everyAccount`: whichever account is being shown (still only the Focus's), for the badge.
+    /// `everyAccount`: whichever account is being shown (still only the Focus's, even paused), for the badge.
     func starred(everyAccount: Bool) -> [MailThread] {
-        threads.filter { $0.isStarred && isInInbox($0) && !hiddenIDs.contains($0.id) && (everyAccount ? inFocus($0) : shows($0)) }
+        threads.filter { $0.isStarred && isInInbox($0) && !hiddenIDs.contains($0.id) && (everyAccount ? alertsInFocus($0) : shows($0)) }
             .sorted { $0.date > $1.date }
     }
 
@@ -270,7 +270,7 @@ final class MailStore {
 
     func threads(in mailbox: Mailbox, everyAccount: Bool = false) -> [MailThread] {
         let list: [MailThread]
-        let all = self.threads.filter { !hiddenIDs.contains($0.id) && (everyAccount ? inFocus($0) : shows($0)) }
+        let all = self.threads.filter { !hiddenIDs.contains($0.id) && (everyAccount ? alertsInFocus($0) : shows($0)) }
         let threads = all.filter { !$0.isInBin && !$0.isSpam }   // the Bin and Spam only show in theirs
         switch mailbox {
         case .inbox: list = threads.filter { isInInbox($0) && (!$0.isStarred || !starredOnTop) }
@@ -438,8 +438,8 @@ final class MailStore {
     /// "Today · 11 messages · 6 unread", under the title.
     var summary: String {
         if mailbox == .drafts {
-            var parts = ["\(draftList.count) draft\(draftList.count == 1 ? "" : "s")"]
-            if !scheduled.isEmpty { parts.append("\(scheduled.count) scheduled") }
+            var parts = ["\(shownDrafts.count) draft\(shownDrafts.count == 1 ? "" : "s")"]
+            if !shownScheduled.isEmpty { parts.append("\(shownScheduled.count) scheduled") }
             return parts.joined(separator: " · ")
         }
         let list = visibleThreads
@@ -471,10 +471,45 @@ final class MailStore {
     }
 
     /// Whether a conversation is in the account (or accounts) being shown.
-    func shows(_ thread: MailThread) -> Bool {
-        guard inFocus(thread) else { return false }
-        guard let accountFilter else { return true }
-        return MailAccount.key(of: thread.id) == accountFilter
+    func shows(_ thread: MailThread) -> Bool { showsAccount(of: thread.id) }
+
+    /// Whether the account a conversation, draft or scheduled email (by its ID) is in is being shown.
+    func showsAccount(of id: String) -> Bool {
+        let key = MailAccount.key(of: id)
+        if let focusAccounts, !focusAccounts.contains(key.isEmpty ? "main" : key) { return false }
+        return accountFilter.map { $0 == key } ?? true
+    }
+
+    /// Drafts and scheduled emails in the accounts being shown.
+    var shownDrafts: [DraftSummary] { draftList.filter { showsAccount(of: $0.id) } }
+    var shownScheduled: [ScheduledEmail] { scheduled.filter { showsAccount(of: $0.id) } }
+
+    /// The account an address of yours sends from ("" for the Google sign-in account's own addresses).
+    func accountKey(ofAlias id: Alias.ID) -> String {
+        otherAccounts.first { $0.email.lowercased() == id }?.id ?? ""
+    }
+
+    /// The addresses you can send from: the accounts the Focus shows (every address without a Focus filter, or
+    /// with it paused).
+    var sendingAliases: [Alias] {
+        guard let focusAccounts else { return aliases }
+        let allowed = aliases.filter { alias in
+            let key = accountKey(ofAlias: alias.id)
+            return focusAccounts.contains(key.isEmpty ? "main" : key)
+        }
+        return allowed.isEmpty ? aliases : allowed
+    }
+
+    /// A new email's From: the account you're looking at; else your default address, if the Focus allows it; else the
+    /// first address it does.
+    var newEmailAlias: Alias? {
+        let choices = sendingAliases
+        if let key = accountFilter {
+            let own = choices.filter { accountKey(ofAlias: $0.id) == key }
+            if let alias = own.first(where: \.isDefault) ?? own.first { return alias }
+        }
+        if let alias = defaultAlias, choices.contains(where: { $0.id == alias.id }) { return alias }
+        return choices.first ?? defaultAlias
     }
 
     // MARK: Focus
@@ -570,6 +605,16 @@ final class MailStore {
         return signatures.forAddress(address)?.id ?? signatures.defaultID
     }
 
+    /// The signatures to offer for an email from this address: its account's own (as on that account's page).
+    func signatureChoices(from address: Alias.ID?) -> [Signature] {
+        let key = address.map(accountKey(ofAlias:)) ?? ""
+        if key.isEmpty {
+            let main = aliases.filter { accountKey(ofAlias: $0.id).isEmpty }.map(\.id) + [auth.email?.lowercased() ?? ""]
+            return signatures.signatures(for: Set(main), isMain: true)
+        }
+        return signatures.signatures(for: [address ?? ""], isMain: false)
+    }
+
     /// More than one account, so lists mark which each conversation is in.
     var hasSeveralAccounts: Bool { !otherAccounts.isEmpty && (auth.isSignedIn || otherAccounts.count > 1) }
 
@@ -606,6 +651,18 @@ final class MailStore {
     func addAccount(_ account: MailAccount, password: String) async throws {
         try await IMAPMailbox.check(account, password: password)
         save(account, secret: password)
+    }
+
+    /// A new app password for an iCloud (or other) account: checked first (reading and sending), then kept in iCloud
+    /// Keychain, and given to the server for instant alerts. Throws why not.
+    func changePassword(_ password: String, forAccount key: String) async throws {
+        guard let account = otherAccounts.first(where: { $0.id == key }), account.kind != .google else { return }
+        try await IMAPMailbox.check(account, password: password)
+        AccountKeychain.write(key, password)
+        gmail.reload()   // reconnects with it
+        watchedAccounts.remove(key)
+        await watchAccounts(asking: false)
+        await refresh()
     }
 
     /// Adds another Google account (a personal Gmail) with Google's sign-in, where you pick the account. Signing in to
@@ -820,6 +877,7 @@ final class MailStore {
     func cameForward() {
         Task { await checkFocus() }
         Task { await watchAccounts(asking: false) }
+        gmail.reload()   // an app password changed on another device
         Task {
             await URLSession.mail.flush(within: 2)
             await refresh()
@@ -1489,7 +1547,8 @@ final class MailStore {
     /// wrote to, with that address's signature.
     private func newDraft(replyingTo thread: MailThread?, all: Bool, message: Message? = nil) -> Draft {
         var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
-        draft.from = defaultAlias?.id
+        // A new email from the account you're in (and the Focus allows); a reply from the conversation's own.
+        draft.from = (thread == nil ? newEmailAlias : defaultAlias)?.id
         if let thread {
             draft.replyTo = thread
             if let message, message.id != thread.latest.id {
@@ -1547,7 +1606,7 @@ final class MailStore {
             guard let current = threads.first(where: { $0.id == thread.id }) ?? Optional(thread) else { return }
             var draft = Draft(track: UserDefaults.standard.bool(forKey: "trackByDefault"))
             draft.forwardOf = current
-            draft.from = defaultAlias?.id
+            draft.from = newEmailAlias?.id
             let addressed = Set(current.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
             if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
             draft.subject = current.subject.lowercased().hasPrefix("fwd:") ? current.subject : "Fwd: " + current.subject
@@ -1645,7 +1704,10 @@ final class MailStore {
             }
             return id
         } catch {
-            status = "Couldn't save the draft to Gmail: \(error.localizedDescription)"
+            // Named after the account it's saved in (iCloud's Drafts isn't Gmail).
+            let key = draft.from.map(accountKey(ofAlias:)) ?? ""
+            let place = key.isEmpty ? "Gmail" : otherAccounts.first { $0.id == key }.map { $0.kind == .google ? "Gmail" : $0.kind == .other ? "your mail server" : $0.kind.title } ?? "your account"
+            status = "Couldn't save the draft to \(place): \(error.localizedDescription)"
             return nil
         }
     }

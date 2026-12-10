@@ -264,6 +264,7 @@ struct AccountDetailView: View {
     let key: String
     @State private var name = ""
     @State private var confirming = false
+    @State private var changingPassword = false
 
     private var account: MailAccount? { store.otherAccounts.first { $0.id == key } }
     private var isMain: Bool { key.isEmpty }
@@ -304,6 +305,12 @@ struct AccountDetailView: View {
                     Text("Name")
                 }
                 .onAppear { name = account.name }
+                Section {
+                    Button("Change App Password…") { changingPassword = true }
+                } footer: {
+                    Text("If you've revoked this one or made a new one. Your other devices get it through iCloud Keychain.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             } else if addresses.count > 1 || (isMain && !addresses.isEmpty) {
                 Section {
                     ForEach(addresses) { alias in
@@ -347,6 +354,9 @@ struct AccountDetailView: View {
         }
         #endif
         .navigationTitle(isMain ? "Main Account" : (account?.kind == .google ? "Gmail" : account?.kind.title ?? "Account"))
+        .sheet(isPresented: $changingPassword) {
+            if let account { ChangePasswordView(account: account) }
+        }
         .confirmationDialog(isMain ? "Sign out of \(email)?" : "Remove \(email) from Dew Mail?", isPresented: $confirming, titleVisibility: .visible) {
             Button(isMain ? "Sign Out" : "Remove", role: .destructive) {
                 if isMain { store.signOut() } else { store.removeAccount(key) }
@@ -503,6 +513,93 @@ struct AddAccountView: View {
 }
 
 /// The address, your name and an app password (and the servers, for other providers), checked before it's added.
+/// A new app password for an iCloud (or other) account, checked before it's kept.
+private struct ChangePasswordView: View {
+    @Environment(MailStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    let account: MailAccount
+    @State private var password = ""
+    @State private var working = false
+    @State private var problem: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        ProviderIcon(provider: MailProvider(account.kind), size: 40)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(account.email).font(.headline).lineLimit(1).truncationMode(.middle)
+                            Text(account.kindDescription).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+                Section {
+                    LabeledContent("New app password") {
+                        SecureField("New app password", text: $password, prompt: Text(account.kind == .other ? "Password" : "xxxx-xxxx-xxxx-xxxx"))
+                            .labelsHidden()
+                            .multilineTextAlignment(.trailing)
+                            .textContentType(.password)
+                            .focused($focused)
+                            .onSubmit { if ready { save() } }
+                    }
+                } footer: {
+                    if let help = account.kind.passwordHelp {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(help.text).foregroundStyle(.secondary)
+                            Link(account.kind == .icloud ? "Open Apple Account" : "Open Google App Passwords", destination: help.url)
+                                .foregroundStyle(.tint)
+                        }
+                        .font(.footnote)
+                    }
+                }
+                if let problem {
+                    Section { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("App Password")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if working {
+                        HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Checking…").foregroundStyle(.secondary) }
+                    } else {
+                        Button("Save") { save() }.disabled(!ready)
+                    }
+                }
+            }
+            .onAppear { focused = true }
+            .disabled(working)
+        }
+        #if os(macOS)
+        .frame(width: 460, height: 340)
+        #endif
+    }
+
+    private var ready: Bool { !password.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !working }
+
+    private func save() {
+        working = true
+        problem = nil
+        let secret = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                try await store.changePassword(secret, forAccount: account.id)
+                dismiss()
+            } catch {
+                problem = error.localizedDescription
+            }
+            working = false
+        }
+    }
+}
+
 private struct PasswordAccountForm: View {
     @Environment(MailStore.self) private var store
     let kind: MailAccount.Kind

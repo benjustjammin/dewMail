@@ -14,8 +14,9 @@ struct DewMailApp: App {
             if let page = UserDefaults.standard.string(forKey: "DewMailSettingsPage") {
                 // Debug: `-DewMailSettingsPage account` shows just that Settings page (screenshots).
                 NavigationStack {
-                    if page.hasPrefix("account:") {   // `account:` the main account, `account:<id>` another
-                        AccountDetailView(key: String(page.dropFirst(8)))
+                    if page.hasPrefix("account:") {   // `account:` the main account, `account:<id>` another, `account:first`
+                        let key = String(page.dropFirst(8))
+                        AccountDetailView(key: key == "first" ? store.otherAccounts.first?.id ?? "" : key)
                     } else {
                         SettingsView.page(page).navigationTitle("Account")
                     }
