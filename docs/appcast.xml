@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 1.0 (42)</title>
+      <sparkle:version>42</sparkle:version>
+      <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>An account&#x27;s page now warns when instant alerts for it have stopped, and how to fix it. The inbox header fits better with a Focus on.</description>
+      <pubDate>Thu, 10 Dec 2026 21:03:26 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v1.0-42/DewMail.dmg" sparkle:edSignature="rD4hoxdAOWHS8SOBRExtIwCVADhyWlWB4Z3PZQHottzCJDdC/9zttWFxZJ9XWVexvjrnuf2ePv3Kuj1abrJZBQ==" length="3303130" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (41)</title>
       <sparkle:version>41</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
