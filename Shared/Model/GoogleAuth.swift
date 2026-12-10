@@ -12,14 +12,37 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     private static let redirect = scheme + ":/oauth2redirect"
     /// gmail.modify for reading, labels and sending through the API; mail.google.com for sending over Gmail's SMTP,
     /// which per-person tracking needs (one copy to each person, all showing the same To and Cc).
-    private static let scopes = "openid email https://www.googleapis.com/auth/gmail.modify https://mail.google.com/"
+    fileprivate static let scopes = "openid email https://www.googleapis.com/auth/gmail.modify https://mail.google.com/"
 
-    private(set) var email: String? = UserDefaults.standard.string(forKey: "accountEmail")
+    private(set) var email: String?
     private var accessToken: String?
     private var expiry = Date.distantPast
     private var session: ASWebAuthenticationSession?
+    /// nil: the main (Workspace) account, signed in on each device. Otherwise another Google account added in
+    /// Settings, whose sign-in is kept in iCloud Keychain so every device has it.
+    let accountID: String?
 
-    var isSignedIn: Bool { Keychain.read("refreshToken") != nil }
+    init(account: String? = nil, email: String? = nil) {
+        accountID = account
+        self.email = account == nil ? UserDefaults.standard.string(forKey: "accountEmail") : email
+    }
+
+    private var refreshToken: String? { accountID.map(AccountKeychain.read) ?? Keychain.read("refreshToken") }
+    private func forgetRefreshToken() {
+        if let accountID { AccountKeychain.delete(accountID) } else { Keychain.delete("refreshToken") }
+    }
+
+    var isSignedIn: Bool { refreshToken != nil }
+
+    /// Another Google account (a personal Gmail): Google's sign-in, letting you pick the account. Returns its address
+    /// and the token to keep.
+    static func signInAnother() async throws -> (email: String, refreshToken: String) {
+        let auth = GoogleAuth(account: "new")
+        let tokens = try await auth.authorize(scopes: scopes, selectAccount: true, ownSignIn: false)
+        guard let refresh = tokens.refresh_token else { throw AuthError.noRefreshToken }
+        guard let email = tokens.id_token.flatMap(emailInIDToken) else { throw AuthError.google("Google didn't say which account that was.") }
+        return (email, refresh)
+    }
 
     // MARK: Signing in
 
@@ -66,7 +89,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     }
 
     /// Google's sign-in page, then the code swapped for tokens.
-    private func authorize(scopes: String, hint: String? = nil, ownSignIn: Bool = true) async throws -> Tokens {
+    private func authorize(scopes: String, hint: String? = nil, selectAccount: Bool = false, ownSignIn: Bool = true) async throws -> Tokens {
         let verifier = Self.randomString()
         let challenge = Data(SHA256.hash(data: Data(verifier.utf8))).base64URL
         var parts = URLComponents(string: "https://accounts.google.com/o/oauth2/v2/auth")!
@@ -74,7 +97,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
             .init(name: "client_id", value: Self.clientID), .init(name: "redirect_uri", value: Self.redirect),
             .init(name: "response_type", value: "code"), .init(name: "scope", value: scopes),
             .init(name: "code_challenge", value: challenge), .init(name: "code_challenge_method", value: "S256"),
-            .init(name: "access_type", value: "offline"), .init(name: "prompt", value: "consent"),
+            .init(name: "access_type", value: "offline"), .init(name: "prompt", value: selectAccount ? "select_account consent" : "consent"),
         ]
         if let hint { parts.queryItems?.append(.init(name: "login_hint", value: hint)) }
         let callback: URL = try await withCheckedThrowingContinuation { continuation in
@@ -103,7 +126,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     /// A current access token, refreshed when it's about to expire.
     func token() async throws -> String {
         if let accessToken, expiry.timeIntervalSinceNow > 60 { return accessToken }
-        guard let refresh = Keychain.read("refreshToken") else { throw AuthError.signedOut }
+        guard let refresh = refreshToken else { throw AuthError.signedOut }
         store(try await tokenRequest(["refresh_token": refresh, "grant_type": "refresh_token"]))
         return accessToken!
     }
@@ -120,7 +143,9 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
 
     /// Whether this device's sign-in includes Gmail's full access (needed for SMTP). Older sign-ins don't, until you
     /// sign in again.
-    var hasFullMailAccess: Bool { UserDefaults.standard.string(forKey: "grantedScope")?.contains("https://mail.google.com/") == true }
+    var hasFullMailAccess: Bool {
+        accountID != nil || UserDefaults.standard.string(forKey: "grantedScope")?.contains("https://mail.google.com/") == true
+    }
 
     enum AuthError: LocalizedError {
         case cancelled, signedOut, noRefreshToken, google(String)
@@ -144,7 +169,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
         request.httpBody = form.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B").data(using: .utf8)
         let (data, response) = try await URLSession.mail.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            if ownSignIn, (response as? HTTPURLResponse)?.statusCode == 400 { Keychain.delete("refreshToken") }   // revoked
+            if ownSignIn, (response as? HTTPURLResponse)?.statusCode == 400 { forgetRefreshToken() }   // revoked
             throw AuthError.google(String(data: data, encoding: .utf8) ?? "Google sign-in failed.")
         }
         return try JSONDecoder().decode(Tokens.self, from: data)
@@ -153,7 +178,7 @@ final class GoogleAuth: NSObject, ASWebAuthenticationPresentationContextProvidin
     private func store(_ tokens: Tokens) {
         accessToken = tokens.access_token
         expiry = Date().addingTimeInterval(tokens.expires_in)
-        if let scope = tokens.scope { UserDefaults.standard.set(scope, forKey: "grantedScope") }
+        if accountID == nil, let scope = tokens.scope { UserDefaults.standard.set(scope, forKey: "grantedScope") }
     }
 
     private static func emailInIDToken(_ token: String) -> String? {

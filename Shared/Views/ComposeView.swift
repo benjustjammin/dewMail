@@ -210,8 +210,8 @@ struct ComposeView: View {
                 ForEach(store.aliases) { alias in
                     Button(alias.name.isEmpty ? alias.email : "\(alias.name) <\(alias.email)>") {
                         store.draft?.from = alias.id
-                        // An alias's own signature comes with it.
-                        if let own = store.signatures.forAddress(alias.email) { store.draft?.signatureID = own.id }
+                        // Each address (and account) brings its own signature.
+                        store.draft?.signatureID = store.defaultSignature(from: alias.id)
                     }
                 }
             } label: {

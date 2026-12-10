@@ -136,6 +136,7 @@ struct InboxView: View {
                     titleAccessory
                 }
                 HStack(spacing: 8) {
+                    AccountSwitcher()
                     Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
@@ -155,6 +156,7 @@ struct InboxView: View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 8) {
+                            AccountSwitcher()
                             Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                             if !store.isSignedIn, !MailStore.cleanShots {
                                 Button("Sign in with Google") { Task { await store.signIn() } }
@@ -181,6 +183,7 @@ struct InboxView: View {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
+                    AccountSwitcher()
                     Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
@@ -357,6 +360,7 @@ struct InboxRow: View {
                     .frame(width: 30, height: 30)
             } else {
                 Avatar(person: thread.correspondent, size: 30)
+                    .overlay(alignment: .bottomTrailing) { AccountDot(threadID: thread.id).offset(x: 2, y: 2) }
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

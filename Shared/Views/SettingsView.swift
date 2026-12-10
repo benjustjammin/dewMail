@@ -39,7 +39,11 @@ struct SettingsView: View {
             .navigationSplitViewColumnWidth(196)
             .toolbar(removing: .sidebarToggle)
         } detail: {
-            Self.page(selection).navigationTitle(Self.pages.first { $0.id == selection }?.title ?? "Account")
+            // A stack, so a page can open another (Account › an account).
+            NavigationStack {
+                Self.page(selection).navigationTitle(Self.pages.first { $0.id == selection }?.title ?? "Account")
+            }
+            .id(selection)
         }
         .frame(width: 740, height: 580)
         #else
@@ -49,7 +53,7 @@ struct SettingsView: View {
                     Label("Account", systemImage: "person.crop.circle")
                 }
             } footer: {
-                Text("Your Google account and read tracking: the same on all your devices.")
+                Text("Your mail accounts (with their signatures) and read tracking: the same on all your devices.")
             }
             Section {
                 ForEach(Self.pages.filter { $0.id != "account" && $0.id != "shortcuts" }) { page in
@@ -110,38 +114,11 @@ private struct AccountSettings: View {
     @State private var key = ""
     @State private var host = ""
     @State private var showingCode = false
+    @State private var addingAccount = false
 
     var body: some View {
         Form {
-            Section {
-                if store.isSignedIn {
-                    LabeledContent("Signed in as", value: store.account ?? "Google account")
-                    Button("Sign Out", role: .destructive) { store.signOut() }
-                } else {
-                    Button("Sign in with Google") { Task { await store.signIn() } }
-                }
-            } header: {
-                Text("Google")
-            } footer: {
-                if !store.isSignedIn { Text("You're seeing sample mail until you sign in.").font(.footnote).foregroundStyle(.secondary) }
-            }
-            if store.aliases.count > 1 {
-                Section {
-                    ForEach(store.aliases) { alias in
-                        LabeledContent(alias.name.isEmpty ? alias.email : alias.name) {
-                            HStack(spacing: 6) {
-                                Text(alias.email).foregroundStyle(.secondary)
-                                if alias.isDefault { Text("Default").font(.caption).foregroundStyle(.secondary) }
-                            }
-                        }
-                    }
-                } header: {
-                    Text("Addresses")
-                } footer: {
-                    Text("From Gmail's \"Send mail as\". Replies go from the address the email was sent to; choose any of them as you write.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-            }
+            AccountsSection(adding: $addingAccount)
             Section {
                 LabeledContent("Server") { TextField("Server", text: $host).multilineTextAlignment(.trailing).labelsHidden() }
                 LabeledContent("Key") { SecureField("Paste the key", text: $key).multilineTextAlignment(.trailing).labelsHidden() }
@@ -180,6 +157,7 @@ private struct AccountSettings: View {
             #endif
         }
         .formStyle(.grouped)
+        .accountSheets(adding: $addingAccount, store: store)
         .onAppear { key = store.tracker.key; host = store.tracker.host }
         .onChange(of: key) { store.tracker.key = key }
         .onChange(of: host) { store.tracker.host = host.trimmingCharacters(in: .whitespaces) }
@@ -286,7 +264,10 @@ private struct WritingSettings: View {
                 Text("Track starts on for each new email (you can turn it off as you write). Undo: Gmail isn't told about a send, archive or delete until the time's up.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
-            SignaturesSections()
+            Section { } footer: {
+                Text("Signatures are with each account now: Settings › Account, then choose the account.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
     }
@@ -407,20 +388,36 @@ private struct AppearanceSettings: View {
 }
 
 /// Your signatures (synced through iCloud), as sections of the Writing page.
-private struct SignaturesSections: View {
+/// One account's signatures: which goes on new emails from it, editing, new ones, and importing Gmail's.
+struct SignaturesSections: View {
     @Environment(MailStore.self) private var store
     @State private var editing: Signature?
+    /// The account's addresses (lower case), its main address, and whether it's the main account.
+    let addresses: Set<String>
+    let isMain: Bool
+    let accountEmail: String
+    var canImport = false
+
+    private var mine: [Signature] { store.signatures.signatures(for: addresses, isMain: isMain) }
+    private var defaultID: Signature.ID? {
+        isMain ? store.signatures.defaultID : store.signatures.defaultID(forAccount: accountEmail)
+    }
+    private func makeDefault(_ id: Signature.ID?) {
+        if isMain { store.signatures.makeDefault(id) } else { store.signatures.makeDefault(id, forAccount: accountEmail) }
+    }
+    /// A new one belongs to this account (the main account's stay unmarked, as before).
+    private var newEmail: String? { isMain ? nil : accountEmail }
 
     var body: some View {
         Group {
             Section {
-                if store.signatures.all.isEmpty {
+                if mine.isEmpty {
                     Text("No signatures yet.").foregroundStyle(.secondary)
                 }
-                ForEach(store.signatures.all) { signature in
-                    let isDefault = store.signatures.defaultID == signature.id
+                ForEach(mine) { signature in
+                    let isDefault = defaultID == signature.id
                     HStack(spacing: 10) {
-                        Button { store.signatures.makeDefault(isDefault ? nil : signature.id) } label: {
+                        Button { makeDefault(isDefault ? nil : signature.id) } label: {
                             Image(systemName: isDefault ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(isDefault ? Color.accentColor : Color.secondary)
                         }
@@ -440,18 +437,22 @@ private struct SignaturesSections: View {
             } header: {
                 Text("Signatures")
             } footer: {
-                Text("The ticked one goes on new emails (an address's own Gmail signature on emails from it). Pick another as you write. Synced through iCloud, so they're the same on all your devices.")
+                Text("The ticked one goes on new emails from this account (an address's own Gmail signature on emails from it). Pick another as you write. Synced through iCloud, so they're the same on all your devices.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
                 Menu("New Signature") {
-                    Button("Text") { editing = .plain("Signature \(store.signatures.all.count + 1)", text: "") }
-                    Button("HTML") { editing = Signature(name: "Signature \(store.signatures.all.count + 1)", html: Self.starterHTML) }
+                    Button("Text") {
+                        var signature = Signature.plain("Signature \(mine.count + 1)", text: "")
+                        signature.email = newEmail
+                        editing = signature
+                    }
+                    Button("HTML") { editing = Signature(name: "Signature \(mine.count + 1)", html: Self.starterHTML, email: newEmail) }
                 }
                 .menuStyle(.button)
                 .buttonStyle(.borderless)
                 .fixedSize()
-                if store.isSignedIn {
+                if canImport {
                     Button("Import from Gmail") { Task { await store.importGmailSignature() } }
                 }
             }

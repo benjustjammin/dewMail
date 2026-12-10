@@ -450,6 +450,7 @@ final class Tracker {
             content.threadIdentifier = thread
             content.userInfo = message.map { ["thread": thread, "message": $0] } ?? ["thread": thread]
             content.categoryIdentifier = mailCategory   // Archive, Mark as Read, Reply
+            content.filterCriteria = MailAccount.focusKey(of: thread)   // a Focus can quieten some accounts
         }
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }

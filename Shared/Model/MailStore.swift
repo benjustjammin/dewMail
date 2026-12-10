@@ -66,13 +66,16 @@ final class MailStore {
     /// Who you might be writing to (suggested in To, Cc and Bcc).
     @ObservationIgnored let people = People(keeps: !MailStore.sampleOnly)
     @ObservationIgnored private var refreshLoop: Task<Void, Never>?
-    private var gmail: GmailAPI { GmailAPI(auth: auth) }
+    /// Every account (the Google one and any others), behind Gmail's calls.
+    @ObservationIgnored private(set) lazy var gmail = MailHub(auth: auth)
+    /// The accounts besides the Google one (iCloud, personal Gmail…).
+    var otherAccounts: [MailAccount] = AccountList.load()
 
     /// Debug: `-DewMailSample YES` shows sample mail only and never touches Gmail (screenshots).
     static let sampleOnly = UserDefaults.standard.bool(forKey: "DewMailSample")
     /// Debug: `-DewMailCleanShots YES` hides "sample mail" and Sign in (screenshots for the README).
     static let cleanShots = UserDefaults.standard.bool(forKey: "DewMailCleanShots")
-    var isSignedIn: Bool { auth.isSignedIn && !Self.sampleOnly }
+    var isSignedIn: Bool { (auth.isSignedIn || !otherAccounts.isEmpty) && !Self.sampleOnly }
     var account: String? { auth.email }
 
     /// The app's store, for the buttons on notifications (handled before or without any window).
@@ -113,6 +116,13 @@ final class MailStore {
                                         subject: "Re: Signed quote: Grafton Underwood rewire", threadID: "t1")]
             lastSynced = .now
             if UserDefaults.standard.bool(forKey: "DewMailCompose") { compose() }   // debug: screenshots
+            if UserDefaults.standard.bool(forKey: "DewMailSampleAccounts") {   // debug: screenshots of Settings › Account
+                var icloud = MailAccount.new(.icloud, email: "ben@icloud.com", name: "Ben")
+                icloud.colorIndex = 0
+                var gmail = MailAccount.new(.gmail, email: "ben.personal@gmail.com", name: "Ben")
+                gmail.colorIndex = 1
+                otherAccounts = [icloud, gmail]
+            }
             // Debug (sample mode, screenshots): `-DewMailDelete t4` deletes one at launch (the Undo bar);
             // `-DewMailScheduled YES` adds a scheduled email to Sent.
             if let id = UserDefaults.standard.string(forKey: "DewMailDelete") {
@@ -142,7 +152,10 @@ final class MailStore {
             }
         }
         NotificationCenter.default.addObserver(forName: NSUbiquitousKeyValueStore.didChangeExternallyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load() }
+            MainActor.assumeIsolated {
+                self?.tracker.load(); self?.applyTracking(); self?.loadDone(); self?.signatures.load()
+                self?.accountsChanged()   // added or removed on another device
+            }
         }
     }
 
@@ -156,8 +169,12 @@ final class MailStore {
     // MARK: What's shown
 
     /// Starred first (they never scroll away), then the rest, newest first.
-    var starredThreads: [MailThread] {
-        threads.filter { $0.isStarred && isInInbox($0) && !hiddenIDs.contains($0.id) }.sorted { $0.date > $1.date }
+    var starredThreads: [MailThread] { starred(everyAccount: false) }
+
+    /// `everyAccount`: whichever account is being shown (still only the Focus's), for the badge.
+    func starred(everyAccount: Bool) -> [MailThread] {
+        threads.filter { $0.isStarred && isInInbox($0) && !hiddenIDs.contains($0.id) && (everyAccount ? inFocus($0) : shows($0)) }
+            .sorted { $0.date > $1.date }
     }
 
     /// In Gmail's inbox, or (with Sent in the inbox) a conversation where you sent the last email and haven't marked
@@ -240,7 +257,7 @@ final class MailStore {
             "--\(boundary)--",
             "",
         ].joined(separator: "\r\n")
-        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil)
+        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil, from: me.email)
     }
 
     private func markDone(_ thread: MailThread) {
@@ -251,9 +268,9 @@ final class MailStore {
         cloud.set(done, forKey: "done")
     }
 
-    func threads(in mailbox: Mailbox) -> [MailThread] {
+    func threads(in mailbox: Mailbox, everyAccount: Bool = false) -> [MailThread] {
         let list: [MailThread]
-        let all = self.threads.filter { !hiddenIDs.contains($0.id) }
+        let all = self.threads.filter { !hiddenIDs.contains($0.id) && (everyAccount ? inFocus($0) : shows($0)) }
         let threads = all.filter { !$0.isInBin && !$0.isSpam }   // the Bin and Spam only show in theirs
         switch mailbox {
         case .inbox: list = threads.filter { isInInbox($0) && (!$0.isStarred || !starredOnTop) }
@@ -348,7 +365,11 @@ final class MailStore {
     @ObservationIgnored private var searchTask: Task<Void, Never>?
 
     var searchResults: [MailThread]? {
-        searchIDs.map { ids in ids.compactMap { id in threads.first { $0.id == id && !hiddenIDs.contains(id) && !leftResults.contains(id) } } }
+        searchIDs.map { ids in
+            let found = ids.compactMap { id in threads.first { $0.id == id && !hiddenIDs.contains(id) && !leftResults.contains(id) && shows($0) } }
+            // Several accounts' results come one account after another; mixed together by date instead.
+            return otherAccounts.isEmpty ? found : found.sorted { $0.date > $1.date }
+        }
     }
     /// Results you've archived or deleted since searching (they leave the list straight away).
     private var leftResults: Set<MailThread.ID> = []
@@ -437,6 +458,211 @@ final class MailStore {
         }
     }
 
+    // MARK: Accounts
+
+    /// Which account's mail is shown: nil for all of them together (the unified inbox), "" for the Google account, or
+    /// another account's ID. Kept per device (a Focus can change it).
+    var accountFilter: String? = UserDefaults.standard.string(forKey: "accountFilter") {
+        didSet {
+            UserDefaults.standard.set(accountFilter, forKey: "accountFilter")
+            if let selectedID, let thread = threads.first(where: { $0.id == selectedID }), !shows(thread) { self.selectedID = nil }
+            clearPicked()
+        }
+    }
+
+    /// Whether a conversation is in the account (or accounts) being shown.
+    func shows(_ thread: MailThread) -> Bool {
+        guard inFocus(thread) else { return false }
+        guard let accountFilter else { return true }
+        return MailAccount.key(of: thread.id) == accountFilter
+    }
+
+    // MARK: Focus
+
+    /// The accounts the Focus that's on shows (their focus keys: "main" for the Google sign-in one); nil when no
+    /// Focus has a Dew Mail filter. Set by `AccountsFocusFilter`.
+    var focusAccounts: Set<String>? = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init) {
+        didSet {
+            if let accountFilter, let focusAccounts, !focusAccounts.contains(accountFilter.isEmpty ? "main" : accountFilter) {
+                self.accountFilter = nil
+            }
+            updateBadge()
+        }
+    }
+
+    /// In an account the current Focus shows (every account when there's no Focus filter).
+    func inFocus(_ thread: MailThread) -> Bool {
+        focusAccounts.map { $0.contains(MailAccount.focusKey(of: thread.id)) } ?? true
+    }
+
+    /// Asks which Focus filter is on (it may have changed while Dew Mail wasn't running).
+    func checkFocus() async {
+        guard let filter = try? await AccountsFocusFilter.current else { return }
+        let keys = (filter.accounts ?? []).map(\.id)
+        if keys.isEmpty { UserDefaults.standard.removeObject(forKey: "focusAccounts") } else { UserDefaults.standard.set(keys, forKey: "focusAccounts") }
+        focusChanged()
+    }
+
+    /// A Focus filter came on or went off (it saves its accounts first).
+    func focusChanged() {
+        focusAccounts = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init)
+    }
+
+    // MARK: Account settings
+
+    func setColor(_ index: Int, forAccount key: String) {
+        if key.isEmpty {
+            MailAccount.primaryColorIndex = index
+            primaryColorVersion += 1   // redraws what shows it
+            return
+        }
+        AccountList.save(otherAccounts.map { account in
+            var account = account
+            if account.id == key { account.colorIndex = index }
+            return account
+        })
+        otherAccounts = AccountList.load()
+        gmail.reload()
+    }
+    /// Bumped when the main account's colour changes (it's kept in iCloud, not here).
+    var primaryColorVersion = 0
+
+    /// The name on emails from an account (not the Google ones: Gmail's own "Send mail as" name is used).
+    func setName(_ name: String, forAccount key: String) {
+        AccountList.save(otherAccounts.map { account in
+            var account = account
+            if account.id == key { account.name = name }
+            return account
+        })
+        otherAccounts = AccountList.load()
+        gmail.reload()
+        if let account = otherAccounts.first(where: { $0.id == key }), let index = aliases.firstIndex(where: { $0.id == account.email.lowercased() }) {
+            aliases[index].name = name
+        }
+    }
+
+    /// The signature to start an email from this address with: the main account's default (or an alias's own), or
+    /// the other account's.
+    func defaultSignature(from address: Alias.ID?) -> Signature.ID? {
+        guard let address else { return signatures.defaultID }
+        if otherAccounts.contains(where: { $0.email.lowercased() == address }) { return signatures.defaultID(forAccount: address) }
+        if address == defaultAlias?.id { return signatures.defaultID }
+        return signatures.forAddress(address)?.id ?? signatures.defaultID
+    }
+
+    /// More than one account, so lists mark which each conversation is in.
+    var hasSeveralAccounts: Bool { !otherAccounts.isEmpty && (auth.isSignedIn || otherAccounts.count > 1) }
+
+    /// The accounts to switch between: the Google one ("") first, then the others.
+    var accountChoices: [(id: String, name: String, color: Color)] {
+        _ = primaryColorVersion
+        let all = (auth.isSignedIn ? [("", auth.email ?? "Google", MailAccount.primaryColor)] : [])
+            + otherAccounts.map { ($0.id, $0.email, $0.color) }
+        // With a Focus filter on, only its accounts.
+        return all.filter { choice in focusAccounts.map { $0.contains(choice.0.isEmpty ? "main" : choice.0) } ?? true }
+    }
+
+    /// The colour marking a conversation's account (nil with just one account).
+    func accountColor(_ id: MailThread.ID) -> Color? {
+        guard hasSeveralAccounts else { return nil }
+        _ = primaryColorVersion
+        let key = MailAccount.key(of: id)
+        return key.isEmpty ? MailAccount.primaryColor : otherAccounts.first { $0.id == key }?.color
+    }
+
+    /// An account's colour, by its key ("" for the main account).
+    func accountColor(forKey key: String) -> Color {
+        _ = primaryColorVersion
+        return key.isEmpty ? MailAccount.primaryColor : otherAccounts.first { $0.id == key }?.color ?? .secondary
+    }
+
+    func accountName(_ key: String?) -> String {
+        guard let key else { return "All Inboxes" }
+        if key.isEmpty { return auth.email ?? "Google" }
+        return otherAccounts.first { $0.id == key }?.email ?? "Account"
+    }
+
+    /// Adds an account after checking its address and app password sign in (reading and sending). Throws why not.
+    func addAccount(_ account: MailAccount, password: String) async throws {
+        try await IMAPMailbox.check(account, password: password)
+        save(account, secret: password)
+    }
+
+    /// Adds another Google account (a personal Gmail) with Google's sign-in, where you pick the account. Signing in to
+    /// one that's already here just renews its sign-in.
+    func addGoogleAccount() async throws {
+        let (email, token) = try await GoogleAuth.signInAnother()
+        if email.lowercased() == auth.email?.lowercased() { throw AccountError.alreadyAdded(email) }
+        if let existing = otherAccounts.first(where: { $0.email.lowercased() == email.lowercased() }) {
+            guard existing.kind == .google else { throw AccountError.alreadyAdded(email) }
+            AccountKeychain.write(existing.id, token)
+            accountsChanged(force: true)
+            return
+        }
+        save(MailAccount.new(.google, email: email, name: ""), secret: token)
+    }
+
+    enum AccountError: LocalizedError {
+        case alreadyAdded(String)
+        var errorDescription: String? {
+            switch self { case .alreadyAdded(let email): "\(email) is already in Dew Mail." }
+        }
+    }
+
+    /// Keeps a new account (its password or sign-in in iCloud Keychain) with the next free colour.
+    private func save(_ account: MailAccount, secret: String) {
+        var account = account
+        let used = Set(otherAccounts.map(\.colorIndex))
+        account.colorIndex = (0..<MailAccount.palette.count).first { !used.contains($0) } ?? otherAccounts.count
+        AccountKeychain.write(account.id, secret)
+        var list = otherAccounts.filter { $0.email.lowercased() != account.email.lowercased() }
+        list.append(account)
+        AccountList.save(list)
+        accountsChanged()
+    }
+
+    /// Removes an account from Dew Mail on every device (nothing in the account itself changes).
+    func removeAccount(_ id: String) {
+        guard let account = otherAccounts.first(where: { $0.id == id }) else { return }
+        AccountList.save(otherAccounts.filter { $0.id != id })
+        AccountKeychain.delete(id)
+        IMAPMailbox.forget(id)
+        aliases.removeAll { $0.id == account.email.lowercased() }
+        threads.removeAll { MailAccount.key(of: $0.id) == id }
+        draftList.removeAll { MailAccount.key(of: $0.id) == id }
+        if accountFilter == id { accountFilter = nil }
+        accountsChanged()
+        saveCache()
+    }
+
+    /// The accounts list changed (here or on another device): connect to the new ones and fetch their mail.
+    func accountsChanged(force: Bool = false) {
+        let list = AccountList.load()
+        guard force || list != otherAccounts || gmail.accounts != list else { return }
+        let added = list.filter { account in !otherAccounts.contains { $0.id == account.id } }
+        otherAccounts = list
+        gmail.reload()
+        for account in list where !aliases.contains(where: { $0.id == account.email.lowercased() }) {
+            aliases.append(Alias(email: account.email, name: account.name, signature: nil))
+        }
+        if let key = accountFilter, !key.isEmpty, !list.contains(where: { $0.id == key }) { accountFilter = nil }
+        guard isSignedIn else { return }
+        if refreshLoop == nil { startRefreshing() }
+        if !added.isEmpty || force { Task { await refresh(); await loadDrafts(); await refreshAliases() } }
+    }
+
+    /// Every account's addresses again (a new Google account brings its "Send mail as" names and signatures).
+    private func refreshAliases() async {
+        guard let found = try? await gmail.aliases(), !found.isEmpty else { return }
+        aliases = found
+        signatures.importFromGmail(found)
+    }
+
+    /// Accounts that couldn't be reached on the last refresh (one being down doesn't stop the others).
+    var accountProblems: [String] {
+        gmail.problems.map { "\(accountName($0.key)): \($0.value)" }.sorted()
+    }
+
     // MARK: Account
 
     func signIn() async {
@@ -457,8 +683,16 @@ final class MailStore {
         refreshLoop?.cancel()
         auth.signOut()
         historyID = nil
-        threads = SampleMail.threads()
         selectedID = nil
+        if otherAccounts.isEmpty {
+            threads = SampleMail.threads()
+        } else {
+            // The other accounts carry on; only the Google account's mail goes.
+            threads.removeAll { MailAccount.key(of: $0.id).isEmpty }
+            aliases.removeAll { alias in !otherAccounts.contains { $0.email.lowercased() == alias.id } }
+            if accountFilter == "" { accountFilter = nil }
+            startRefreshing()
+        }
     }
 
     private func startRefreshing() {
@@ -558,6 +792,7 @@ final class MailStore {
     /// Back to the front: fresh connections (ones kept from before sleep can be dead), then catch up straight away
     /// rather than waiting for the loop.
     func cameForward() {
+        Task { await checkFocus() }
         Task {
             await URLSession.mail.flush(within: 2)
             await refresh()
@@ -588,7 +823,7 @@ final class MailStore {
             listed.formUnion(ids)
             loadedMailboxes.insert(box)
         }
-        threads.removeAll { !listed.contains($0.id) && $0.id != selectedID }
+        threads.removeAll { !listed.contains($0.id) && $0.id != selectedID && !gmail.unreachable($0.id) }
         historyID = marker
         if let found = try? await gmail.aliases(), !found.isEmpty {
             aliases = found
@@ -681,7 +916,7 @@ final class MailStore {
             field("body") ?? "unsubscribe",
             "",
         ].joined(separator: "\r\n")
-        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil)
+        _ = try await gmail.send(raw: Data(raw.utf8), threadID: nil, from: me.email)
     }
 
     // MARK: Older emails
@@ -732,6 +967,7 @@ final class MailStore {
                     group.addTask { @MainActor in
                         do { return (id, try await self.gmail.thread(id, full: false, me: me)) }
                         catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") { return (id, nil) }
+                        catch IMAPMailbox.MailboxError.notFound { return (id, nil) }
                     }
                 }
                 return try await group.reduce(into: []) { $0.append($1) }
@@ -1029,6 +1265,8 @@ final class MailStore {
 
     /// Adds the label to these conversations, or takes it off if they all have it.
     func toggle(_ label: GmailLabel, on ids: [MailThread.ID]) {
+        // A label (or folder) belongs to one account: it only goes on that account's conversations.
+        let ids = ids.filter { MailAccount.key(of: $0) == MailAccount.key(of: label.id) }
         let removing = allHave(label, ids)
         for id in ids {
             update(id) { if removing { $0.labels.remove(label.id) } else { $0.labels.insert(label.id) } }
@@ -1196,7 +1434,8 @@ final class MailStore {
 
     /// Every address that's you (lower case).
     var myAddresses: Set<String> {
-        Set((aliases.map(\.email) + [auth.email ?? "", isSignedIn ? "" : SampleMail.me.email]).filter { !$0.isEmpty }.map { $0.lowercased() })
+        Set((aliases.map(\.email) + otherAccounts.map(\.email) + [auth.email ?? "", isSignedIn ? "" : SampleMail.me.email])
+            .filter { !$0.isEmpty }.map { $0.lowercased() })
     }
 
     var defaultAlias: Alias? { aliases.first(where: \.isDefault) ?? aliases.first }
@@ -1241,11 +1480,14 @@ final class MailStore {
             }
             draft.subject = thread.subject.lowercased().hasPrefix("re:") ? thread.subject : "Re: " + thread.subject
             let addressed = Set(thread.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
-            if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
+            if let alias = aliases.first(where: { addressed.contains($0.id) }) {
+                draft.from = alias.id
+            } else if let account = otherAccounts.first(where: { $0.id == MailAccount.key(of: thread.id) }) {
+                draft.from = account.email.lowercased()   // a conversation in another account: answered from it
+            }
         }
         // Your default signature from your main address; an alias's own (imported) signature from that alias.
-        draft.signatureID = draft.from != defaultAlias?.id ? (draft.from.flatMap { signatures.forAddress($0)?.id } ?? signatures.defaultID)
-                                                           : signatures.defaultID
+        draft.signatureID = defaultSignature(from: draft.from)
         return draft
     }
 
@@ -1282,7 +1524,7 @@ final class MailStore {
             let addressed = Set(current.messages.filter { !$0.isFromMe }.flatMap(\.to).map { $0.email.lowercased() })
             if let alias = aliases.first(where: { addressed.contains($0.id) }) { draft.from = alias.id }
             draft.subject = current.subject.lowercased().hasPrefix("fwd:") ? current.subject : "Fwd: " + current.subject
-            draft.signatureID = signatures.defaultID
+            draft.signatureID = defaultSignature(from: draft.from)
             for file in current.latest.attachments where file.contentID == nil {
                 var data = file.data
                 if data == nil, isSignedIn { data = try? await gmail.attachment(file) }
@@ -1354,9 +1596,18 @@ final class MailStore {
             let raw = try await prepare(draft, forDraft: true).raw
             let id = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
             if let id {
-                try await gmail.updateDraft(id, raw: raw, threadID: draft.replyTo?.id)
+                let saved = try await gmail.updateDraft(id, raw: raw, threadID: draft.replyTo?.id, from: draft.from)
+                if saved != id {   // moved to another account (its From changed)
+                    lastSavedDraftID = saved
+                    if self.draft != nil {
+                        suppressAutosave = true
+                        self.draft?.gmailDraftID = saved
+                        suppressAutosave = false
+                    }
+                    return saved
+                }
             } else {
-                let new = try await gmail.createDraft(raw: raw, threadID: draft.replyTo?.id)
+                let new = try await gmail.createDraft(raw: raw, threadID: draft.replyTo?.id, from: draft.from)
                 lastSavedDraftID = new
                 if self.draft != nil {
                     suppressAutosave = true
@@ -1563,7 +1814,7 @@ final class MailStore {
         do {
             if tracksEachPerson(draft) { return try await deliverPerPerson(draft) }
             let email = try await prepare(draft)
-            let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id)
+            let sent = try await gmail.send(raw: email.raw, threadID: draft.replyTo?.id, from: draft.from)
             if let trackID = email.trackID {
                 tracker.remember(messageID: sent.message, thread: sent.thread, trackID: trackID, notify: draft.notify, subject: draft.subject,
                                  to: Self.names(draft.to))
@@ -1581,12 +1832,14 @@ final class MailStore {
     /// A tracked email to more than one person goes as one copy each (same To, Cc and Message-ID; each with its own
     /// tracking image) so each person's opens show separately. Needs Gmail's full access (SMTP); without it, one image.
     func tracksEachPerson(_ draft: Draft) -> Bool {
-        draft.track && isSignedIn && auth.hasFullMailAccess && Self.people(draft.to).count + Self.people(draft.cc).count > 1
+        draft.track && isSignedIn && (auth.hasFullMailAccess || gmail.sendsWithPassword(draft.from))
+            && Self.people(draft.to).count + Self.people(draft.cc).count > 1
     }
 
     /// Whether a tracked group email could be tracked per person if you signed in again (for a hint in compose).
     func couldTrackEachPerson(_ draft: Draft) -> Bool {
-        draft.track && isSignedIn && !auth.hasFullMailAccess && Self.people(draft.to).count + Self.people(draft.cc).count > 1
+        draft.track && isSignedIn && !auth.hasFullMailAccess && !gmail.sendsWithPassword(draft.from)
+            && Self.people(draft.to).count + Self.people(draft.cc).count > 1
     }
 
     private func deliverPerPerson(_ draft: Draft) async throws -> String? {
@@ -1610,12 +1863,17 @@ final class MailStore {
             copies.append((raw, group.emails))
             people.append(RecipientTracking(trackID: trackID, name: group.name, email: group.emails.joined(separator: ", ")))
         }
-        try await GmailSMTP.send(copies, from: from.email, account: auth.email ?? from.email, token: try await auth.token())
+        if gmail.sendsWithPassword(from.email) {
+            try await gmail.send(copies: copies, from: from.email)
+        } else {
+            try await GmailSMTP.send(copies, from: from.email, account: auth.email ?? from.email, token: try await auth.token())
+        }
         // Gmail files one copy in Sent (they share a Message-ID): find it to show the tracking on.
         var sent: (id: String, thread: String)?
         for attempt in 0..<8 {
             if attempt > 0 { try? await Task.sleep(for: .seconds(1)) }
-            if let found = try? await gmail.messages("rfc822msgid:\(messageID.trimmingCharacters(in: CharacterSet(charactersIn: "<>")))").first {
+            if let found = try? await gmail.messages("rfc822msgid:\(messageID.trimmingCharacters(in: CharacterSet(charactersIn: "<>")))",
+                                                     from: from.email).first {
                 sent = found
                 break
             }
@@ -1710,8 +1968,10 @@ final class MailStore {
         guard isSignedIn else { return }
         // Muted (and blocked) senders don't count.
         let count = switch badgeCount {
-        case .allUnread: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && !isQuiet($0) }.map(\.id)).count
-        case .newOnly: Set((threads(in: .inbox) + starredThreads).filter { $0.isUnread && $0.date > lastLooked && !isQuiet($0) }.map(\.id)).count
+        case .allUnread: Set((threads(in: .inbox, everyAccount: true) + starred(everyAccount: true))
+                .filter { $0.isUnread && !isQuiet($0) }.map(\.id)).count
+        case .newOnly: Set((threads(in: .inbox, everyAccount: true) + starred(everyAccount: true))
+                .filter { $0.isUnread && $0.date > lastLooked && !isQuiet($0) }.map(\.id)).count
         }
         #if os(macOS)
         NSApp.dockTile.badgeLabel = count > 0 ? "\(count)" : nil
@@ -1760,7 +2020,7 @@ final class MailStore {
         #if os(iOS)
         if instantMail, UserDefaults.standard.bool(forKey: "pushRegistered") { return }   // the server already told you
         #endif
-        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen && !isQuiet($0) }
+        let fresh = inbox.filter { $0.isUnread && !$0.latest.isFromMe && $0.latest.date.timeIntervalSince1970 > seen && !isQuiet($0) && inFocus($0) }
             .sorted { $0.date > $1.date }
         guard !fresh.isEmpty else { return }
         if fresh.count > 5 {
@@ -1946,7 +2206,9 @@ final class MailStore {
     var handoffThread: MailThread? { handoffDraftID == nil ? selected : nil }
 
     /// Gmail on the web, for a device without Dew Mail.
-    static func gmailWebURL(thread id: String) -> URL? { URL(string: "https://mail.google.com/mail/u/0/#all/\(id)") }
+    static func gmailWebURL(thread id: String) -> URL? {
+        MailAccount.key(of: id).isEmpty ? URL(string: "https://mail.google.com/mail/u/0/#all/\(id)") : nil   // other accounts have no web link
+    }
 
     /// Carrying on from another device.
     func continueActivity(_ activity: NSUserActivity) {
@@ -1980,10 +2242,10 @@ final class MailStore {
                 let existing = draft.gmailDraftID ?? self.draft?.gmailDraftID ?? lastSavedDraftID
                 let id: String
                 if let existing {
-                    try await gmail.updateDraft(existing, raw: email.raw, threadID: draft.replyTo?.id)   // the same draft, now scheduled
-                    id = existing
+                    // the same draft, now scheduled
+                    id = try await gmail.updateDraft(existing, raw: email.raw, threadID: draft.replyTo?.id, from: draft.from)
                 } else {
-                    id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id)
+                    id = try await gmail.createDraft(raw: email.raw, threadID: draft.replyTo?.id, from: draft.from)
                 }
                 await finishedWithDraft(draft, keep: id)   // any other copies of this reply go
                 draftList.removeAll { $0.id == id }
@@ -2029,6 +2291,8 @@ final class MailStore {
             }
             scheduled.removeAll { $0.id == item.id }
             await arrived(sent.thread)
+        } catch IMAPMailbox.MailboxError.notFound {
+            scheduled.removeAll { $0.id == item.id }
         } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
             scheduled.removeAll { $0.id == item.id }
         } catch {
@@ -2153,7 +2417,7 @@ final class MailStore {
         case deleteForever(String)
         case deleteDraft(String)
 
-        func apply(_ gmail: GmailAPI) async throws {
+        func apply(_ gmail: MailHub) async throws {
             switch self {
             case .modify(let id, let add, let remove): try await gmail.modify(id, add: add, remove: remove)
             case .trash(let id): try await gmail.trash(id)
@@ -2198,6 +2462,8 @@ final class MailStore {
                 let count = waitingChanges.count
                 status = count == 1 ? "Offline: 1 change waiting for Gmail" : "Offline: \(count) changes waiting for Gmail"
                 return false
+            } catch IMAPMailbox.MailboxError.notFound {
+                // Already gone from the account.
             } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
                 // Already gone in Gmail (deleted elsewhere): nothing left to do.
             } catch {

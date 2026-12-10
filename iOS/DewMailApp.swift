@@ -11,8 +11,20 @@ struct DewMailApp: App {
 
     var body: some Scene {
         WindowGroup {
-            PhoneMail().environment(store)
-                .modifier(HandoffModifier(store: store))
+            if let page = UserDefaults.standard.string(forKey: "DewMailSettingsPage") {
+                // Debug: `-DewMailSettingsPage account` shows just that Settings page (screenshots).
+                NavigationStack {
+                    if page.hasPrefix("account:") {   // `account:` the main account, `account:<id>` another
+                        AccountDetailView(key: String(page.dropFirst(8)))
+                    } else {
+                        SettingsView.page(page).navigationTitle("Account")
+                    }
+                }
+                .environment(store)
+            } else {
+                PhoneMail().environment(store)
+                    .modifier(HandoffModifier(store: store))
+            }
         }
         .onChange(of: phase) {
             if phase == .active { store.lookedAtInbox(); store.cameForward() }
@@ -164,6 +176,7 @@ struct PhoneMail: View {
         .sheet(isPresented: $store.isComposing, onDismiss: { if store.draft != nil { store.closeDraft() } }) { ComposeView() }
         .sheet(isPresented: $store.showsSettings) {
             NavigationStack {
+                // Debug: `-DewMailSettingsPage account` opens straight on a page (screenshots).
                 SettingsView().navigationTitle("Settings")
                     .toolbar { Button("Done") { store.showsSettings = false } }
             }

@@ -28,7 +28,10 @@ struct Signature: Codable, Identifiable, Hashable {
 @MainActor @Observable
 final class SignatureBook {
     private(set) var all: [Signature] = []
+    /// The main account's default.
     private(set) var defaultID: Signature.ID?
+    /// Other accounts' defaults, by their address ("none" for no signature).
+    private(set) var accountDefaults: [String: String] = [:]
 
     @ObservationIgnored private let cloud = NSUbiquitousKeyValueStore.default
 
@@ -39,6 +42,27 @@ final class SignatureBook {
     func load() {
         all = (cloud.data(forKey: "signatures")).flatMap { try? JSONDecoder().decode([Signature].self, from: $0) } ?? []
         defaultID = cloud.string(forKey: "defaultSignature").flatMap(UUID.init(uuidString:))
+        accountDefaults = cloud.dictionary(forKey: "accountSignatures") as? [String: String] ?? [:]
+    }
+
+    /// An account's signatures: ones made for its address (or imported from it). The main account also has the ones
+    /// made before accounts had their own.
+    func signatures(for addresses: Set<String>, isMain: Bool) -> [Signature] {
+        all.filter { signature in
+            guard let email = signature.email?.lowercased() else { return isMain }
+            return addresses.contains(email)
+        }
+    }
+
+    /// Another account's default signature: the one you picked, else its own imported one.
+    func defaultID(forAccount email: String) -> Signature.ID? {
+        if let chosen = accountDefaults[email.lowercased()] { return UUID(uuidString: chosen) }   // "none" → nil
+        return forAddress(email)?.id
+    }
+
+    func makeDefault(_ id: Signature.ID?, forAccount email: String) {
+        accountDefaults[email.lowercased()] = id?.uuidString ?? "none"
+        store()
     }
 
     func save(_ signature: Signature) {
@@ -91,5 +115,6 @@ final class SignatureBook {
     private func store() {
         cloud.set(try? JSONEncoder().encode(all), forKey: "signatures")
         cloud.set(defaultID?.uuidString, forKey: "defaultSignature")
+        cloud.set(accountDefaults, forKey: "accountSignatures")
     }
 }
