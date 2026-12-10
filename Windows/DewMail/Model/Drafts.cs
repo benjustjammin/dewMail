@@ -28,10 +28,13 @@ public sealed class Draft
     public bool Track { get; set; }
     public bool Notify { get; set; } = true;
     public List<OutgoingFile> Attachments { get; set; } = [];
+    /// Pictures placed in what you've written (by Content-ID; the ones still in BodyHtml go out with it).
+    public Dictionary<string, InlinePicture> Pictures { get; set; } = [];
     /// The Gmail draft it's saved as (autosaved while you write, so it's on your other devices too).
     public string? GmailDraftID { get; set; }
 
-    public bool IsEmpty => To.Trim().Length == 0 && Subject.Length == 0 && Text.Trim().Length == 0 && Attachments.Count == 0;
+    public bool IsEmpty => To.Trim().Length == 0 && Subject.Length == 0 && Text.Trim().Length == 0 && Attachments.Count == 0
+        && !BodyHtml.Contains("cid:", StringComparison.Ordinal);
 }
 
 /// A file going out with an email.
@@ -71,7 +74,7 @@ public sealed record DraftInfo(DraftSummary Summary, string MessageID, Dictionar
 
 /// A draft fetched to carry on writing.
 public sealed record FetchedDraft(string Id, string? ThreadID, string To, string Cc, string Bcc, string Subject, string? BodyHtml,
-    string Text, Dictionary<string, string> Settings, string From, List<MailAttachment> Attachments);
+    string Text, Dictionary<string, string> Settings, string From, List<MailAttachment> Attachments, List<MailAttachment> Pictures);
 
 /// An email waiting to go at a set time. The email itself is a Gmail draft (so every device has it); its header says
 /// when it goes, and whichever device is running then sends it.

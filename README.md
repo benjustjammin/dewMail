@@ -85,7 +85,7 @@ bin/x64/Debug/net10.0-windows10.0.22621.0/DewMail.exe            # add --sample 
 
 Releases are made with `pwsh Windows/release.ps1 "what's new" -Publish` (with a `GITHUB_TOKEN`): it builds and packs
 the next version with [Velopack](https://velopack.io) and uploads it as a GitHub pre-release tagged `win-<version>`, so
-the Mac's download link (the latest release) is never a Windows one. Installed copies check for a new version daily,
+the Mac's download link (the latest release) is never a Windows one. Installed copies check for a new version each time they open (and daily while open),
 download it quietly and use it the next time they open (Settings → Account → Check for Updates does it now). Without
 `-Publish` it only packs, into `Windows/Releases`. `Windows/install.ps1` is a by-hand install for quick local builds.
 

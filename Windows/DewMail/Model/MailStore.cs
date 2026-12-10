@@ -363,6 +363,8 @@ public sealed partial class MailStore
             await Tracker.FixNamesAsync(Gmail.ToHeaderAsync);   // once: names, not addresses, in older records' "to"
             var (_, announce) = await Tracker.RefreshAsync();
             ApplyTracking();
+            await Senders.SyncAsync();   // blocked and muted senders, from your other devices
+            BinBlocked();
             Notify();
             foreach (var (messageID, kind) in announce)
             {
@@ -423,6 +425,7 @@ public sealed partial class MailStore
             Error = null;
             Status = null;
             retrySoon = false;
+            BinBlocked();
             AnnounceNewMail();
             if (SearchText.Trim() is { Length: > 0 } query && !IsSearching) _ = SearchAsync(query);
             SaveCache();

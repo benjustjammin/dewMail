@@ -28,7 +28,8 @@ public sealed partial class MailStore
     public void UpdateBadge()
     {
         if (!IsSignedIn) return;
-        var inbox = ThreadsIn(Mailbox.Inbox).Concat(StarredThreads).Where(t => t.IsUnread);
+        // Muted (and blocked) senders don't count.
+        var inbox = ThreadsIn(Mailbox.Inbox).Concat(StarredThreads).Where(t => t.IsUnread && !IsQuiet(t));
         if (BadgeNewOnly) inbox = inbox.Where(t => t.Date > lastLooked);
         Notifications.Badge(ShowBadge ? inbox.Select(t => t.Id).Distinct().Count() : 0);
     }
@@ -42,7 +43,7 @@ public sealed partial class MailStore
         var newest = inbox.Count > 0 ? inbox.Max(t => t.Latest.Date.ToUnixTimeMilliseconds() / 1000.0) : DateTimeOffset.Now.ToUnixTimeSeconds();
         Settings.Set("mailSeenUpTo", Math.Max(seen, newest));
         if (seen <= 0 || !NotifyNewMail) return;
-        var fresh = inbox.Where(t => t.IsUnread && !t.Latest.IsFromMe && t.Latest.Date.ToUnixTimeMilliseconds() / 1000.0 > seen)
+        var fresh = inbox.Where(t => t.IsUnread && !t.Latest.IsFromMe && t.Latest.Date.ToUnixTimeMilliseconds() / 1000.0 > seen && !IsQuiet(t))
             .OrderByDescending(t => t.Date).ToList();
         if (fresh.Count == 0) return;
         if (fresh.Count > 5) Notifications.Summary(fresh.Count, fresh.Select(t => t.Correspondent.DisplayName));

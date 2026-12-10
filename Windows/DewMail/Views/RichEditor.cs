@@ -14,10 +14,18 @@ namespace DewMail.Views;
 public sealed class RichEditor
 {
     public sealed record FormatState(bool Bold, bool Italic, bool Underline, string? List);
-    public sealed record Content(string Html, string Text, List<string> Links);
+    public sealed record Content(string Html, string Text, List<string> Links, List<string>? Pictures = null);
 
     public WebView2 View { get; } = new() { MinHeight = 60, DefaultBackgroundColor = Colors.Transparent };
     public Content Current { get; private set; } = new("", "", []);
+
+    /// The pictures it knows (by Content-ID): pasted, added, or a reopened draft's.
+    readonly Dictionary<string, InlinePicture> pictures = [];
+    readonly List<InlinePicture> unsentPictures = [];
+    /// A picture was put in (the draft keeps it, to go out with the email).
+    public event Action<InlinePicture>? PictureAdded;
+    /// A pasted picture couldn't be read.
+    public event Action<string>? Problem;
 
     /// What you wrote changed (Current has it).
     public event Action? Changed;
@@ -71,6 +79,7 @@ public sealed class RichEditor
         web.NavigationCompleted += (_, _) =>
         {
             ready = true;
+            SendPictures();
             if (pending != null) { Set(pending); pending = null; }
             if (focusWhenReady) Focus();
         };
@@ -79,7 +88,7 @@ public sealed class RichEditor
 
     string Page(bool dark) => $$"""
         <!doctype html><html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">
         <style>
           html, body { margin: 0; height: 100%; background: {{background}}; }
           #ed { box-sizing: border-box; min-height: 100%; padding: 4px 5px 12px; outline: none;
@@ -87,6 +96,8 @@ public sealed class RichEditor
                 word-wrap: break-word; overflow-wrap: anywhere; }
           #ed a { color: {{(dark ? "#6fa8ff" : "#2a6fe8")}}; }
           #ed ul, #ed ol { margin: 4px 0; padding-left: 22px; }
+          #ed img { max-width: 100%; height: auto; vertical-align: bottom; border-radius: 2px; }
+          #ed img.dew-picked { outline: 2px solid #2973f2; outline-offset: 1px; }
           ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: rgba(127,127,127,.35); border-radius: 4px; }
         </style></head><body><div id="ed" contenteditable="true" spellcheck="true"></div></body></html>
         """;
@@ -97,6 +108,64 @@ public sealed class RichEditor
         Current = Current with { Html = html };
         if (!ready) { pending = html; return; }
         _ = View.CoreWebView2.ExecuteScriptAsync($"dew.set({JsonSerializer.Serialize(html)})");
+    }
+
+    /// Pictures an email already has (a reopened draft, a reply popped out): before Set, so its pictures show.
+    public void AddPictures(IEnumerable<InlinePicture> list)
+    {
+        foreach (var picture in list)
+        {
+            if (!pictures.TryAdd(picture.Id, picture)) continue;
+            unsentPictures.Add(picture);
+        }
+        if (ready) SendPictures();
+    }
+
+    void SendPictures()
+    {
+        if (unsentPictures.Count == 0 || closed) return;
+        var map = unsentPictures.ToDictionary(p => p.Id, p => new { src = p.DataUrl, pw = p.PixelWidth, ph = p.PixelHeight, w = p.StartWidth });
+        unsentPictures.Clear();
+        _ = View.CoreWebView2.ExecuteScriptAsync($"dew.pictures({JsonSerializer.Serialize(map)})");
+    }
+
+    /// Puts a picture (a file's or the clipboard's contents) where the cursor is, prepared for an email.
+    public async Task InsertPictureAsync(byte[] data)
+    {
+        if (await InlinePicture.MakeAsync(data) is not { } picture)
+        {
+            Problem?.Invoke("That picture couldn't be read. Try a JPEG or PNG, or attach it instead.");
+            return;
+        }
+        AddPictures([picture]);
+        PictureAdded?.Invoke(picture);
+        if (!ready || closed) return;
+        View.Focus(FocusState.Programmatic);
+        await View.CoreWebView2.ExecuteScriptAsync($"dew.insertPicture({JsonSerializer.Serialize(picture.Id)}, {picture.StartWidth})");
+    }
+
+    /// A picture's own menu: its size (Small to Full Width) or Remove Picture.
+    void PictureMenu(int width, double x, double y)
+    {
+        var menu = new MenuFlyout();
+        var chose = false;
+        foreach (var (title, size) in InlinePicture.Sizes)
+        {
+            var item = new RadioMenuFlyoutItem { Text = title, GroupName = "size", IsChecked = width == size };
+            item.Click += (_, _) => { chose = true; Run($"dew.pictureWidth({size})"); };
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var remove = new MenuFlyoutItem { Text = "Remove Picture", Icon = new FontIcon { Glyph = "" } };
+        remove.Click += (_, _) => { chose = true; Run("dew.removePicture()"); };
+        menu.Items.Add(remove);
+        menu.Closed += (_, _) => { if (!chose) Run("dew.pictureWidth(0)"); };   // just the highlight off
+        menu.ShowAt(View, new Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowOptions { Position = new Windows.Foundation.Point(x, y) });
+    }
+
+    void Run(string code)
+    {
+        if (ready && !closed) _ = View.CoreWebView2.ExecuteScriptAsync(code);
     }
 
     /// Reads what's there now (before sending or saving, so the last few keystrokes aren't missed).
@@ -151,6 +220,14 @@ public sealed class RichEditor
                 case "later": LaterRequested?.Invoke(); break;
                 case "escape": EscapeRequested?.Invoke(); break;
                 case "link": LinkRequested?.Invoke(root.TryGetProperty("url", out var url) ? url.GetString() : null); break;
+                case "pastePicture":
+                    var dataUrl = root.GetProperty("data").GetString() ?? "";
+                    var comma = dataUrl.IndexOf(',');
+                    if (comma > 0) _ = InsertPictureAsync(Convert.FromBase64String(dataUrl[(comma + 1)..]));
+                    break;
+                case "picture":
+                    PictureMenu(root.GetProperty("width").GetInt32(), root.GetProperty("x").GetDouble(), root.GetProperty("y").GetDouble());
+                    break;
             }
         }
         catch { }
@@ -163,7 +240,8 @@ public sealed class RichEditor
             using var doc = JsonDocument.Parse(json);
             var r = doc.RootElement;
             return new Content(r.GetProperty("html").GetString() ?? "", r.GetProperty("text").GetString() ?? "",
-                r.GetProperty("links").EnumerateArray().Select(l => l.GetString() ?? "").Where(l => l.Length > 0).ToList());
+                r.GetProperty("links").EnumerateArray().Select(l => l.GetString() ?? "").Where(l => l.Length > 0).ToList(),
+                r.TryGetProperty("pictures", out var used) ? used.EnumerateArray().Select(p => p.GetString() ?? "").ToList() : []);
         }
         catch { return null; }
     }
@@ -178,9 +256,12 @@ public sealed class RichEditor
           var attr = function (s) { return esc(s).replace(/"/g, '&quot;'); };
           var okHref = function (h) { return /^(https?:|mailto:)/i.test(h || ''); };
 
-          // The tidy HTML (only what an email needs), its plain text, and its links.
-          function tidy(root) {
-            var links = [], seen = {};
+          // Pictures placed in what's written, by Content-ID: { src (data:), pw, ph } (given by the app).
+          var pics = {};
+          // The tidy HTML (only what an email needs), its plain text, its links and its pictures. forEditor: pictures
+          // as themselves (to show here); otherwise as cid: (the email's own form).
+          function tidy(root, forEditor) {
+            var links = [], seen = {}, used = [];
             var addLink = function (u) { if (/^https?:/i.test(u) && !seen[u]) { seen[u] = 1; links.push(u); } };
             var text = '';
             var nl = function () { if (text && !/\n$/.test(text)) { text += '\n'; } };
@@ -204,7 +285,19 @@ public sealed class RichEditor
                 if (n.nodeType !== 1) { return; }
                 var t = n.tagName;
                 if (t === 'BR') { out += '<br>'; text += '\n'; return; }
-                if (t === 'STYLE' || t === 'SCRIPT' || t === 'TITLE' || t === 'HEAD' || t === 'IMG') { return; }
+                if (t === 'IMG') {
+                  var src = n.getAttribute('src') || '';
+                  var id = n.getAttribute('data-dew') || (/^cid:/i.test(src) ? src.slice(4) : null);
+                  var p = id && pics[id];
+                  if (!p) { return; }   // only pictures of ours (anything else pasted in would load from the internet)
+                  var w = Math.max(24, Math.min(640, Math.round(+n.getAttribute('width') || p.w)));
+                  var h = Math.round(w * p.ph / p.pw);
+                  var size = '" width="' + w + '" height="' + h + '" style="max-width:100%;height:auto" alt="">';
+                  if (forEditor) { out += '<img data-dew="' + attr(id) + '" src="' + p.src + size; }
+                  else { out += '<img src="cid:' + attr(id) + size; if (used.indexOf(id) < 0) { used.push(id); } }
+                  return;
+                }
+                if (t === 'STYLE' || t === 'SCRIPT' || t === 'TITLE' || t === 'HEAD') { return; }
                 if (BLOCK[t] || t === 'UL' || t === 'OL' || t === 'LI') { out += inline(n, inLink) + '<br>'; text += '\n'; return; }
                 var inner = inline(n, inLink || t === 'A');
                 if (t === 'B' || t === 'STRONG') { out += '<b>' + inner + '</b>'; }
@@ -261,7 +354,7 @@ public sealed class RichEditor
               return out;
             }
             var html = children(root, 0, false);
-            return { html: html, text: text.replace(/\n+$/, ''), links: links };
+            return { html: html, text: text.replace(/\n+$/, ''), links: links, pictures: used };
           }
 
           var ed, saved = null, timer = null;
@@ -314,13 +407,34 @@ public sealed class RichEditor
             // Pasting: the words and their basic formatting, without the source's fonts and colours.
             ed.addEventListener('paste', function (e) {
               e.preventDefault();
+              // A screenshot, a copied picture or a copied picture file (with no words alongside): it goes in as a
+              // picture (the app prepares it, then puts it where the cursor is).
+              var plain = e.clipboardData.getData('text/plain') || '';
+              var images = Array.prototype.filter.call(e.clipboardData.files || [], function (f) { return /^image\//i.test(f.type); });
+              if (images.length && !plain.trim()) {
+                save();
+                images.forEach(function (file) {
+                  var reader = new FileReader();
+                  reader.onload = function () { post({ kind: 'pastePicture', data: reader.result }); };
+                  reader.readAsDataURL(file);
+                });
+                return;
+              }
               var html = e.clipboardData.getData('text/html');
               if (html) {
                 var doc = new DOMParser().parseFromString(html, 'text/html');
-                document.execCommand('insertHTML', false, tidy(doc.body).html);
+                document.execCommand('insertHTML', false, tidy(doc.body, true).html);
               } else {
                 document.execCommand('insertText', false, e.clipboardData.getData('text/plain'));
               }
+            });
+            // A picture's own menu (its size, or take it out), from the app.
+            ed.addEventListener('contextmenu', function (e) {
+              if (!e.target || e.target.tagName !== 'IMG' || !e.target.getAttribute('data-dew')) { return; }
+              e.preventDefault();
+              picked = e.target;
+              picked.classList.add('dew-picked');
+              post({ kind: 'picture', width: +picked.getAttribute('width') || 0, x: e.clientX, y: e.clientY });
             });
             // Files dropped on the words would open them here: they're for attaching (drop them on the rest of the window).
             document.addEventListener('dragover', function (e) { if (e.dataTransfer.types.indexOf('Files') >= 0) { e.preventDefault(); e.dataTransfer.dropEffect = 'none'; } });
@@ -339,12 +453,38 @@ public sealed class RichEditor
             });
           });
 
+          var picked = null;
+          function unpick() { if (picked) { picked.classList.remove('dew-picked'); } picked = null; }
+
           window.dew = {
             set: function (html) {
               var doc = new DOMParser().parseFromString(html || '', 'text/html');
-              ed.innerHTML = tidy(doc.body).html;
+              ed.innerHTML = tidy(doc.body, true).html;
               state();
             },
+            // The pictures this email has (before its HTML goes in, so its cid: pictures show).
+            pictures: function (map) { for (var id in map) { pics[id] = map[id]; } },
+            // A new picture, where the cursor was.
+            insertPicture: function (id, w) {
+              var p = pics[id];
+              if (!p) { return; }
+              restore();
+              var h = Math.round(w * p.ph / p.pw);
+              document.execCommand('insertHTML', false, '<img data-dew="' + attr(id) + '" src="' + p.src + '" width="' + w + '" height="' + h
+                + '" style="max-width:100%;height:auto" alt="">');
+              save(); changed();
+            },
+            // From the picture's menu: a new width (0: just closed), or out it goes.
+            pictureWidth: function (w) {
+              if (picked && w > 0) {
+                var p = pics[picked.getAttribute('data-dew')];
+                picked.setAttribute('width', w);
+                if (p) { picked.setAttribute('height', Math.round(w * p.ph / p.pw)); }
+                changed();
+              }
+              unpick();
+            },
+            removePicture: function () { if (picked) { picked.remove(); changed(); } unpick(); },
             get: content,
             cmd: command,
             focus: function () {

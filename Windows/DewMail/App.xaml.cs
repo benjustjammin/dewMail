@@ -20,6 +20,9 @@ public partial class App : Application
     {
         // `DewMail.exe --sample`: sample mail only, never touches Gmail (screenshots and trying the design).
         MailStore.SampleOnly = Environment.GetCommandLineArgs().Contains("--sample");
+#if DEBUG
+        if (DebugTests.Run(Environment.GetCommandLineArgs())) return;   // checks without a window
+#endif
         HtmlMessage.Tidy();
         Notifications.Register();
         window = new MainWindow(Notifications.LaunchedFor());

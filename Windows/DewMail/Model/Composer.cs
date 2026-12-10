@@ -14,7 +14,8 @@ public static class Composer
 
     public static byte[] Compose(Person from, List<Person> to, List<Person> cc, List<Person> bcc, string subject, string bodyHtml,
         string bodyText, string? signature, Quote? quote, string? inReplyTo, string? trackID, List<string> links, string host,
-        List<OutgoingFile> attachments, IEnumerable<string>? extraHeaders = null, string? messageID = null)
+        List<OutgoingFile> attachments, IEnumerable<string>? extraHeaders = null, string? messageID = null,
+        IEnumerable<InlinePicture>? pictures = null)
     {
         var sender = from.Name.Length == 0 ? from.Email : $"{GmailApi.EncodeHeader(from.Name)} <{from.Email}>";
         var lines = new List<string>
@@ -61,14 +62,36 @@ public static class Composer
         if (trackID != null) htmlText += $"<img src=\"https://{host}/o/{trackID}.gif\" width=\"1\" height=\"1\" alt=\"\" style=\"border:0\">";
 
         var boundary = "dew-" + GoogleAuth.RandomString(12);
+        var htmlPart = new List<string>
+        {
+            "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "",
+            Base64Lines(Encoding.UTF8.GetBytes("<div dir=\"ltr\">" + htmlText + "</div>")),
+        };
+        // Pictures in what you wrote: the HTML and the pictures it shows travel together (multipart/related). Only the
+        // ones still in it, once each.
+        var shown = (pictures ?? []).Where(p => bodyHtml.Contains("cid:" + p.Id, StringComparison.Ordinal)).DistinctBy(p => p.Id).ToList();
+        if (shown.Count > 0)
+        {
+            var related = "dew-" + GoogleAuth.RandomString(12);
+            var part = new List<string> { $"Content-Type: multipart/related; boundary=\"{related}\"", "", $"--{related}" };
+            part.AddRange(htmlPart);
+            foreach (var picture in shown)
+            {
+                var name = GmailApi.EncodeHeader(picture.FileName).Replace("\"", "'");
+                part.AddRange([$"--{related}", $"Content-Type: {picture.MimeType}; name=\"{name}\"", "Content-Transfer-Encoding: base64",
+                    $"Content-ID: <{picture.Id}>", $"Content-Disposition: inline; filename=\"{name}\"", "", Base64Lines(picture.Data)]);
+            }
+            part.Add($"--{related}--");
+            htmlPart = part;
+        }
         var alternative = new List<string>
         {
             $"Content-Type: multipart/alternative; boundary=\"{boundary}\"", "",
             $"--{boundary}", "Content-Type: text/plain; charset=utf-8", "Content-Transfer-Encoding: base64", "", Base64Lines(Encoding.UTF8.GetBytes(plainText)),
-            $"--{boundary}", "Content-Type: text/html; charset=utf-8", "Content-Transfer-Encoding: base64", "",
-            Base64Lines(Encoding.UTF8.GetBytes("<div dir=\"ltr\">" + htmlText + "</div>")),
-            $"--{boundary}--",
+            $"--{boundary}",
         };
+        alternative.AddRange(htmlPart);
+        alternative.Add($"--{boundary}--");
         if (attachments.Count == 0) lines.AddRange(alternative);
         else
         {

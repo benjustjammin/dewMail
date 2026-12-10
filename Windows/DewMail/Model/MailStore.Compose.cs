@@ -316,6 +316,16 @@ public sealed partial class MailStore
                 try { draft.Attachments.Add(new OutgoingFile { Name = file.Name, Type = file.Type, Data = await Gmail.AttachmentAsync(file) }); }
                 catch { }
             }
+            // Pictures in what you wrote, back where they were (the body refers to each by its Content-ID).
+            foreach (var file in fetched.Pictures)
+            {
+                try
+                {
+                    var data = file.Data ?? await Gmail.AttachmentAsync(file);
+                    if (await InlinePicture.ReopenedAsync(data, file.Type, file.ContentID!) is { } picture) draft.Pictures[picture.Id] = picture;
+                }
+                catch { }
+            }
             Restore(draft);
         }
         catch (Exception error)
@@ -429,7 +439,7 @@ public sealed partial class MailStore
         var raw = Composer.Compose(FromPerson(draft), PeopleIn(draft.To), PeopleIn(draft.Cc), includeBcc ? PeopleIn(draft.Bcc) : [],
             draft.Subject, draft.BodyHtml, draft.Text, Signatures.Find(draft.SignatureID)?.Html, quote, draft.Answering?.MessageID, trackID,
             draft.Links, Tracker.Host, draft.Attachments,
-            forDraft || sendAt != null ? [DraftSettingsHeader(draft, sendAt, trackID)] : null, messageID);
+            forDraft || sendAt != null ? [DraftSettingsHeader(draft, sendAt, trackID)] : null, messageID, draft.Pictures.Values);
         if (raw.Length > 34_000_000) throw new InvalidOperationException("Attachments are too big for Gmail (25 MB in all). Try fewer, or share a link instead.");
         return (raw, trackID);
     }

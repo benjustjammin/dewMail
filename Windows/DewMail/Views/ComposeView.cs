@@ -66,6 +66,9 @@ public sealed class ComposeView
         editor.LaterRequested += ToggleLater;
         editor.EscapeRequested += () => _ = CloseAsync();
         editor.LinkRequested += url => _ = AskLinkAsync(url);
+        // A picture pasted or added: kept with the draft, to go out inside the email.
+        editor.PictureAdded += picture => { if (Shown != null) Shown.Pictures[picture.Id] = picture; };
+        editor.Problem += text => ShowProblem(text);
         Build();
     }
 
@@ -90,6 +93,7 @@ public sealed class ComposeView
         loading = true;
         showingCopies = draft.Cc.Length > 0 || draft.Bcc.Length > 0;
         BuildFields();
+        editor.AddPictures(draft.Pictures.Values);   // first, so the pictures in what it says show
         editor.Set(draft.BodyHtml);
         loading = false;
         headerText.Text = inline ? "Reply to " + MailStore.Names(draft.To)
@@ -450,6 +454,22 @@ public sealed class ComposeView
         Rule();
         Add("", "Add link (Ctrl+K)", false, () => _ = AskLinkAsync(null));
         Add("\uE75C", "Clear formatting (Ctrl+\\)", false, () => editor.Command("clear"));
+        Rule();
+        Add("", "Add a picture (or paste one)", false, () => _ = PickPicturesAsync());
+    }
+
+    /// The picture button: pictures from files, each put in where the cursor is.
+    async Task PickPicturesAsync()
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.PicturesLibrary, ViewMode = PickerViewMode.Thumbnail };
+        foreach (var type in new[] { ".jpg", ".jpeg", ".png", ".gif", ".heic", ".heif", ".webp", ".bmp", ".tif", ".tiff" }) picker.FileTypeFilter.Add(type);
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WindowHandle());
+        var files = await picker.PickMultipleFilesAsync();
+        foreach (var file in files)
+        {
+            try { await editor.InsertPictureAsync(await File.ReadAllBytesAsync(file.Path)); }
+            catch (Exception error) { ShowProblem($"Couldn't add {file.Name}: {error.Message}"); }
+        }
     }
 
     /// The link prompt.
@@ -496,7 +516,7 @@ public sealed class ComposeView
             });
         }
         attachments.Visibility = draft.Attachments.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var total = draft.Attachments.Sum(a => (long)a.Data.Length);
+        var total = draft.Attachments.Sum(a => (long)a.Data.Length) + draft.Pictures.Values.Sum(p => (long)p.Data.Length);
         ShowProblem(total > 25_000_000 ? "That's over Gmail's 25 MB limit; take something off before sending." : null);
     }
 
@@ -673,7 +693,8 @@ public sealed class ComposeView
     void UpdateSend()
     {
         if (sendPill == null || Shown is not { } draft) return;
-        var ready = !sending && draft.To.Trim().Length > 0 && draft.Text.Trim().Length > 0;
+        // Something to say: words, or just a picture.
+        var ready = !sending && draft.To.Trim().Length > 0 && (draft.Text.Trim().Length > 0 || draft.BodyHtml.Contains("cid:", StringComparison.Ordinal));
         sendPill.Opacity = ready ? 1 : 0.45;
         sendPill.IsHitTestVisible = ready;
     }
@@ -842,7 +863,7 @@ public sealed class ComposeView
     async Task SendAsync()
     {
         if (sending || await FlushAsync() is not { } draft) return;
-        if (draft.To.Trim().Length == 0 || draft.Text.Trim().Length == 0) return;
+        if (draft.To.Trim().Length == 0 || (draft.Text.Trim().Length == 0 && !draft.BodyHtml.Contains("cid:", StringComparison.Ordinal))) return;
         sending = true;
         ShowProblem(null);
         BuildBottomBar();

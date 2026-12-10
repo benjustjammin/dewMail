@@ -45,7 +45,8 @@ public static class Updates
         if (ui != null) ui.Post(_ => Changed?.Invoke(), null); else Changed?.Invoke();
     }
 
-    /// Checks now and then in the background (first a minute after launch, then every 24 hours).
+    /// Checks every time Dew Mail opens (as the Mac does; a few seconds in, so opening isn't slowed), then every 24
+    /// hours while it stays open.
     public static void Start()
     {
         ui = SynchronizationContext.Current;
@@ -54,7 +55,7 @@ public static class Updates
 
         static async Task Loop()
         {
-            await Task.Delay(TimeSpan.FromMinutes(1));
+            await Task.Delay(TimeSpan.FromSeconds(5));
             while (true)
             {
                 await CheckAsync();

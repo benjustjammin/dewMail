@@ -331,6 +331,20 @@ public sealed class Tracker
         return new() { ["opened"] = $"{what} was just opened.", ["clicked"] = $"{what}: someone clicked a link." };
     }
 
+    /// A request to the server with its answer as JSON (a GET, or a POST with a body); null if it couldn't be done.
+    public async Task<JsonNode?> ServerJsonAsync(string path, JsonNode? body = null)
+    {
+        if (!IsSetUp) return null;
+        try
+        {
+            using var response = await SendAsync(body == null ? HttpMethod.Get : HttpMethod.Post, path, body);
+            if (!response.IsSuccessStatusCode) return null;
+            var text = await response.Content.ReadAsStringAsync();
+            return text.Length == 0 ? new JsonObject() : JsonNode.Parse(text) ?? new JsonObject();
+        }
+        catch { return null; }
+    }
+
     async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, JsonNode? body = null)
     {
         using var request = new HttpRequestMessage(method, $"https://{Host}{path}");

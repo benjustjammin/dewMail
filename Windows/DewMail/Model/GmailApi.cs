@@ -161,7 +161,10 @@ public sealed class GmailApi(GoogleAuth auth)
         return new FetchedDraft(id, message["threadId"]?.GetValue<string>(), headers.GetValueOrDefault("to") ?? "",
             headers.GetValueOrDefault("cc") ?? "", headers.GetValueOrDefault("bcc") ?? "", headers.GetValueOrDefault("subject") ?? "",
             body, BodyText(payload) ?? "", DraftSettings(headers.GetValueOrDefault("x-dewmail-draft")), headers.GetValueOrDefault("from") ?? "",
-            Attachments(payload, messageID).Where(a => a.ContentID == null).ToList());
+            Attachments(payload, messageID).Where(a => a.ContentID == null).ToList(),
+            // Pictures in what you wrote (the ones the body shows with cid:).
+            Attachments(payload, messageID).Where(a => a.ContentID != null && body != null
+                && body.Contains("cid:" + a.ContentID, StringComparison.OrdinalIgnoreCase)).ToList());
     }
 
     /// Sends a saved draft. Throws "not found" if it's gone (sent from another device, or deleted in Gmail).

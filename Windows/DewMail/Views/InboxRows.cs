@@ -267,6 +267,12 @@ public sealed class RowView
         var (archive, archiveGlyph) = store.ArchiveLabel(thread);
         Add(archive, archiveGlyph, () => store.Archive(thread.Id));
         if (!thread.IsSpam && !thread.IsInBin) Add("Report Spam", Glyphs.Spam, () => store.ReportSpam(thread.Id));
+        // Mute and Block: whoever wrote its newest email from someone else.
+        if (store.LastSender(thread) is { } sender)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            SenderMenu.Add(menu, store, sender, () => Root.XamlRoot);
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         Add(store.DeleteLabel(thread), Glyphs.Delete, () => store.Delete(thread.Id));
     }

@@ -58,7 +58,7 @@ if ($Publish) {
         --releaseName "Dew Mail for Windows $Version" --tag "win-$Version"
     if ($LASTEXITCODE -ne 0) { throw "Uploading failed." }
     git -C $root fetch --tags --quiet
-    Write-Host "Published win-$Version. Installed copies pick it up within a day (or Settings → Account → Check for Updates)."
+    Write-Host "Published win-$Version. Installed copies pick it up the next time they open (or Settings → Account → Check for Updates)."
 } else {
     Write-Host "Packed into $out (DewMailApp-win-Setup.exe installs it). Run again with -Publish to upload."
 }

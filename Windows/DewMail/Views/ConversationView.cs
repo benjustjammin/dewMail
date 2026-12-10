@@ -420,16 +420,29 @@ public sealed class ConversationView
         var all = store.CanReplyAll(thread, message);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
         row.Children.Add(Theme.Icon(all ? Glyphs.ReplyAll : Glyphs.Reply, 11.5, Theme.Secondary));
-        if (!all) return Parts.Plain(row, () => store.Compose(thread, message: message), "Reply to this email");
+        // Someone else's email: the menu also has Mute and Block for its sender.
+        if (!all && message.IsFromMe) return Parts.Plain(row, () => store.Compose(thread, message: message), "Reply to this email");
         row.Children.Add(Theme.Icon("", 7, Theme.Secondary));
-        var button = Parts.Plain(row, () => { }, "Reply to this email, or everyone on it");
+        var button = Parts.Plain(row, () => { }, all ? "Reply to this email, or everyone on it" : "Reply to this email, and more");
         var menu = new MenuFlyout();
-        var reply = new MenuFlyoutItem { Text = "Reply", Icon = new FontIcon { Glyph = Glyphs.Reply } };
-        reply.Click += (_, _) => store.Compose(thread, message: message);
-        var everyone = new MenuFlyoutItem { Text = "Reply All", Icon = new FontIcon { Glyph = Glyphs.ReplyAll } };
-        everyone.Click += (_, _) => store.Compose(thread, all: true, message: message);
-        menu.Items.Add(reply);
-        menu.Items.Add(everyone);
+        menu.Opening += (_, _) =>
+        {
+            menu.Items.Clear();
+            var reply = new MenuFlyoutItem { Text = "Reply", Icon = new FontIcon { Glyph = Glyphs.Reply } };
+            reply.Click += (_, _) => store.Compose(thread, message: message);
+            menu.Items.Add(reply);
+            if (all)
+            {
+                var everyone = new MenuFlyoutItem { Text = "Reply All", Icon = new FontIcon { Glyph = Glyphs.ReplyAll } };
+                everyone.Click += (_, _) => store.Compose(thread, all: true, message: message);
+                menu.Items.Add(everyone);
+            }
+            if (!message.IsFromMe)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                SenderMenu.Add(menu, store, message.From, () => Root.XamlRoot);
+            }
+        };
         button.Flyout = menu;
         return button;
     }

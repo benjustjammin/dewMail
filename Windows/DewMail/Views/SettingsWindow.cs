@@ -279,7 +279,7 @@ public sealed class SettingsWindow : Window
         buttons.Children.Add(check);
         buttons.Children.Add(restart);
         Group("Updates", Updates.CanUpdate
-                ? "Dew Mail looks for a new version each day and downloads it. Restart to use it then, or it's in place the next time you open Dew Mail."
+                ? "Dew Mail looks for a new version each time it opens (and daily while it's open), and downloads it. Restart to use it then, or it's in place the next time you open Dew Mail."
                 : "This copy was built or installed by hand, so it doesn't update itself. Install Dew Mail with its Setup to get updates.",
             Row("Version", Theme.Label(Updates.Version, 13, color: Theme.Secondary)), Row("", buttons));
 
@@ -327,6 +327,37 @@ public sealed class SettingsWindow : Window
             Choice("Order", [(false, "Oldest first"), (true, "Newest first")], store.NewestFirst, v => store.NewestFirst = v),
             Toggle("Mark as read when archiving", store.MarkReadOnArchive, v => store.MarkReadOnArchive = v),
             Toggle("Open the next email after archiving or deleting", store.OpensNextAfterAction, v => store.OpensNextAfterAction = v));
+        SendersGroup();
+    }
+
+    bool watchingSenders;
+
+    /// Blocked and muted senders (shared through Dew's server, so the same on every device), each with its undo.
+    void SendersGroup()
+    {
+        if (!watchingSenders)
+        {
+            // Changed here, or arriving from another device: the page shows it.
+            watchingSenders = true;
+            void Changed() { if (current == "inbox") Go(current); }
+            store.Senders.Changed += Changed;
+            Closed += (_, _) => store.Senders.Changed -= Changed;
+        }
+        const string about = "Blocked: their emails go straight to the Bin. Muted: their emails still arrive, without a notification, and don't count on the badge. The same on all your devices (kept on your Dew server, so it works with any email provider).";
+        var list = store.Senders.List;
+        if (list.Count == 0)
+        {
+            var none = Row("No one. Mute or block a sender from an email's reply menu, or by right-clicking a conversation.", null);
+            Group("Blocked and muted", about, none);
+            return;
+        }
+        Group("Blocked and muted", about, list.Select(entry =>
+        {
+            var blocked = entry.Rule == SenderRules.Block;
+            return (FrameworkElement)Row(entry.Address,
+                Action(blocked ? "Unblock" : "Unmute", () => store.Senders.Set(null, entry.Address)),
+                blocked ? "Blocked" : "Muted");
+        }).ToArray());
     }
 
     // Writing, with signatures
