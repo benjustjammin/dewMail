@@ -662,6 +662,7 @@ final class MailStore {
         gmail.reload()   // reconnects with it
         watchedAccounts.remove(key)
         await watchAccounts(asking: false)
+        watchProblems[key] = nil
         await refresh()
     }
 
@@ -876,7 +877,7 @@ final class MailStore {
     /// rather than waiting for the loop.
     func cameForward() {
         Task { await checkFocus() }
-        Task { await watchAccounts(asking: false) }
+        Task { await watchAccounts(asking: false); await checkWatches() }
         gmail.reload()   // an app password changed on another device
         Task {
             await URLSession.mail.flush(within: 2)
@@ -2110,6 +2111,52 @@ final class MailStore {
         } catch {
             self.error = error.localizedDescription
         }
+    }
+
+    /// What's wrong with the server's watch on an account (by its key), to show on its page; none when all's well.
+    private(set) var watchProblems: [String: String] = [:]
+
+    /// Asks the server how its watch on each of your other accounts is going. An iCloud (or other) account it's
+    /// stopped watching is simply given back; a Google one needs you to allow it again, so it's shown as a problem.
+    func checkWatches() async {
+        #if os(iOS)
+        guard instantMail, !tracker.key.isEmpty else { watchProblems = [:]; return }
+        guard let reply = await tracker.serverJSON("/v1/watch"), let list = reply["accounts"] as? [[String: Any]] else { return }
+        var serverHas: [String: String?] = [:]
+        for item in list {
+            if let key = item["key"] as? String { serverHas[key] = item["problem"] as? String }
+        }
+        var problems: [String: String] = [:]
+        var lost: Set<String> = []
+        for account in otherAccounts where watchedAccounts.contains(account.id) {
+            guard let problem = serverHas[account.id] else {
+                lost.insert(account.id)
+                if account.kind == .google {
+                    problems[account.id] = "Instant alerts stopped: Google no longer lets the server see this account's new mail."
+                }
+                continue
+            }
+            guard let problem else { continue }
+            let upper = problem.uppercased()
+            if upper.contains("AUTHENTICATIONFAILED") || upper.contains("LOGIN") || upper.contains("PASSWORD") {
+                problems[account.id] = "Instant alerts stopped: the server can't sign in with this account's app password. Change it below."
+            } else {
+                problems[account.id] = "Instant alerts may be late: the server can't reach this account just now (\(problem))."
+            }
+        }
+        watchProblems = problems
+        if !lost.isEmpty {
+            watchedAccounts.subtract(lost)
+            await watchAccounts(asking: false)   // iCloud and other mailboxes go straight back
+        }
+        #endif
+    }
+
+    /// A Google account's alerts again (Google asks you to allow header-only access).
+    func rewatch(_ key: String) async {
+        watchedAccounts.remove(key)
+        await watchAccounts(asking: true)
+        await checkWatches()
     }
 
     /// Gives the server the accounts it isn't watching yet and lets go of removed ones. iCloud and other mailboxes go

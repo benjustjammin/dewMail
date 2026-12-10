@@ -137,7 +137,7 @@ struct InboxView: View {
                 }
                 HStack(spacing: 8) {
                     AccountSwitcher()
-                    Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    SummaryText()
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
                             .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
@@ -157,7 +157,7 @@ struct InboxView: View {
                         Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 28, weight: .bold)).tracking(-0.5)
                         HStack(spacing: 8) {
                             AccountSwitcher()
-                            Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                            SummaryText()
                             if !store.isSignedIn, !MailStore.cleanShots {
                                 Button("Sign in with Google") { Task { await store.signIn() } }
                                     .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
@@ -184,7 +184,7 @@ struct InboxView: View {
                 Text(store.shownLabel?.name ?? store.mailbox.title).font(.dm(size: 22, weight: .semibold)).tracking(-0.3)
                 HStack(spacing: 8) {
                     AccountSwitcher()
-                    Text(store.summary).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1)
+                    SummaryText()
                     if !store.isSignedIn, !MailStore.cleanShots {
                         Button("Sign in with Google") { Task { await store.signIn() } }
                             .font(.dm(size: 12, weight: .medium)).buttonStyle(.borderless)
@@ -204,13 +204,19 @@ struct InboxView: View {
 
     @ViewBuilder private var syncStatus: some View {
         if let synced = store.lastSynced {
+            let words = store.status ?? (store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened))
+            // With the Focus pill there too, just the dot (a problem still says what it is).
+            let dotOnly = store.status == nil && store.focusFilter != nil && store.hasSeveralAccounts
             HStack(spacing: 5) {
                 Circle().fill(store.error == nil && store.status == nil ? Color.green : Color.orange).frame(width: 6, height: 6)
-                Text(store.status ?? (store.isLoading ? "Syncing…" : "Synced " + synced.formatted(date: .omitted, time: .shortened)))
+                if !dotOnly { Text(words) }
             }
             .font(.dm(size: 11.5))
             .foregroundStyle(store.status == nil ? Color.secondary : Color.orange)
             .lineLimit(1)
+            .help(words)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(words)
         }
     }
 }
@@ -1238,5 +1244,26 @@ private struct OlderEmails: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 10)
         .onAppear { Task { await store.loadMore() } }
+    }
+}
+
+/// "5 today · 4 unread" beside the account switcher: as much of it as fits ("4 unread" alone when room is short),
+/// never a bare "…".
+private struct SummaryText: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let full = store.summary
+        let parts = full.components(separatedBy: " · ")
+        ViewThatFits(in: .horizontal) {
+            line(full)
+            if parts.count > 1 { line(parts.dropFirst().joined(separator: " · ")) }
+            if parts.count > 2, let last = parts.last { line(last) }
+            Color.clear.frame(width: 0, height: 0)
+        }
+    }
+
+    private func line(_ text: String) -> some View {
+        Text(text).font(.dm(size: 12.5)).foregroundStyle(.secondary).lineLimit(1).fixedSize()
     }
 }

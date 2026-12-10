@@ -287,6 +287,16 @@ struct AccountDetailView: View {
                 }
                 .padding(.vertical, 2)
             }
+            #if os(iOS)
+            if let problem = store.watchProblems[key] {
+                Section {
+                    Label(problem, systemImage: "bell.slash.fill").foregroundStyle(.orange)
+                    if account?.kind == .google {
+                        Button("Turn Instant Alerts On Again") { Task { await store.rewatch(key) } }
+                    }
+                }
+            }
+            #endif
             Section {
                 ColorChoice(selected: isMain ? MailAccount.primaryColorIndex : (account?.colorIndex ?? 0)) { index in
                     store.setColor(index, forAccount: key)
@@ -354,6 +364,7 @@ struct AccountDetailView: View {
         }
         #endif
         .navigationTitle(isMain ? "Main Account" : (account?.kind == .google ? "Gmail" : account?.kind.title ?? "Account"))
+        .task { await store.checkWatches() }
         .sheet(isPresented: $changingPassword) {
             if let account { ChangePasswordView(account: account) }
         }
