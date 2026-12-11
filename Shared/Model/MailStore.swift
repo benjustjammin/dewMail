@@ -83,6 +83,7 @@ final class MailStore {
 
     init() {
         MailStore.current = self
+        listenForFocus()
         NotificationCenter.default.addObserver(forName: .dewMailOpenThread, object: nil, queue: .main) { [weak self] note in
             let info = note.userInfo as? [String: String] ?? [:]
             MainActor.assumeIsolated {
@@ -516,7 +517,7 @@ final class MailStore {
 
     /// The accounts the Focus that's on shows (their focus keys: "main" for the Google sign-in one); nil when no
     /// Focus has a Dew Mail filter. Set by `AccountsFocusFilter`.
-    private(set) var focusFilter: Set<String>? = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init) {
+    private(set) var focusFilter: Set<String>? = FocusShared.accounts.map(Set.init) {
         didSet {
             guard focusFilter != oldValue else { return }
             focusPaused = false   // a new Focus filters again
@@ -553,14 +554,25 @@ final class MailStore {
     /// Asks which Focus filter is on (it may have changed while Dew Mail wasn't running).
     func checkFocus() async {
         guard let filter = try? await AccountsFocusFilter.current else { return }
-        let keys = (filter.accounts ?? []).map(\.id)
-        if keys.isEmpty { UserDefaults.standard.removeObject(forKey: "focusAccounts") } else { UserDefaults.standard.set(keys, forKey: "focusAccounts") }
+        FocusShared.accounts = (filter.accounts ?? []).map(\.id)
         focusChanged()
     }
 
     /// A Focus filter came on or went off (it saves its accounts first).
     func focusChanged() {
-        focusFilter = UserDefaults.standard.stringArray(forKey: "focusAccounts").map(Set.init)
+        focusFilter = FocusShared.accounts.map(Set.init)
+    }
+
+    /// Gives the Focus filter the accounts to choose from (it may run in the extension, which can't see them).
+    func shareFocusChoices() {
+        FocusShared.choices = (auth.email.map { [("main", $0)] } ?? []) + otherAccounts.map { ($0.id, $0.email) }
+    }
+
+    /// Listens for the extension saying a Focus changed while Dew Mail is open.
+    private func listenForFocus() {
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+            Task { @MainActor in MailStore.current?.focusChanged() }
+        }, FocusShared.changedNotification as CFString, nil, .deliverImmediately)
     }
 
     // MARK: Account settings
@@ -733,6 +745,7 @@ final class MailStore {
         if refreshLoop == nil { startRefreshing() }
         if !added.isEmpty || force { Task { await refresh(); await loadDrafts(); await refreshAliases() } }
         Task { await watchAccounts(asking: false) }   // new mailboxes watched, removed ones let go
+        shareFocusChoices()
     }
 
     /// Every account's addresses again (a new Google account brings its "Send mail as" names and signatures).
@@ -752,6 +765,7 @@ final class MailStore {
     func signIn() async {
         do {
             try await auth.signIn()
+            shareFocusChoices()
             threads = []
             selectedID = nil
             Tracker.requestNotifications()
@@ -766,6 +780,7 @@ final class MailStore {
         spotlight.removeAll()
         refreshLoop?.cancel()
         auth.signOut()
+        shareFocusChoices()
         historyID = nil
         selectedID = nil
         if otherAccounts.isEmpty {
@@ -878,7 +893,8 @@ final class MailStore {
     func cameForward() {
         Task { await checkFocus() }
         Task { await watchAccounts(asking: false); await checkWatches() }
-        gmail.reload()   // an app password changed on another device
+        gmail.reload()
+        shareFocusChoices()   // an app password changed on another device
         Task {
             await URLSession.mail.flush(within: 2)
             await refresh()

@@ -16,7 +16,8 @@ struct AccountsFocusFilter: SetFocusFilterIntent {
         return DisplayRepresentation(title: names.isEmpty ? "All accounts" : "\(names.joined(separator: ", "))")
     }
 
-    /// Notifications (Dew Mail's own, marked with their account) from accounts not picked are held back by the system.
+    /// Notifications (Dew Mail's own and the server's, marked with their account) from accounts not picked are held
+    /// back by the system. On the iPhone this runs in the Intents extension, so it works with Dew Mail closed.
     var appContext: FocusFilterAppContext {
         let keys = (accounts ?? []).map(\.id)
         let predicate = keys.isEmpty ? NSPredicate(value: true) : NSPredicate(format: "SELF IN %@", keys)
@@ -25,14 +26,14 @@ struct AccountsFocusFilter: SetFocusFilterIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult {
-        // Called when the Focus comes on (with its accounts) and when it goes off (with none).
-        let keys = (accounts ?? []).map(\.id)
-        if keys.isEmpty {
-            UserDefaults.standard.removeObject(forKey: "focusAccounts")
-        } else {
-            UserDefaults.standard.set(keys, forKey: "focusAccounts")
-        }
+        // Called when the Focus comes on (with its accounts) and when it goes off (with none), in the app if it's
+        // running, else in the extension.
+        FocusShared.accounts = (accounts ?? []).map(\.id)
+        #if DEWMAIL_EXTENSION
+        FocusShared.announce()
+        #else
         MailStore.current?.focusChanged()
+        #endif
         return .result()
     }
 }
@@ -56,11 +57,8 @@ struct MailAccountQuery: EntityQuery {
 
     func suggestedEntities() async throws -> [MailAccountEntity] { all() }
 
-    /// The Google sign-in account (if signed in on this device) and every other account.
+    /// The Google sign-in account (if signed in on this device) and every other account, as the app last listed them.
     private func all() -> [MailAccountEntity] {
-        var found: [MailAccountEntity] = []
-        if let main = UserDefaults.standard.string(forKey: "accountEmail") { found.append(MailAccountEntity(id: "main", name: main)) }
-        found += AccountList.load().map { MailAccountEntity(id: $0.id, name: $0.email) }
-        return found
+        FocusShared.choices.map { MailAccountEntity(id: $0.id, name: $0.name) }
     }
 }

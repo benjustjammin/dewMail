@@ -129,14 +129,46 @@ targets:
         LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         "UISupportedInterfaceOrientations~ipad": [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    dependencies:
+      - target: DewMail-iOS-Intents
+        embed: true
     entitlements:
       path: iOS/DewMail.entitlements
       properties:
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)$(CFBundleIdentifier)
         # Alerts pushed by the tracking server (Xcode switches this to production for App Store builds).
         aps-environment: development
+        # Shared with the Focus filter's extension.
+        com.apple.security.application-groups: [group.com.automate.dewmail]
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "AppIcon-Ink AppIcon-HaloLight AppIcon-HaloDark AppIcon-SpectrumLight AppIcon-SpectrumDark"
+  DewMail-iOS-Intents:
+    # The Focus filter, for iOS to run while Dew Mail is closed (so a Focus quietens other accounts' alerts).
+    type: extensionkit-extension
+    platform: iOS
+    sources:
+      - iOSIntents
+      - Shared/Model/AccountsFocusFilter.swift
+      - Shared/Model/FocusShared.swift
+    info:
+      path: iOSIntents/Info.plist
+      properties:
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleDisplayName: Dew Mail
+        EXAppExtensionAttributes:
+          EXExtensionPointIdentifier: com.apple.appintents-extension
+    entitlements:
+      path: iOSIntents/DewMailIntents.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.automate.dewmail]
+    settings:
+      base:
+        PRODUCT_NAME: DewMailIntents
+        PRODUCT_BUNDLE_IDENTIFIER: com.automate.dewmail.intents
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEWMAIL_EXTENSION"
+        SKIP_INSTALL: YES
