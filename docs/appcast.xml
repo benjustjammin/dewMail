@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 2.0 (43)</title>
+      <sparkle:version>43</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Dew Mail 2.0: more than one mail account, including iCloud, in All Inboxes or one at a time; each account with its own colour, name and signatures; instant alerts for every account; and Focus filters that choose which accounts show, send and alert.</description>
+      <pubDate>Fri, 11 Dec 2026 05:29:09 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v2.0-43/DewMail.dmg" sparkle:edSignature="3QR7pbMQTplpCzAPnJU0JU/k3itFgM20g7vaJvm3I0WZofOucYP6nwPfS42sSW9RzvCu7uHEP24ydw9Jt9XNAQ==" length="3303320" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 1.0 (42)</title>
       <sparkle:version>42</sparkle:version>
       <sparkle:shortVersionString>1.0</sparkle:shortVersionString>
