@@ -889,6 +889,9 @@ final class IMAPMailbox {
 
     func disconnect() async { await client.logout() }
 
+    /// Lets go of the connection without a word (it may already be dead): the next call connects afresh.
+    func dropConnection() async { await client.drop() }
+
     /// What it signs in with (to notice a password changed on another device).
     var login: IMAPClient.Login { client.login }
 }

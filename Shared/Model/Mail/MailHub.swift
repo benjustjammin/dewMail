@@ -53,6 +53,18 @@ final class MailHub {
         }
     }
 
+    /// Back from the background: the mail servers' connections kept from before may be dead, so each makes a fresh
+    /// one when next used (as the web requests' connections do).
+    func dropConnections() async {
+        for box in mailboxes.values { await box.dropConnection() }
+    }
+
+    /// Notes an account's trouble in the device's mail log.
+    private func log(_ key: String, _ what: String, _ error: Error) {
+        let kind = accounts.first { $0.id == key }?.kind.title ?? "Google"
+        TapLog.mail("\(kind) \(key.isEmpty ? "main" : key): \(what) failed: \(TapLog.describe(error))")
+    }
+
     /// Every account, the main Google one first.
     private var boxes: [(key: String, box: Box)] {
         (hasGmail ? [("", Box.primary)] : [])
@@ -104,6 +116,7 @@ final class MailHub {
                 next[key] = result.next
                 problems[key] = nil
             } catch {
+                log(key, "list", error)
                 if all.count == 1 { throw error }
                 failure = error
                 problems[key] = error.localizedDescription
@@ -158,6 +171,7 @@ final class MailHub {
                 } catch GmailAPI.GmailError.historyExpired {
                     throw GmailAPI.GmailError.historyExpired
                 } catch {
+                    log(key, "refresh", error)
                     problems[key] = error.localizedDescription
                 }
             case .imap(let imap):
@@ -166,6 +180,7 @@ final class MailHub {
                     marks[key] = imap.historyID
                     problems[key] = nil
                 } catch {
+                    log(key, "refresh", error)
                     problems[key] = error.localizedDescription
                 }
             }

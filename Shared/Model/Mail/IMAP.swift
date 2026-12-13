@@ -205,23 +205,41 @@ actor IMAPClient {
     }
 
     /// Runs a command; its untagged replies (without the "* "), with any literals included in place.
-    /// Once more on a fresh connection if the old one had gone.
+    /// Once more on a fresh connection if the old one had gone: closed, stopped answering, or lost from under it
+    /// (after the iPhone has suspended Dew Mail, or the network changed, the system reports a network error rather
+    /// than a close). The server saying no (a tagged NO or BAD) isn't a connection problem and isn't retried.
     @discardableResult
     func run(_ parts: [Part]) async throws -> [Data] {
+        let folder = selected
         do {
             try await connect()
             return try await command(parts)
-        } catch let error as MailSocket.SocketError where error == .closed || error == .timedOut {
-            socket?.close()
-            socket = nil
-            let folder = selected
+        } catch let error where !(error is IMAPError) {
+            TapLog.mail("\(login.host): connection lost (\(TapLog.describe(error))); connecting again")
+            drop()
             try await connect()
             if let folder { _ = try await select(folder) }
             return try await command(parts)
         }
     }
 
+    /// Forgets the connection (the next command makes a fresh one): it's gone, or may have (back from the background).
+    func drop() {
+        socket?.close()
+        socket = nil
+        selected = nil
+    }
+
     private func command(_ parts: [Part]) async throws -> [Data] {
+        do {
+            return try await send(parts)
+        } catch let error where !(error is IMAPError) {
+            drop()   // part-way through a reply, the connection can't be trusted again
+            throw error
+        }
+    }
+
+    private func send(_ parts: [Part]) async throws -> [Data] {
         guard let socket else { throw MailSocket.SocketError.closed }
         tag += 1
         let tag = "D\(tag)"

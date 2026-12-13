@@ -36,6 +36,44 @@ enum FocusShared {
         set { defaults.set(newValue.map { [$0.id, $0.name] }, forKey: "focusChoices") }
     }
 
+    /// The Dew server's address and key (the app copies them here, as the extension can't read iCloud's settings).
+    static var server: (host: String, key: String)? {
+        get {
+            guard let host = defaults.string(forKey: "serverHost"), let key = defaults.string(forKey: "serverKey"),
+                  !host.isEmpty, !key.isEmpty else { return nil }
+            return (host, key)
+        }
+        set {
+            defaults.set(newValue?.host, forKey: "serverHost")
+            defaults.set(newValue?.key, forKey: "serverKey")
+        }
+    }
+
+    /// Tells the server which accounts the Focus shows (nil: all), so its instant alerts for the others arrive
+    /// quietly (in Notification Centre, without a sound or banner) whether or not iOS applies the filter itself.
+    /// iPhone only: the server's alerts only go to iPhones.
+    static func tellServer(_ accounts: [String]?, from place: String) async {
+        #if os(iOS)
+        guard let server, let url = URL(string: "https://\(server.host)/v1/focus") else {
+            log("\(place): no server to tell")
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(server.key)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try? JSONSerialization.data(withJSONObject: ["accounts": (accounts?.isEmpty ?? true) ? NSNull() : accounts as Any])
+        let status = ((try? await URLSession.shared.data(for: request))?.1 as? HTTPURLResponse)?.statusCode
+        log("\(place): told the server \(accounts?.joined(separator: ",") ?? "all") (\(status.map(String.init) ?? "no answer"))")
+        #endif
+    }
+
+    /// A short record of Focus changes and who handled them (newest last), to see what ran.
+    static func log(_ line: String) {
+        var lines = defaults.stringArray(forKey: "focusLog") ?? []
+        lines.append("\(Date.now.formatted(.iso8601)) \(line)")
+        defaults.set(Array(lines.suffix(60)), forKey: "focusLog")
+    }
+
     /// Tells a running Dew Mail the Focus changed.
     static func announce() {
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),

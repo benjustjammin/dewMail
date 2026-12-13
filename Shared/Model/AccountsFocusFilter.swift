@@ -28,12 +28,17 @@ struct AccountsFocusFilter: SetFocusFilterIntent {
     func perform() async throws -> some IntentResult {
         // Called when the Focus comes on (with its accounts) and when it goes off (with none), in the app if it's
         // running, else in the extension.
-        FocusShared.accounts = (accounts ?? []).map(\.id)
+        let keys = (accounts ?? []).map(\.id)
+        FocusShared.accounts = keys
         #if DEWMAIL_EXTENSION
+        let place = "extension"
         FocusShared.announce()
         #else
+        let place = "app"
         MailStore.current?.focusChanged()
         #endif
+        FocusShared.log("\(place): Focus filter \(keys.isEmpty ? "off" : keys.joined(separator: ","))")
+        await FocusShared.tellServer(keys.isEmpty ? nil : keys, from: place)
         return .result()
     }
 }
@@ -59,6 +64,13 @@ struct MailAccountQuery: EntityQuery {
 
     /// The Google sign-in account (if signed in on this device) and every other account, as the app last listed them.
     private func all() -> [MailAccountEntity] {
-        FocusShared.choices.map { MailAccountEntity(id: $0.id, name: $0.name) }
+        #if !DEWMAIL_EXTENSION
+        // In the app (the Mac's filter always runs there): straight from the accounts.
+        var found: [MailAccountEntity] = []
+        if let main = UserDefaults.standard.string(forKey: "accountEmail") { found.append(MailAccountEntity(id: "main", name: main)) }
+        found += AccountList.load().map { MailAccountEntity(id: $0.id, name: $0.email) }
+        if !found.isEmpty { return found }
+        #endif
+        return FocusShared.choices.map { MailAccountEntity(id: $0.id, name: $0.name) }
     }
 }

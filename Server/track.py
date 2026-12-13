@@ -52,6 +52,10 @@ carries the account in "filter-criteria", so a Focus that leaves an account out 
 Gmail account's are "main". For IMAP, only the headers are read to say who it's from and what about, and the start of
 the text for the preview line; nothing is kept beyond which emails it has already told you about.
 
+Focus: POST /v1/focus {"accounts": [keys] or null} from the iPhone when a Focus with a Dew Mail filter comes on or
+goes off ("main" for the main Gmail account). While it's on, alerts for the other accounts are sent quietly (to
+Notification Centre, without a sound or banner): the same as iOS does with the "filter-criteria", for when it doesn't.
+
 Blocked and muted senders, shared by every device: {"address": "bob@example.com", "rule": "block" | "mute" | null}
 (null: neither any more), or {"senders": [...]} for several. GET answers {"senders": {"bob@example.com": "block", ...}}.
 Each app does what the rule means with whichever email provider the account is on (blocked: straight to the Bin;
@@ -87,6 +91,7 @@ DB.execute("CREATE INDEX IF NOT EXISTS tracked_updated ON tracked (updated)")
 DB.execute("CREATE TABLE IF NOT EXISTS tracked_ids (track TEXT PRIMARY KEY, message TEXT)")   # every copy's ID → email
 DB.execute("CREATE INDEX IF NOT EXISTS events_id ON events (id)")
 DB.execute("CREATE TABLE IF NOT EXISTS senders (address TEXT PRIMARY KEY, rule TEXT NOT NULL, updated REAL)")
+DB.execute("CREATE TABLE IF NOT EXISTS focus (one INTEGER PRIMARY KEY CHECK (one = 1), accounts TEXT, updated REAL)")
 DB.execute("CREATE TABLE IF NOT EXISTS watches (key TEXT PRIMARY KEY, kind TEXT NOT NULL, secret BLOB NOT NULL, "
            "state TEXT, problem TEXT, added REAL)")   # your other accounts (secret: encrypted settings and password)
 LOCK = threading.Lock()   # one connection shared by the request threads
@@ -282,8 +287,21 @@ def mail_alert(focus: str, thread: str, message: str, sender: str, subject: str,
     alert = {"title": sender or "New email", "body": subject or "(No subject)"}
     if snippet:
         alert["subtitle"], alert["body"] = alert["body"], snippet
-    send_push({"aps": {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail",
-                       "filter-criteria": focus}, "thread": thread, "message": message}, "mail." + message[-50:])
+    aps = {"alert": alert, "sound": "default", "thread-id": thread, "category": "mail", "filter-criteria": focus}
+    if not in_focus(focus):
+        # Outside the Focus that's on: into Notification Centre quietly, no sound, banner or lit screen.
+        aps["interruption-level"] = "passive"
+        del aps["sound"]
+        print("quiet alert:", focus, "is outside the Focus")
+    send_push({"aps": aps, "thread": thread, "message": message}, "mail." + message[-50:])
+
+
+def in_focus(account: str) -> bool:
+    """Whether the Focus that's on shows this account (every account when there's no Focus filter)."""
+    with LOCK:
+        row = DB.execute("SELECT accounts FROM focus").fetchone()
+    shown = json.loads(row[0]) if row and row[0] else None
+    return shown is None or account in shown
 
 
 def tidy_alerts(history: list, prefix: str = ""):
@@ -808,7 +826,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send(404, b"Not found", "text/plain")
 
     def do_POST(self):
-        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked", "/v1/senders", "/v1/watch"):
+        if self.path not in ("/v1/messages", "/v1/devices", "/v1/gmail", "/v1/tracked", "/v1/senders", "/v1/watch", "/v1/focus"):
             return self.send(404, b"Not found", "text/plain")
         if not self.authorised():
             return self.send(401, b'{"error":"key"}')
@@ -824,6 +842,16 @@ class Handler(BaseHTTPRequestHandler):
                     me = [str(a).lower() for a in body.get("me", []) if isinstance(a, str)][:50]
                     DB.execute("INSERT INTO gmail (one, client, refresh, me, history) VALUES (1, ?, ?, ?, NULL)",
                                (str(body["client"]), str(body["refresh"]), json.dumps(me)))
+            return self.send(200, b'{"ok":true}')
+        if self.path == "/v1/focus":
+            shown = body.get("accounts") if isinstance(body, dict) else None
+            if shown is not None and (not isinstance(shown, list) or len(shown) > 50
+                                      or not all(isinstance(k, str) and re.match(r"^[A-Za-z0-9]{1,32}$", k) for k in shown)):
+                return self.send(400, b'{"error":"bad request"}')
+            with LOCK:
+                DB.execute("INSERT OR REPLACE INTO focus (one, accounts, updated) VALUES (1, ?, ?)",
+                           (json.dumps(shown) if shown else None, time.time()))
+            print("focus:", ",".join(shown) if shown else "off")
             return self.send(200, b'{"ok":true}')
         if self.path == "/v1/watch":
             accounts, keep = body.get("accounts", []), body.get("keep", [])

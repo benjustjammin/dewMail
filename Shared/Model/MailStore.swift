@@ -554,8 +554,15 @@ final class MailStore {
     /// Asks which Focus filter is on (it may have changed while Dew Mail wasn't running).
     func checkFocus() async {
         guard let filter = try? await AccountsFocusFilter.current else { return }
-        FocusShared.accounts = (filter.accounts ?? []).map(\.id)
+        let keys = (filter.accounts ?? []).map(\.id)
+        let before = FocusShared.accounts ?? []
+        FocusShared.accounts = keys
         focusChanged()
+        // The extension should have told the server already; if the Focus changed without it, the app does.
+        if keys != before {
+            FocusShared.log("app: Focus found \(keys.isEmpty ? "off" : keys.joined(separator: ",")) on coming forward")
+            await FocusShared.tellServer(keys.isEmpty ? nil : keys, from: "app")
+        }
     }
 
     /// A Focus filter came on or went off (it saves its accounts first).
@@ -566,6 +573,7 @@ final class MailStore {
     /// Gives the Focus filter the accounts to choose from (it may run in the extension, which can't see them).
     func shareFocusChoices() {
         FocusShared.choices = (auth.email.map { [("main", $0)] } ?? []) + otherAccounts.map { ($0.id, $0.email) }
+        FocusShared.server = tracker.key.isEmpty ? nil : (tracker.host, tracker.key)
     }
 
     /// Listens for the extension saying a Focus changed while Dew Mail is open.
@@ -882,10 +890,16 @@ final class MailStore {
 
     /// No connection, or one that dropped (the usual thing just after the app comes back to the front).
     static func isConnectionProblem(_ error: Error) -> Bool {
-        guard let error = error as? URLError else { return false }
-        return [.notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
-                .dnsLookupFailed, .timedOut, .dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed,
-                .cancelled].contains(error.code)
+        // A mail server's connection (iCloud and other mailboxes): closed, silent, or lost underneath.
+        if error is MailSocket.SocketError { return true }
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain { return true }
+        if ns.domain == NSURLErrorDomain, let error = error as? URLError {
+            return [.notConnectedToInternet, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
+                    .dnsLookupFailed, .timedOut, .dataNotAllowed, .internationalRoamingOff, .secureConnectionFailed,
+                    .cancelled].contains(error.code)
+        }
+        return false
     }
 
     /// Back to the front: fresh connections (ones kept from before sleep can be dead), then catch up straight away
@@ -896,6 +910,7 @@ final class MailStore {
         gmail.reload()
         shareFocusChoices()   // an app password changed on another device
         Task {
+            await gmail.dropConnections()
             await URLSession.mail.flush(within: 2)
             await refresh()
         }
@@ -2637,6 +2652,13 @@ final class MailStore {
         case deleteForever(String)
         case deleteDraft(String)
 
+        /// The conversation (or draft) it's about, which says its account.
+        var id: String {
+            switch self {
+            case .modify(let id, _, _), .trash(let id), .untrash(let id), .deleteForever(let id), .deleteDraft(let id): id
+            }
+        }
+
         func apply(_ gmail: MailHub) async throws {
             switch self {
             case .modify(let id, let add, let remove): try await gmail.modify(id, add: add, remove: remove)
@@ -2674,22 +2696,36 @@ final class MailStore {
         while sendingChanges { try? await Task.sleep(for: .milliseconds(150)) }   // one sender at a time, in order
         sendingChanges = true
         defer { sendingChanges = false }
-        while let change = waitingChanges.first {
+        // In order within each account; an account that can't be reached just now doesn't hold up the others.
+        var waiting: Set<String> = []
+        var index = 0
+        while index < waitingChanges.count {
+            let change = waitingChanges[index]
+            let account = MailAccount.key(of: change.id)
+            if waiting.contains(account) { index += 1; continue }
             do {
                 try await change.apply(gmail)
             } catch where Self.isConnectionProblem(error) || (error as? GmailAPI.GmailError) == .busy {
-                retrySoon = true
-                let count = waitingChanges.count
-                status = count == 1 ? "Offline: 1 change waiting for Gmail" : "Offline: \(count) changes waiting for Gmail"
-                return false
+                TapLog.mail("change for \(account.isEmpty ? "main" : account) waits: \(TapLog.describe(error))")
+                waiting.insert(account)
+                index += 1
+                continue
             } catch IMAPMailbox.MailboxError.notFound {
                 // Already gone from the account.
             } catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") {
                 // Already gone in Gmail (deleted elsewhere): nothing left to do.
             } catch {
+                TapLog.mail("change for \(account.isEmpty ? "main" : account) refused: \(TapLog.describe(error))")
                 self.error = error.localizedDescription
             }
-            waitingChanges.removeFirst()
+            waitingChanges.remove(at: index)
+        }
+        if !waitingChanges.isEmpty {
+            retrySoon = true
+            let count = waitingChanges.count
+            let names = waiting.map { accountName($0) }.sorted().joined(separator: ", ")
+            status = "Offline: \(count) change\(count == 1 ? "" : "s") waiting for \(names)"
+            return false
         }
         return true
     }
