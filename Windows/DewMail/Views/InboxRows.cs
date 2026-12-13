@@ -189,11 +189,14 @@ public sealed class RowView
         divider.Fill = Theme.Divider;
         divider.Visibility = next.Last || next.HideDivider ? Visibility.Collapsed : Visibility.Visible;
 
-        if (avatarFor != person.Email + person.Name)
+        // In All Inboxes, a dot in the account's colour on the avatar.
+        var dotColor = store.AccountFilter == null ? store.AccountColor(thread.Id) : null;
+        if (avatarFor != person.Email + person.Name + dotColor)
         {
-            avatarFor = person.Email + person.Name;
+            avatarFor = person.Email + person.Name + dotColor;
             avatarSlot.Children.Clear();
             avatarSlot.Children.Add(Parts.Avatar(person));
+            if (AccountViews.AvatarDot(store, thread.Id) is { } dot) avatarSlot.Children.Add(dot);
         }
         name.Text = person.DisplayName;
         name.FontWeight = unread ? FontWeights.Bold : FontWeights.Normal;

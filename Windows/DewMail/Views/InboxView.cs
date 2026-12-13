@@ -77,8 +77,8 @@ public sealed class InboxView
         if (store.Error is { } error) header.Children.Add(ErrorBar(error));
         if (store.Mailbox == Mailbox.Drafts && store.SearchResults == null)
         {
-            if (store.Scheduled.Count > 0) header.Children.Add(ScheduledSection());
-            if (store.DraftList.Count > 0) header.Children.Add(DraftsSection());
+            if (store.ShownScheduled.Count > 0) header.Children.Add(ScheduledSection());
+            if (store.ShownDrafts.Count > 0) header.Children.Add(DraftsSection());
         }
 
         var sections = store.Sections;
@@ -97,7 +97,7 @@ public sealed class InboxView
         {
             if (store.Mailbox == Mailbox.Drafts && store.SearchResults == null)
             {
-                if (store.Scheduled.Count == 0 && store.DraftList.Count == 0)
+                if (store.ShownScheduled.Count == 0 && store.ShownDrafts.Count == 0)
                     footer.Children.Add(Empty(Glyphs.Document, "No drafts", "What you're writing is saved here (and in Gmail) as you go."));
             }
             else if (store.SearchProblem is { } problem)
@@ -176,6 +176,7 @@ public sealed class InboxView
         title.CharacterSpacing = -15;
         titles.Children.Add(title);
         var summaryRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        if (store.SearchResults == null && AccountViews.Switcher(store) is { } switcher) summaryRow.Children.Add(switcher);
         summaryRow.Children.Add(Theme.Label(store.Summary, 12.5, color: Theme.Secondary));
         if (!store.IsSignedIn && !MailStore.SampleOnly)
             summaryRow.Children.Add(Parts.Plain(Theme.Label("Sign in with Google", 12, FontWeights.Medium, Theme.Blue), () => _ = store.SignInAsync()));
@@ -268,9 +269,9 @@ public sealed class InboxView
     FrameworkElement DraftsSection()
     {
         var rows = new StackPanel();
-        for (var i = 0; i < store.DraftList.Count; i++)
+        for (var i = 0; i < store.ShownDrafts.Count; i++)
         {
-            var item = store.DraftList[i];
+            var item = store.ShownDrafts[i];
             var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(16, 10, 16, 10), Background = Theme.Transparent };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -301,7 +302,7 @@ public sealed class InboxView
             menu.Items.Add(delete);
             grid.ContextFlyout = menu;
             rows.Children.Add(grid);
-            if (i < store.DraftList.Count - 1) rows.Children.Add(new Rectangle { Height = 1, Fill = Theme.Divider, Margin = new Thickness(56, 0, 0, 0) });
+            if (i < store.ShownDrafts.Count - 1) rows.Children.Add(new Rectangle { Height = 1, Fill = Theme.Divider, Margin = new Thickness(56, 0, 0, 0) });
         }
         return Card("Drafts", null, rows);
     }
@@ -310,9 +311,9 @@ public sealed class InboxView
     FrameworkElement ScheduledSection()
     {
         var rows = new StackPanel();
-        for (var i = 0; i < store.Scheduled.Count; i++)
+        for (var i = 0; i < store.ShownScheduled.Count; i++)
         {
-            var item = store.Scheduled[i];
+            var item = store.ShownScheduled[i];
             var grid = new Grid { ColumnSpacing = 10, Padding = new Thickness(16, 10, 16, 10) };
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -334,7 +335,7 @@ public sealed class InboxView
             Grid.SetColumn(more, 3);
             grid.Children.Add(more);
             rows.Children.Add(grid);
-            if (i < store.Scheduled.Count - 1) rows.Children.Add(new Rectangle { Height = 1, Fill = Theme.Divider, Margin = new Thickness(56, 0, 0, 0) });
+            if (i < store.ShownScheduled.Count - 1) rows.Children.Add(new Rectangle { Height = 1, Fill = Theme.Divider, Margin = new Thickness(56, 0, 0, 0) });
         }
         return Card("Scheduled", Glyphs.Clock, rows);
     }

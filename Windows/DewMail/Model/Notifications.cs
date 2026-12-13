@@ -68,7 +68,7 @@ public static class Notifications
     }
 
     /// One new email: who from, the subject and a line of it, with the chosen buttons (Reply has a box to write in).
-    public static void NewMail(MailThread thread)
+    public static void NewMail(MailThread thread, string? account = null)
     {
         if (!registered) return;
         var line = thread.Latest.Body.Replace("\r", "").Replace('\n', ' ');
@@ -77,6 +77,7 @@ public static class Notifications
             .AddText(thread.Correspondent.DisplayName)
             .AddText(thread.Subject)
             .AddText(line.Length > 200 ? line[..200] : line);
+        if (account != null) builder.SetAttributionText(account);   // with several accounts, which one it came to
         var chosen = ChosenButtons;
         if (chosen.Contains("mail.reply")) builder.AddTextBox("reply", "Write a reply", "");
         foreach (var (id, title) in Buttons.Where(b => chosen.Contains(b.Id)))

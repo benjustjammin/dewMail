@@ -114,6 +114,45 @@ public static class SampleMail
                     },
                 ],
             },
+            // Sample mode's other two accounts (an iCloud and a Gmail), so the switcher and the accounts' dots show.
+            new MailThread
+            {
+                Id = "~icl001~t~s1", Subject = "Your allotment plot renewal", IsUnread = true, IsArchived = false, Labels = ["INBOX", "UNREAD"],
+                Messages =
+                [
+                    new Message
+                    {
+                        Id = "~icl001~m~s1", From = new Person("Parish Allotments", "plots@allotments.example"), To = [new Person("Ben", "ben@icloud.example")],
+                        Date = Ago(1.2), Body = "Hi Ben,\n\nIt's that time again: plot 14 is yours for another year if you'd like it. Reply by Friday to keep it.\n\nMargaret",
+                    },
+                ],
+            },
+            new MailThread
+            {
+                Id = "~gml002~t~s2", Subject = "Five-a-side on Wednesday?", Labels = ["INBOX"],
+                Messages =
+                [
+                    new Message
+                    {
+                        Id = "~gml002~m~s2", From = new Person("Dan Price", "dan.price@example.org"), To = [new Person("Ben", "ben.personal@gmail.example")],
+                        Date = Ago(5), Body = "We're one short for Wednesday at 7. You in?",
+                    },
+                ],
+            },
         ];
     }
+
+    /// Sample mode's other accounts (made up, never connected).
+    public static List<MailAccount> Accounts() =>
+    [
+        MailAccount.New(MailAccount.AccountKind.ICloud, "ben@icloud.example", "Ben") with { Id = "icl001", ColorIndex = 0 },
+        MailAccount.New(MailAccount.AccountKind.Gmail, "ben.personal@gmail.example", "Ben") with { Id = "gml002", ColorIndex = 1 },
+    ];
+
+    public static List<Alias> Aliases() =>
+    [
+        new(Me.Email, Me.Name, null, true),
+        new("ben@icloud.example", "Ben", null, false),
+        new("ben.personal@gmail.example", "Ben", null, false),
+    ];
 }

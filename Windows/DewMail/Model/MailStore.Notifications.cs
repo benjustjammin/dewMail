@@ -29,7 +29,8 @@ public sealed partial class MailStore
     {
         if (!IsSignedIn) return;
         // Muted (and blocked) senders don't count.
-        var inbox = ThreadsIn(Mailbox.Inbox).Concat(StarredThreads).Where(t => t.IsUnread && !IsQuiet(t));
+        // Every account's, whichever is on screen.
+        var inbox = Threads.Where(t => IsInInbox(t) && !hiddenIDs.Contains(t.Id) && t.IsUnread && !IsQuiet(t));
         if (BadgeNewOnly) inbox = inbox.Where(t => t.Date > lastLooked);
         Notifications.Badge(ShowBadge ? inbox.Select(t => t.Id).Distinct().Count() : 0);
     }
@@ -47,7 +48,7 @@ public sealed partial class MailStore
             .OrderByDescending(t => t.Date).ToList();
         if (fresh.Count == 0) return;
         if (fresh.Count > 5) Notifications.Summary(fresh.Count, fresh.Select(t => t.Correspondent.DisplayName));
-        else foreach (var thread in fresh) Notifications.NewMail(thread);
+        else foreach (var thread in fresh) Notifications.NewMail(thread, HasSeveralAccounts ? AccountName(MailAccount.Key(thread.Id)) : null);
     }
 
     bool tidying;

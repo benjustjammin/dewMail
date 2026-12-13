@@ -42,12 +42,18 @@ public sealed partial class MailStore
     public readonly Tracker Tracker = new();
     /// A tracked email was first opened or clicked (the window shows a notification).
     public event Action<MailThread, Message, string>? TrackingNews;
-    GmailApi Gmail => new(Auth);
+    /// Every account (the Google one and any others), behind Gmail's calls.
+    MailHub? hub;
+    MailHub Gmail => hub ??= new MailHub(Auth);
+    /// The accounts besides the Google one (other Google accounts, iCloud, other IMAP mailboxes).
+    public List<MailAccount> OtherAccounts { get; private set; } = AccountList.Load();
     readonly DispatcherQueue dispatcher = DispatcherQueue.GetForCurrentThread();
 
     /// Debug: `--sample` shows sample mail only and never touches Gmail (screenshots).
     public static bool SampleOnly { get; set; }
-    public bool IsSignedIn => Auth.IsSignedIn && !SampleOnly;
+    public bool IsSignedIn => (Auth.IsSignedIn || OtherAccounts.Count > 0) && !SampleOnly;
+    /// Signed in to the main Google account (not just others).
+    public bool HasGoogle => Auth.IsSignedIn && !SampleOnly;
     public string? Account => Auth.Email;
 
     /// Something on screen should update. Coalesced, so a burst of changes redraws once.
@@ -71,6 +77,13 @@ public sealed partial class MailStore
         }
         else
         {
+            if (SampleOnly)
+            {
+                // Two fake accounts beside the sample Google one, so the switcher, dots and Settings › Account show.
+                AccountList.Sample = SampleMail.Accounts();
+                OtherAccounts = AccountList.Load();
+                Aliases = SampleMail.Aliases();
+            }
             Threads = SampleMail.Threads();
             LastSynced = DateTimeOffset.Now;
             SampleDrafts();
@@ -84,7 +97,7 @@ public sealed partial class MailStore
 
     /// Starred first (they never scroll away), then the rest, newest first.
     public List<MailThread> StarredThreads =>
-        Threads.Where(t => t.IsStarred && IsInInbox(t) && !hiddenIDs.Contains(t.Id)).OrderByDescending(t => t.Date).ToList();
+        Threads.Where(t => t.IsStarred && IsInInbox(t) && !hiddenIDs.Contains(t.Id) && Shows(t)).OrderByDescending(t => t.Date).ToList();
 
     /// In Gmail's inbox, or (with Sent in the inbox) a conversation where you sent the last email and haven't marked
     /// it done.
@@ -109,7 +122,7 @@ public sealed partial class MailStore
 
     public List<MailThread> ThreadsIn(Mailbox box)
     {
-        var all = Threads.Where(t => !hiddenIDs.Contains(t.Id)).ToList();
+        var all = Threads.Where(t => !hiddenIDs.Contains(t.Id) && Shows(t)).ToList();
         var threads = all.Where(t => !t.IsInBin && !t.IsSpam);
         IEnumerable<MailThread> list = box switch
         {
@@ -160,8 +173,9 @@ public sealed partial class MailStore
         {
             if (Mailbox == Mailbox.Drafts && SearchResults == null)
             {
-                var drafts = new List<string> { $"{DraftList.Count} draft{(DraftList.Count == 1 ? "" : "s")}" };
-                if (Scheduled.Count > 0) drafts.Add($"{Scheduled.Count} scheduled");
+                var shownDrafts = ShownDrafts.Count;
+                var drafts = new List<string> { $"{shownDrafts} draft{(shownDrafts == 1 ? "" : "s")}" };
+                if (ShownScheduled.Count > 0) drafts.Add($"{ShownScheduled.Count} scheduled");
                 return string.Join(" · ", drafts);
             }
             var list = VisibleThreads;
@@ -217,9 +231,16 @@ public sealed partial class MailStore
     }
 
     /// The results, with the filters applied.
-    public List<MailThread>? SearchResults =>
-        searchIDs?.Select(id => Threads.FirstOrDefault(t => t.Id == id && !hiddenIDs.Contains(id) && !leftResults.Contains(id)))
-            .OfType<MailThread>().Where(PassesFilters).ToList();
+    public List<MailThread>? SearchResults
+    {
+        get
+        {
+            var found = searchIDs?.Select(id => Threads.FirstOrDefault(t => t.Id == id && !hiddenIDs.Contains(id) && !leftResults.Contains(id)))
+                .OfType<MailThread>().Where(t => Shows(t) && PassesFilters(t)).ToList();
+            // Several accounts' results come one account after another; mixed together by date instead.
+            return found == null || OtherAccounts.Count == 0 ? found : found.OrderByDescending(t => t.Date).ToList();
+        }
+    }
 
     // Search filters
 
@@ -307,8 +328,17 @@ public sealed partial class MailStore
         refreshLoop?.Cancel();
         Auth.SignOut();
         historyID = null;
-        Threads = SampleMail.Threads();
         SelectedID = null;
+        if (OtherAccounts.Count == 0) Threads = SampleMail.Threads();
+        else
+        {
+            // The other accounts carry on; only the Google account's mail goes.
+            Threads.RemoveAll(t => MailAccount.Key(t.Id).Length == 0);
+            DraftList.RemoveAll(d => MailAccount.Key(d.Id).Length == 0);
+            Aliases = Aliases.Where(a => OtherAccounts.Any(o => o.Email.Equals(a.Email, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (AccountFilter == "") AccountFilter = null;
+            StartRefreshing();
+        }
         Notify();
     }
 
@@ -360,7 +390,7 @@ public sealed partial class MailStore
         try
         {
             await Tracker.HandOverAsync(Describe);   // once: what this PC knew before the server kept the record
-            await Tracker.FixNamesAsync(Gmail.ToHeaderAsync);   // once: names, not addresses, in older records' "to"
+            if (HasGoogle) await Tracker.FixNamesAsync(Gmail.ToHeaderAsync);   // once: names, not addresses, in older records' "to"
             var (_, announce) = await Tracker.RefreshAsync();
             ApplyTracking();
             await Senders.SyncAsync();   // blocked and muted senders, from your other devices
@@ -368,14 +398,19 @@ public sealed partial class MailStore
             Notify();
             foreach (var (messageID, kind) in announce)
             {
-                if (Threads.FirstOrDefault(t => t.Messages.Any(m => m.Id == messageID)) is { } thread)
-                    TrackingNews?.Invoke(thread, thread.Messages.First(m => m.Id == messageID), kind);
+                if (Threads.FirstOrDefault(t => t.Messages.Any(m => SameMessage(m.Id, messageID))) is { } thread)
+                    TrackingNews?.Invoke(thread, thread.Messages.First(m => SameMessage(m.Id, messageID)), kind);
             }
         }
         catch (Exception error) when (IsConnectionProblem(error)) { /* try again in 30 seconds */ }
         catch (Exception error) { Status = "Read tracking: " + error.Message; Notify(); }
         finally { checkingTracking = false; }
     }
+
+    /// The same email, though another device marks another account's IDs with its own account ID.
+    static bool SameMessage(string here, string shared) =>
+        here == shared || (MailAccount.Key(here).Length > 0 && MailAccount.Key(shared).Length > 0
+                           && MailAccount.Unprefixed(here) == MailAccount.Unprefixed(shared));
 
     /// A sent email's conversation, subject, who it went to and when (for its shared record).
     (string? Thread, string? Subject, string? To, DateTimeOffset? Sent) Describe(string messageID)
@@ -384,12 +419,20 @@ public sealed partial class MailStore
         var message = thread.Messages.First(m => m.Id == messageID);
         return (thread.Id, message.Subject ?? thread.Subject, string.Join(", ", message.To.Select(p => p.DisplayName)), message.Date);
     }
-    /// Puts each tracked sent message's news on it.
+    /// Puts each tracked sent message's news on it. Another account's emails are matched by their ID without the
+    /// account mark ("m~<hash>"): this PC's mark for an account differs from the Mac's.
     void ApplyTracking()
     {
         var news = Tracker.ByMessage;
+        Dictionary<string, Tracking>? unmarked = null;
         foreach (var message in Threads.SelectMany(t => t.Messages).Where(m => m.IsFromMe))
-            if (news.TryGetValue(message.Id, out var tracking)) message.Tracking = tracking;
+        {
+            if (news.TryGetValue(message.Id, out var tracking)) { message.Tracking = tracking; continue; }
+            if (MailAccount.Key(message.Id).Length == 0) continue;
+            unmarked ??= news.Where(n => MailAccount.Key(n.Key).Length > 0)
+                .GroupBy(n => MailAccount.Unprefixed(n.Key)).ToDictionary(g => g.Key, g => g.First().Value);
+            if (unmarked.TryGetValue(MailAccount.Unprefixed(message.Id), out var shared)) message.Tracking = shared;
+        }
     }
 
     bool retrySoon;
@@ -447,8 +490,13 @@ public sealed partial class MailStore
 
     /// No connection, or one that dropped (the usual thing just after waking).
     public static bool IsConnectionProblem(Exception error) =>
-        error is HttpRequestException or TaskCanceledException or SocketException or IOException
+        error is HttpRequestException or TaskCanceledException or SocketException or IOException or Mail.MailException { Lost: true }
         || error.InnerException is { } inner && IsConnectionProblem(inner);
+
+    /// Gone from its account (deleted elsewhere), or its account was removed.
+    static bool IsNotFound(Exception error) =>
+        error is GmailApi.GmailException { IsNotFound: true } or MailHub.AccountGoneException
+        || (error is ImapMailbox.MailboxException && error.Message == "Not found.");
 
     async Task FullLoadAsync()
     {
@@ -465,15 +513,22 @@ public sealed partial class MailStore
             listed.UnionWith(ids);
             loadedMailboxes.Add(box);
         }
-        Threads.RemoveAll(t => !listed.Contains(t.Id) && t.Id != SelectedID);
+        // An account that couldn't be reached keeps its conversations until it can.
+        Threads.RemoveAll(t => !listed.Contains(t.Id) && t.Id != SelectedID && !Gmail.Unreachable(t.Id));
         historyID = marker;
+        await RefreshAliasesAsync(quietly: true);
+        Status = null;
+    }
+
+    /// Every account's addresses again (a new Google account brings its "Send mail as" names and signatures).
+    async Task RefreshAliasesAsync(bool quietly)
+    {
         try
         {
             var found = await Gmail.AliasesAsync();
             if (found.Count > 0) { Aliases = found; Settings.Set("aliases", found); Signatures.ImportFromGmail(found); }
         }
-        catch { }
-        Status = null;
+        catch when (quietly) { }
     }
 
     static string Query(Mailbox box) => box switch
@@ -537,7 +592,7 @@ public sealed partial class MailStore
             var results = await Task.WhenAll(chunk.Select(async id =>
             {
                 try { return (id, thread: (MailThread?)await Gmail.ThreadAsync(id, false, me)); }
-                catch (GmailApi.GmailException e) when (e.IsNotFound) { return (id, thread: (MailThread?)null); }
+                catch (Exception e) when (IsNotFound(e)) { return (id, thread: (MailThread?)null); }
             }));
             foreach (var (id, fresh) in results)
             {
@@ -840,7 +895,8 @@ public sealed partial class MailStore
     Person Me(Message message)
     {
         var addressed = message.To.Concat(message.Cc ?? []).Select(p => p.Email.ToLowerInvariant()).ToHashSet();
-        var alias = Aliases.FirstOrDefault(a => addressed.Contains(a.Id)) ?? DefaultAlias;
+        var alias = Aliases.FirstOrDefault(a => addressed.Contains(a.Id))
+                    ?? Aliases.FirstOrDefault(a => MailAccount.Key(message.Id) is { Length: > 0 } key && AccountKeyOfAlias(a.Id) == key) ?? DefaultAlias;
         return alias != null ? new Person(alias.Name, alias.Email) : new Person("", Auth.Email ?? "");
     }
 
@@ -856,7 +912,7 @@ public sealed partial class MailStore
             try
             {
                 bool onCalendar;
-                try { onCalendar = await new CalendarApi(Auth).AnswerAsync(invite, answer); }
+                try { onCalendar = MailAccount.Key(message.Id).Length == 0 && await new CalendarApi(Auth).AnswerAsync(invite, answer); }
                 catch (GoogleAuth.AuthException e) when (e.Message.Contains("cancelled")) { return false; }   // backed out of Google's page
                 catch { onCalendar = false; }   // not on your Google Calendar, or Google said no: answer by email
                 if (!onCalendar) await EmailAnswerAsync(invite, answer, message);
@@ -890,7 +946,7 @@ public sealed partial class MailStore
             $"--{boundary}", "Content-Type: text/plain; charset=UTF-8", "", $"{who} has {verb} the invitation: {invite.Summary}",
             $"--{boundary}", "Content-Type: text/calendar; charset=UTF-8; method=REPLY", "", invite.Reply(answer, me),
             $"--{boundary}--", "");
-        await Gmail.SendRawAsync(raw);
+        await Gmail.SendRawAsync(raw, null, me.Email);
     }
 
     // Unsubscribe
@@ -954,7 +1010,7 @@ public sealed partial class MailStore
             $"From: {FromHeader(me)}", $"To: {address}", $"Subject: {GmailApi.EncodeHeader(Field("subject") ?? "unsubscribe")}",
             $"Message-ID: {NewMessageID(me)}", "MIME-Version: 1.0", "Content-Type: text/plain; charset=UTF-8", "",
             Field("body") ?? "unsubscribe", "");
-        await Gmail.SendRawAsync(raw);
+        await Gmail.SendRawAsync(raw, null, me.Email);
     }
 
     // Undo
@@ -1064,7 +1120,7 @@ public sealed partial class MailStore
     {
         public static Change Modify(string id, string[]? add = null, string[]? remove = null) => new("modify", id, add, remove);
 
-        public Task ApplyAsync(GmailApi gmail) => Kind switch
+        public Task ApplyAsync(MailHub gmail) => Kind switch
         {
             "modify" => gmail.ModifyAsync(Id, Add, Remove),
             "trash" => gmail.TrashAsync(Id),
@@ -1105,8 +1161,8 @@ public sealed partial class MailStore
                     Notify();
                     return false;
                 }
-                catch (GmailApi.GmailException e) when (e.IsNotFound) { /* already gone in Gmail */ }
-                catch (Exception error) { Error = error.Message; Notify(); }
+                catch (Exception e) when (IsNotFound(e)) { /* already gone in Gmail */ }
+                catch (Exception error) { Error = AccountError(waitingChanges[0].Id, error); Notify(); }
                 waitingChanges.RemoveAt(0);
                 Settings.Set("waitingChanges", waitingChanges);
             }

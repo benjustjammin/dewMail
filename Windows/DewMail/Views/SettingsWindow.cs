@@ -13,7 +13,7 @@ namespace DewMail.Views;
 
 /// Settings (the Mac's SettingsView): a sidebar of pages, each a column of grouped cards with a short note under each,
 /// in the app's own look. Changes take effect at once.
-public sealed class SettingsWindow : Window
+public sealed partial class SettingsWindow : Window
 {
     static SettingsWindow? open;
     readonly MailStore store;
@@ -106,9 +106,13 @@ public sealed class SettingsWindow : Window
         BuildSidebar();
         var offset = pageScroll.VerticalOffset;
         page.Children.Clear();
-        var title = Theme.Label(Pages.First(p => p.Id == id).Title, 22, FontWeights.Bold, display: true);
+        // An account's own page ("account:<key>") is under Account, with a way back.
+        var accountKey = id.StartsWith("account:") ? id["account:".Length..] : null;
+        if (accountKey != null) page.Children.Add(BackToAccounts());
+        var title = Theme.Label(accountKey != null ? AccountPageTitle(accountKey) : Pages.First(p => p.Id == id).Title, 22, FontWeights.Bold, display: true);
         title.Margin = new Thickness(4, 0, 0, 8);
         page.Children.Add(title);
+        if (accountKey != null) { AccountDetailPage(accountKey); pageScroll.ChangeView(null, offset, null, true); return; }
         switch (id)
         {
             case "account": AccountPage(); UpdatesGroup(); break;
@@ -128,7 +132,7 @@ public sealed class SettingsWindow : Window
         sidebar.Children.Clear();
         foreach (var (id, title, glyph) in Pages)
         {
-            var on = id == current;
+            var on = id == current || (id == "account" && current.StartsWith("account:"));
             var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, VerticalAlignment = VerticalAlignment.Center };
             row.Children.Add(Theme.Icon(glyph, 14, on ? Theme.Primary : Theme.Secondary));
             row.Children.Add(Theme.Label(title, 13, on ? FontWeights.Medium : FontWeights.Normal));
@@ -226,17 +230,7 @@ public sealed class SettingsWindow : Window
 
     void AccountPage()
     {
-        if (store.IsSignedIn)
-            Group("Google", null, Row("Signed in as", Theme.Label(store.Account ?? "Google account", 13, color: Theme.Secondary)),
-                Row("", Action("Sign Out", () => { store.SignOut(); Go(current); }, destructive: true)));
-        else
-            Group("Google", MailStore.SampleOnly ? "Sample mail only (started with --sample)." : "You're seeing sample mail until you sign in.",
-                Row("Not signed in", MailStore.SampleOnly ? null : Action("Sign in with Google", () => _ = SignInAsync())));
-
-        if (store.Aliases.Count > 0)
-            Group("Addresses", "From Gmail's \"Send mail as\". Replies go from the address the email was sent to; choose any of them as you write.",
-                store.Aliases.Select(a => (FrameworkElement)Row(a.Name.Length == 0 ? a.Email : a.Name,
-                    a.IsDefault ? Theme.Label("Default", 11.5, color: Theme.Secondary) : null, a.Name.Length == 0 ? null : a.Email)).ToArray());
+        AccountsGroup();
 
         var tracker = store.Tracker;
         var host = new TextBox { Text = tracker.Host, PlaceholderText = Tracker.DefaultHost, MinWidth = 260 };
@@ -369,18 +363,29 @@ public sealed class SettingsWindow : Window
             Choice("Undo send, archive and delete", new[] { 0, 5, 10, 20, 30 }.Select(s => (s, s == 0 ? "Off" : $"{s} seconds")), store.UndoSeconds,
                 v => store.UndoSeconds = v));
 
+        var note = Theme.Label("Signatures are with each account now: Settings › Account, then the account.", 11.5, color: Theme.Secondary);
+        note.TextWrapping = TextWrapping.Wrap;
+        note.Margin = new Thickness(6, 4, 6, 0);
+        page.Children.Add(Parts.Plain(note, () => Go("account")));
+    }
+
+    /// An account's signatures (its page): its own ones, which is its default, editing them, and new ones.
+    void SignaturesGroup(string key, string? accountEmail, bool canImport)
+    {
         var book = store.Signatures;
+        var mine = store.AccountSignatures(key);
+        var defaultID = store.AccountDefaultSignature(key);
         var rows = new List<FrameworkElement>();
-        if (book.All.Count == 0) rows.Add(Row("No signatures yet.", null));
-        foreach (var signature in book.All)
+        if (mine.Count == 0) rows.Add(Row("No signatures yet.", null));
+        foreach (var signature in mine)
         {
-            var isDefault = book.DefaultID == signature.Id;
+            var isDefault = defaultID == signature.Id;
             var row = new Grid { Padding = new Thickness(10, 8, 12, 8), ColumnSpacing = 10, MinHeight = 48 };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var tick = Parts.Plain(Theme.Icon(isDefault ? "" : "", 15, isDefault ? Theme.Blue : Theme.Secondary),
-                () => { book.MakeDefault(isDefault ? null : signature.Id); Go(current); }, isDefault ? "The default" : "Make the default");
+                () => { store.MakeDefaultSignature(isDefault ? null : signature.Id, key); Go(current); }, isDefault ? "The default" : "Make the default");
             tick.Width = 28;
             tick.VerticalAlignment = VerticalAlignment.Center;
             row.Children.Add(tick);
@@ -397,21 +402,21 @@ public sealed class SettingsWindow : Window
             row.Children.Add(buttons);
             rows.Add(row);
         }
-        Group("Signatures", "The ticked one goes on new emails (an address's own Gmail signature on emails from it). Pick another as you write. " +
-              "On the Mac, signatures sync through iCloud; on Windows they're kept on this PC.", rows.ToArray());
+        Group("Signatures", "The ticked one goes on new emails from this account (an address's own Gmail signature on emails from it). " +
+              "Pick another of its signatures as you write. On the Mac, signatures sync through iCloud; on Windows they're kept on this PC.", rows.ToArray());
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(2, 6, 0, 0) };
         var add = new DropDownButton { Content = "New Signature" };
         var menu = new MenuFlyout();
         var text = new MenuFlyoutItem { Text = "Text" };
-        text.Click += (_, _) => _ = EditSignatureAsync(new Signature { Name = $"Signature {book.All.Count + 1}", Text = "", Html = "" }, isNew: true);
+        text.Click += (_, _) => _ = EditSignatureAsync(new Signature { Name = $"Signature {mine.Count + 1}", Text = "", Html = "", Email = accountEmail }, isNew: true);
         var html = new MenuFlyoutItem { Text = "HTML" };
-        html.Click += (_, _) => _ = EditSignatureAsync(new Signature { Name = $"Signature {book.All.Count + 1}", Html = StarterHtml }, isNew: true);
+        html.Click += (_, _) => _ = EditSignatureAsync(new Signature { Name = $"Signature {mine.Count + 1}", Html = StarterHtml, Email = accountEmail }, isNew: true);
         menu.Items.Add(text);
         menu.Items.Add(html);
         add.Flyout = menu;
         actions.Children.Add(add);
-        if (store.IsSignedIn) actions.Children.Add(Action("Import from Gmail", () => _ = ImportAsync()));
+        if (store.IsSignedIn && canImport) actions.Children.Add(Action("Import from Gmail", () => _ = ImportAsync()));
         page.Children.Add(actions);
 
         async Task ImportAsync()

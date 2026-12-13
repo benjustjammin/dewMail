@@ -291,11 +291,17 @@ public sealed class ComposeView
         foreach (var alias in store.Aliases)
         {
             var item = new MenuFlyoutItem { Text = alias.Name.Length == 0 ? alias.Email : $"{alias.Name} <{alias.Email}>" };
+            // With several accounts, each address marked with its account's colour.
+            if (store.HasSeveralAccounts)
+                item.Icon = new FontIcon { Glyph = "", FontSize = 10,
+                    Foreground = new SolidColorBrush(AccountViews.ColorOf(store.AccountColorForKey(store.AccountKeyOfAlias(alias.Id)))) };
             item.Click += (_, _) =>
             {
+                var before = draft.From;
                 draft.From = alias.Id;
-                // An address's own signature comes with it.
-                if (store.Signatures.ForAddress(alias.Email) is { } own) draft.SignatureID = own.Id;
+                // Another account (or an address with its own signature): that one's default signature comes with it.
+                if (store.AccountKeyOfAlias(before) != store.AccountKeyOfAlias(alias.Id) || store.Signatures.ForAddress(alias.Email) != null)
+                    draft.SignatureID = store.DefaultSignature(alias.Id);
                 BuildFields();
                 BuildSignature();
                 store.DraftEdited();
@@ -557,7 +563,10 @@ public sealed class ComposeView
         signatureRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         signatureRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var signature = store.Signatures.Find(draft.SignatureID);
-        if (store.Signatures.All.Count > 0)
+        // Only the From account's own signatures (as on that account's page).
+        var choices = store.SignatureChoices(draft.From);
+        if (signature != null && !choices.Contains(signature)) choices.Insert(0, signature);
+        if (choices.Count > 0)
         {
             var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             label.Children.Add(Theme.Icon("", 11, Theme.Secondary));
@@ -572,7 +581,7 @@ public sealed class ComposeView
                 menu.Items.Add(item);
             }
             Choice("No signature", null);
-            foreach (var s in store.Signatures.All) Choice(s.Name, s.Id);
+            foreach (var s in choices) Choice(s.Name, s.Id);
             button.Flyout = menu;
             signatureRow.Children.Add(button);
         }

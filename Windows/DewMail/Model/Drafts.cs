@@ -104,6 +104,28 @@ public sealed class SignatureBook
 
     public Signature? Find(Guid? id) => All.FirstOrDefault(s => s.Id == id);
 
+    /// Other accounts' defaults, by their address ("none" for no signature).
+    public Dictionary<string, string> AccountDefaults { get; private set; } = Settings.Get<Dictionary<string, string>>("accountSignatures", []);
+
+    /// An account's signatures: ones made for its address (or imported from it). The main account also has the ones
+    /// made before accounts had their own.
+    public List<Signature> SignaturesFor(ISet<string> addresses, bool isMain) =>
+        All.Where(s => s.Email is { } email ? addresses.Contains(email.ToLowerInvariant()) : isMain).ToList();
+
+    /// Another account's default signature: the one you picked, else its own imported one.
+    public Guid? DefaultIDForAccount(string email)
+    {
+        if (AccountDefaults.TryGetValue(email.ToLowerInvariant(), out var chosen)) return Guid.TryParse(chosen, out var id) ? id : null;   // "none" → null
+        return ForAddress(email)?.Id;
+    }
+
+    public void MakeDefault(Guid? id, string forAccount)
+    {
+        AccountDefaults[forAccount.ToLowerInvariant()] = id?.ToString() ?? "none";
+        Store();
+    }
+
+
     public void Save(Signature signature)
     {
         var index = All.FindIndex(s => s.Id == signature.Id);
@@ -163,6 +185,7 @@ public sealed class SignatureBook
     {
         Settings.Set("signatures", All);
         Settings.Set("defaultSignature", DefaultID);
+        Settings.Set("accountSignatures", AccountDefaults);
     }
 }
 

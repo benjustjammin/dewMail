@@ -40,11 +40,40 @@ public sealed class GoogleAuth
 
     public static bool IsConfigured => OAuthClient.Value != null;
 
-    public string? Email { get; private set; } = Settings.Get<string?>("accountEmail", null);
+    /// nil: the main (Workspace) account. Otherwise another Google account added in Settings › Account, whose sign-in
+    /// is kept under its own ID (as the Mac does).
+    public string? AccountID { get; }
+
+    public GoogleAuth(string? account = null, string? email = null)
+    {
+        AccountID = account;
+        Email = account == null ? Settings.Get<string?>("accountEmail", null) : email;
+    }
+
+    public string? Email { get; private set; }
     string? accessToken;
     DateTimeOffset expiry = DateTimeOffset.MinValue;
 
-    public bool IsSignedIn => SecretStore.Read("refreshToken") != null;
+    string? RefreshToken => AccountID != null ? AccountSecrets.Read(AccountID) : SecretStore.Read("refreshToken");
+
+    void ForgetRefreshToken()
+    {
+        if (AccountID != null) AccountSecrets.Delete(AccountID); else SecretStore.Delete("refreshToken");
+    }
+
+    public bool IsSignedIn => RefreshToken != null;
+
+    /// Another Google account (a personal Gmail): Google's sign-in, letting you pick the account. Returns its address
+    /// and the token to keep.
+    public static async Task<(string Email, string RefreshToken)> SignInAnotherAsync(CancellationToken cancel = default)
+    {
+        var auth = new GoogleAuth("new");
+        var tokens = await auth.AuthorizeAsync(Scopes, cancel, ownSignIn: false, selectAccount: true);
+        var refresh = tokens["refresh_token"]?.GetValue<string>()
+                      ?? throw new AuthException("Google didn't allow offline access. Try signing in again.");
+        var email = tokens["id_token"]?.GetValue<string>() is { } idToken ? EmailInIDToken(idToken) : null;
+        return (email ?? throw new AuthException("Google didn't say which account that was."), refresh);
+    }
 
     public sealed class AuthException(string message) : Exception(message);
 
@@ -102,13 +131,14 @@ public sealed class GoogleAuth
     public async Task<string> TokenAsync()
     {
         if (accessToken != null && expiry - DateTimeOffset.Now > TimeSpan.FromSeconds(60)) return accessToken;
-        var refresh = SecretStore.Read("refreshToken") ?? throw new AuthException("Sign in to your Google account.");
+        var refresh = RefreshToken ?? throw new AuthException(AccountID == null
+            ? "Sign in to your Google account." : $"Sign in to {Email ?? "this Google account"} again (Settings › Account).");
         Store(await TokenRequestAsync(new() { ["refresh_token"] = refresh, ["grant_type"] = "refresh_token" }));
         return accessToken!;
     }
 
     /// Google's sign-in page in the browser, then the code swapped for tokens.
-    async Task<JsonNode> AuthorizeAsync(string scopes, CancellationToken cancel, bool ownSignIn = true)
+    async Task<JsonNode> AuthorizeAsync(string scopes, CancellationToken cancel, bool ownSignIn = true, bool selectAccount = false)
     {
         var client = OAuthClient.Value ?? throw new AuthException(
             "Dew Mail needs a Google OAuth client (Desktop app). Put its oauth.json beside DewMail.exe.");
@@ -123,9 +153,9 @@ public sealed class GoogleAuth
         {
             ["client_id"] = client.Id, ["redirect_uri"] = redirect, ["response_type"] = "code", ["scope"] = scopes,
             ["code_challenge"] = challenge, ["code_challenge_method"] = "S256", ["access_type"] = "offline",
-            ["prompt"] = "consent", ["state"] = state,
+            ["prompt"] = selectAccount ? "select_account consent" : "consent", ["state"] = state,
         };
-        if (Email != null) query["login_hint"] = Email;
+        if (Email != null && !selectAccount) query["login_hint"] = Email;
         var url = "https://accounts.google.com/o/oauth2/v2/auth?" + FormEncode(query);
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
 
@@ -184,7 +214,7 @@ public sealed class GoogleAuth
         if (!response.IsSuccessStatusCode)
         {
             if (ownSignIn && response.StatusCode == HttpStatusCode.BadRequest && fields["grant_type"] == "refresh_token")
-                SecretStore.Delete("refreshToken");   // revoked: sign in again
+                ForgetRefreshToken();   // revoked: sign in again
             throw new AuthException(JsonNode.Parse(text)?["error_description"]?.GetValue<string>() ?? "Google sign-in failed.");
         }
         return JsonNode.Parse(text)!;
@@ -194,7 +224,7 @@ public sealed class GoogleAuth
     {
         accessToken = tokens["access_token"]!.GetValue<string>();
         expiry = DateTimeOffset.Now.AddSeconds(tokens["expires_in"]?.GetValue<double>() ?? 3600);
-        if (tokens["scope"]?.GetValue<string>() is { } scope) Settings.Set("grantedScope", scope);
+        if (AccountID == null && tokens["scope"]?.GetValue<string>() is { } scope) Settings.Set("grantedScope", scope);
     }
 
     static string? EmailInIDToken(string token)

@@ -89,6 +89,8 @@ the Mac's download link (the latest release) is never a Windows one. Installed c
 download it quietly and use it the next time they open (Settings → Account → Check for Updates does it now). Without
 `-Publish` it only packs, into `Windows/Releases`. `Windows/install.ps1` is a by-hand install for quick local builds.
 
-Set the tracking server and its key in Settings → Account. It does what the Mac does, apart from picking several emails
+Set the tracking server and its key in Settings → Account, and add more accounts there (other Google accounts, iCloud
+with an app-specific password, or any IMAP/SMTP mailbox); Windows keeps its own list in `%LOCALAPPDATA%\DewMail` and the
+passwords in Credential Manager, so accounts are added on each PC (`--sample` shows two made-up ones). It does what the Mac does, apart from picking several emails
 at once, applying labels and swipes (still to come), and what Windows has no equivalent for (Handoff, Spotlight,
 Contacts).

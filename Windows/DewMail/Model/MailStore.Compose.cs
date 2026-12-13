@@ -64,7 +64,8 @@ public sealed partial class MailStore
 
     Draft NewDraft(MailThread? thread, bool all, Message? message)
     {
-        var draft = new Draft { Track = TrackByDefault, From = DefaultAlias?.Id };
+        // A new email starts from the account you're looking at; a reply goes from its conversation's account.
+        var draft = new Draft { Track = TrackByDefault, From = NewEmailAlias?.Id };
         if (thread != null)
         {
             draft.ReplyTo = thread;
@@ -86,13 +87,10 @@ public sealed partial class MailStore
                 draft.Cc = string.Join(", ", cc.Select(GmailApi.AddressText));
             }
             draft.Subject = thread.Subject.StartsWith("re:", StringComparison.OrdinalIgnoreCase) ? thread.Subject : "Re: " + thread.Subject;
-            var addressed = thread.Messages.Where(m => !m.IsFromMe).SelectMany(m => m.To).Select(p => p.Email.ToLowerInvariant()).ToHashSet();
-            if (Aliases.FirstOrDefault(a => addressed.Contains(a.Id)) is { } alias) draft.From = alias.Id;
+            draft.From = ReplyAlias(thread, message)?.Id ?? draft.From;
         }
-        // Your default signature from your main address; an alias's own (imported) signature from that alias.
-        draft.SignatureID = draft.From != DefaultAlias?.Id
-            ? (draft.From != null ? Signatures.ForAddress(draft.From)?.Id : null) ?? Signatures.DefaultID
-            : Signatures.DefaultID;
+        // The address's account's default signature (an alias's own imported one from that alias).
+        draft.SignatureID = DefaultSignature(draft.From);
         return draft;
     }
 
@@ -122,9 +120,8 @@ public sealed partial class MailStore
         if (!thread.IsLoaded) await LoadAsync(thread.Id);
         var current = Find(thread.Id) ?? thread;
         if (Draft is { IsEmpty: false }) CloseDraft();
-        var draft = new Draft { Track = TrackByDefault, ForwardOf = current, From = DefaultAlias?.Id, SignatureID = Signatures.DefaultID };
-        var addressed = current.Messages.Where(m => !m.IsFromMe).SelectMany(m => m.To).Select(p => p.Email.ToLowerInvariant()).ToHashSet();
-        if (Aliases.FirstOrDefault(a => addressed.Contains(a.Id)) is { } alias) draft.From = alias.Id;
+        var draft = new Draft { Track = TrackByDefault, ForwardOf = current, From = ReplyAlias(current, null)?.Id ?? NewEmailAlias?.Id };
+        draft.SignatureID = DefaultSignature(draft.From);
         draft.Subject = current.Subject.StartsWith("fwd:", StringComparison.OrdinalIgnoreCase) ? current.Subject : "Fwd: " + current.Subject;
         foreach (var file in current.Latest.Attachments.Where(a => a.ContentID == null))
         {
@@ -238,17 +235,24 @@ public sealed partial class MailStore
             var (raw, _) = await PrepareAsync(draft, forDraft: true);
             if ((draft.GmailDraftID ?? lastSavedDraftID) is { } id)
             {
-                await Gmail.UpdateDraftAsync(id, raw, draft.ReplyTo?.Id);
-                return id;
+                // A draft whose From moved to another account is made again there (a new ID).
+                var saved = await Gmail.UpdateDraftAsync(id, raw, draft.ReplyTo?.Id, draft.From);
+                if (saved != id)
+                {
+                    DraftList.RemoveAll(d => d.Id == id);
+                    if (lastSavedDraftID == id) lastSavedDraftID = saved;
+                    draft.GmailDraftID = saved;
+                }
+                return saved;
             }
-            var created = await Gmail.CreateDraftAsync(raw, draft.ReplyTo?.Id);
+            var created = await Gmail.CreateDraftAsync(raw, draft.ReplyTo?.Id, draft.From);
             lastSavedDraftID = created;
             draft.GmailDraftID = created;
             return created;
         }
         catch (Exception error)
         {
-            Status = "Couldn't save the draft to Gmail: " + error.Message;
+            Status = $"Couldn't save the draft to {AccountTitle(AccountKeyOfAlias(draft.From))}: " + error.Message;
             Notify();
             return null;
         }
@@ -302,7 +306,9 @@ public sealed partial class MailStore
                 SignatureID = Guid.TryParse(settings.GetValueOrDefault("signature"), out var signature) ? signature : null,
             };
             var fromEmail = (settings.GetValueOrDefault("from") ?? GmailApi.Person(fetched.From).Email).ToLowerInvariant();
-            draft.From = Aliases.FirstOrDefault(a => a.Id == fromEmail)?.Id ?? DefaultAlias?.Id;
+            var key = MailAccount.Key(fetched.Id);
+            draft.From = Aliases.FirstOrDefault(a => a.Id == fromEmail)?.Id
+                         ?? Aliases.FirstOrDefault(a => AccountKeyOfAlias(a.Id) == key && key.Length > 0)?.Id ?? DefaultAlias?.Id;
             // A reply (Dew Mail says so, or it's a draft in a conversation that has emails of its own).
             if (fetched.ThreadID is { } threadID)
             {
@@ -464,13 +470,13 @@ public sealed partial class MailStore
         {
             if (TracksEachPerson(draft)) return await DeliverPerPersonAsync(draft);
             var (raw, trackID) = await PrepareAsync(draft);
-            var sent = await Gmail.SendRawAsync(raw, draft.ReplyTo?.Id);
+            var sent = await Gmail.SendRawAsync(raw, draft.ReplyTo?.Id, draft.From);
             if (trackID != null) Tracker.Remember(sent.Message, sent.Thread, trackID, draft.Notify, draft.Subject, Names(draft.To));
             await FinishedWithDraftAsync(draft);
             await ArrivedAsync(sent.Thread);
             return null;
         }
-        catch (Exception error) { return error.Message; }
+        catch (Exception error) { return HasSeveralAccounts ? $"Couldn't send from {AccountTitle(AccountKeyOfAlias(draft.From))}: {error.Message}" : error.Message; }
     }
 
     // Tracking each person
@@ -481,11 +487,11 @@ public sealed partial class MailStore
     /// A tracked email to more than one person goes as one copy each (same To, Cc and Message-ID; each with its own
     /// tracking image) so each person's opens show separately.
     public bool TracksEachPerson(Draft draft) =>
-        draft.Track && IsSignedIn && HasFullMailAccess && PeopleIn(draft.To).Count + PeopleIn(draft.Cc).Count > 1;
+        draft.Track && IsSignedIn && (HasFullMailAccess || Gmail.SendsFromOtherAccount(draft.From)) && PeopleIn(draft.To).Count + PeopleIn(draft.Cc).Count > 1;
 
     /// Whether a tracked group email could be tracked per person if you signed in again (for a hint in compose).
     public bool CouldTrackEachPerson(Draft draft) =>
-        draft.Track && IsSignedIn && !HasFullMailAccess && PeopleIn(draft.To).Count + PeopleIn(draft.Cc).Count > 1;
+        draft.Track && IsSignedIn && !HasFullMailAccess && !Gmail.SendsFromOtherAccount(draft.From) && PeopleIn(draft.To).Count + PeopleIn(draft.Cc).Count > 1;
 
     async Task<string?> DeliverPerPersonAsync(Draft draft)
     {
@@ -508,13 +514,14 @@ public sealed partial class MailStore
             copies.Add((raw, group.Emails));
             people.Add(new Tracker.Copy(trackID, group.Name, string.Join(", ", group.Emails)));
         }
-        await GmailSmtp.SendAsync(copies, from.Email, Auth.Email ?? from.Email, await Auth.TokenAsync());
-        // Gmail files one copy in Sent (they share a Message-ID): find it to show the tracking on.
+        if (Gmail.SendsFromOtherAccount(from.Email)) await Gmail.SendCopiesAsync(copies, from.Email);
+        else await GmailSmtp.SendAsync(copies, from.Email, Auth.Email ?? from.Email, await Auth.TokenAsync());
+        // One copy is filed in Sent (they share a Message-ID): find it to show the tracking on.
         (string Id, string Thread)? sent = null;
         for (var attempt = 0; attempt < 8 && sent == null; attempt++)
         {
             if (attempt > 0) await Task.Delay(1000);
-            try { sent = (await Gmail.MessagesAsync("rfc822msgid:" + messageID.Trim('<', '>'))).Cast<(string, string)?>().FirstOrDefault(); } catch { }
+            try { sent = (await Gmail.MessagesAsync("rfc822msgid:" + messageID.Trim('<', '>'), from.Email)).Cast<(string, string)?>().FirstOrDefault(); } catch { }
         }
         await FinishedWithDraftAsync(draft);
         if (sent is { } found)
@@ -551,11 +558,8 @@ public sealed partial class MailStore
                 var (raw, trackID) = await PrepareAsync(draft, sendAt: date);
                 string id;
                 if ((draft.GmailDraftID ?? lastSavedDraftID) is { } existing)
-                {
-                    await Gmail.UpdateDraftAsync(existing, raw, draft.ReplyTo?.Id);   // the same draft, now scheduled
-                    id = existing;
-                }
-                else id = await Gmail.CreateDraftAsync(raw, draft.ReplyTo?.Id);
+                    id = await Gmail.UpdateDraftAsync(existing, raw, draft.ReplyTo?.Id, draft.From);   // the same draft, now scheduled
+                else id = await Gmail.CreateDraftAsync(raw, draft.ReplyTo?.Id, draft.From);
                 await FinishedWithDraftAsync(draft, keep: id);   // any other copies of this reply go
                 DraftList.RemoveAll(d => d.Id == id);
                 item = new ScheduledEmail(id, date, draft.To, draft.Subject, draft.ReplyTo?.Id, trackID, draft.Notify);
@@ -600,7 +604,7 @@ public sealed partial class MailStore
             Scheduled.RemoveAll(s => s.Id == item.Id);
             await ArrivedAsync(sent.Thread);
         }
-        catch (GmailApi.GmailException e) when (e.IsNotFound) { Scheduled.RemoveAll(s => s.Id == item.Id); }
+        catch (Exception e) when (IsNotFound(e)) { Scheduled.RemoveAll(s => s.Id == item.Id); }
         catch (Exception error) { Status = $"A scheduled email couldn't be sent yet ({error.Message}); trying again shortly"; }
         Notify();
     }
