@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 2.0 (46)</title>
+      <sparkle:version>46</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>The inbox keeps a sensible width beside an open email, and the mailbox tabs show as icons when there isn&#x27;t room for their names.</description>
+      <pubDate>Tue, 15 Dec 2026 16:15:30 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v2.0-46/DewMail.dmg" sparkle:edSignature="gBZMAcMauKL/J+l8tJ2d6mcQH78YqF0lQydIgj16toqX4a0YdoEgatlKha66saMyZ4aNTM4yimRhHqVUSBK+Bg==" length="3317278" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 2.0 (45)</title>
       <sparkle:version>45</sparkle:version>
       <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
