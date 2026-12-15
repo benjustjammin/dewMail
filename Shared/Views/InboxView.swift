@@ -320,23 +320,35 @@ struct MailboxTabs: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
+        // With their names when they fit; else just their icons (names on hover), never names cut to "…".
+        ViewThatFits(in: .horizontal) {
+            tabs(named: true)
+            tabs(named: false)
+        }
+    }
+
+    private func tabs(named: Bool) -> some View {
         HStack(spacing: 2) {
             ForEach(Mailbox.allCases) { box in
                 let selected = store.mailbox == box
                 let count = box == .inbox ? store.unreadCount : 0
                 Button { store.show(box) } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: selected ? box.symbol + ".fill" : box.symbol).font(.dm(size: 12))
-                        Text(box.title)
+                        Image(systemName: selected ? box.symbol + ".fill" : box.symbol).font(.dm(size: named ? 12 : 13))
+                        if named { Text(box.title) }
                         if count > 0 { Text("\(count)").foregroundStyle(.secondary).monospacedDigit() }
                     }
                     .font(.dm(size: 13, weight: selected ? .medium : .regular))
-                    .padding(.horizontal, 11)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, named ? 11 : 9)
                     .frame(height: 28)
                     .background(selected ? Color.primary.opacity(0.08) : .clear, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .help(box.title)
+                .accessibilityLabel(count > 0 ? "\(box.title), \(count) unread" : box.title)
             }
         }
     }

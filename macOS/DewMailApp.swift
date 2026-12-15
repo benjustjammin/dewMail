@@ -158,12 +158,15 @@ extension MailWindow {
     /// The conversation pane's width in a window this wide: the one you dragged to, or automatic.
     func paneWidth(in window: CGFloat) -> CGFloat {
         if paneWidth > 0 { return clampPane(paneWidth, in: window) }
-        return min(max(window * 0.5, 440), window - 360, ThreadView.readingWidth)
+        return min(max(window * 0.5, 440), window - Self.listMinimum, ThreadView.readingWidth)
     }
 
-    /// At least 440 for the email, and at least 360 left for the list.
+    /// The narrowest the list gets beside an open email (room for its header, with the mailboxes as icons).
+    static let listMinimum: CGFloat = 420
+
+    /// At least 440 for the email, and at least `listMinimum` left for the list.
     func clampPane(_ width: Double, in window: CGFloat) -> Double {
-        min(max(width, 440), max(Double(window) - 360, 440))
+        min(max(width, 440), max(Double(window - Self.listMinimum), 440))
     }
 
     /// Two-finger swipes over an email (the trackpad's sideways scroll) swipe it; Esc closes the open email and goes
