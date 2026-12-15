@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 2.0 (45)</title>
+      <sparkle:version>45</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Steadier syncing with several accounts: one account having trouble no longer stops the others updating, tracking updates every time, and Dew Mail opens with your newest emails.</description>
+      <pubDate>Tue, 15 Dec 2026 15:16:38 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v2.0-45/DewMail.dmg" sparkle:edSignature="aJ8E3NyYMV5s53dpjnNWGA+HkbvdrX4l8TtqM6Clnppw+TvshfVyOH54Lwe32laQxnPblEkMQzJSs+4XTFl4BQ==" length="3315117" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 2.0 (44)</title>
       <sparkle:version>44</sparkle:version>
       <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
