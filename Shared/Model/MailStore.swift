@@ -841,13 +841,18 @@ final class MailStore {
         guard isSignedIn, !isLoading, Date() >= backoffUntil else { return }
         isLoading = true
         defer { isLoading = false }
-        // What you did offline goes first; until it has, Gmail's older state would undo it on screen.
-        guard await sendWaitingChanges() else { return }
+        // What you did offline goes first. One an account can't take yet waits; that conversation is left as it is
+        // on screen (the server's older state would undo it), and the rest carry on.
+        await sendWaitingChanges()
+        let pending = Set(waitingChanges.map(\.id))
+        // Tracking news (the dew drops) comes from the Dew server, whatever happens with the mail.
+        defer { Task { await tracker.refresh(); applyTracking() } }
         do {
             if let historyID, !threads.isEmpty {
                 do {
                     let (changed, latest) = try await gmail.changes(since: historyID)
-                    try await fetch(Array(changed))
+                    // With ones that couldn't be fetched last time.
+                    try await fetch(Array(changed.union(refetch).subtracting(pending)))
                     self.historyID = latest
                 } catch GmailAPI.GmailError.historyExpired {
                     try await fullLoad()
@@ -869,8 +874,6 @@ final class MailStore {
             let query = searchText.trimmingCharacters(in: .whitespaces)
             if !query.isEmpty, !isSearching { Task { await search(query) } }
             saveCache()
-            await tracker.refresh()
-            applyTracking()
             if let selected, !selected.isLoaded { await load(selected.id) }
         } catch GmailAPI.GmailError.busy {
             backoffUntil = Date().addingTimeInterval(60)   // Gmail's limits are per minute
@@ -1076,20 +1079,42 @@ final class MailStore {
 
     /// Fetches conversations' headers (five at a time) and merges them in, keeping text already loaded where nothing
     /// new arrived. Ones that no longer exist are dropped.
+    /// Conversations a refresh couldn't fetch (an account unreachable for a moment, or Gmail asking to slow down):
+    /// fetched with the next one, so nothing that changed is missed.
+    @ObservationIgnored private var refetch: Set<String> = []
+
+    /// Fetches conversations (five at a time). One that can't be fetched just now waits for the next refresh rather
+    /// than stopping the others; only when none could be (no connection at all) does it throw.
     private func fetch(_ ids: [String]) async throws {
         let me = myAddresses
+        var fetched = 0
+        var firstFailure: Error?
         for chunk in stride(from: 0, to: ids.count, by: 5).map({ Array(ids[$0..<min($0 + 5, ids.count)]) }) {
-            let results = try await withThrowingTaskGroup(of: (String, MailThread?).self) { group in
+            let results = await withTaskGroup(of: (String, Result<MailThread?, Error>).self) { group in
                 for id in chunk {
                     group.addTask { @MainActor in
-                        do { return (id, try await self.gmail.thread(id, full: false, me: me)) }
-                        catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") { return (id, nil) }
-                        catch IMAPMailbox.MailboxError.notFound { return (id, nil) }
+                        do { return (id, .success(try await self.gmail.thread(id, full: false, me: me))) }
+                        catch GoogleAuth.AuthError.google(let message) where message.localizedCaseInsensitiveContains("not found") { return (id, .success(nil)) }
+                        catch IMAPMailbox.MailboxError.notFound { return (id, .success(nil)) }
+                        catch { return (id, .failure(error)) }
                     }
                 }
-                return try await group.reduce(into: []) { $0.append($1) }
+                return await group.reduce(into: []) { $0.append($1) }
             }
-            for (id, fresh) in results {
+            for (id, result) in results {
+                let fresh: MailThread?
+                switch result {
+                case .success(let thread):
+                    fresh = thread
+                    fetched += 1
+                    refetch.remove(id)
+                case .failure(let error):
+                    refetch.insert(id)
+                    firstFailure = firstFailure ?? error
+                    let key = MailAccount.key(of: id)
+                    TapLog.mail("\(key.isEmpty ? "main" : key): couldn't fetch a conversation: \(TapLog.describe(error))")
+                    continue
+                }
                 guard let fresh else { threads.removeAll { $0.id == id }; spotlight.remove([id]); continue }
                 if let index = threads.firstIndex(where: { $0.id == id }) {
                     let known = threads[index]
@@ -1107,6 +1132,7 @@ final class MailStore {
                 }
             }
         }
+        if fetched == 0, let firstFailure { throw firstFailure }
     }
 
     /// Puts each tracked sent message's news on it.
@@ -2608,7 +2634,10 @@ final class MailStore {
     /// which are fetched again when you open one).
     private func saveCache() {
         guard isSignedIn else { return }
-        let light = threads.prefix(300).map { thread -> MailThread in
+        // Every inbox and starred conversation (what shows first), then the newest of the rest, up to 600.
+        let first = threads.filter { !$0.isArchived || $0.isStarred }.sorted { $0.date > $1.date }
+        let rest = threads.filter { $0.isArchived && !$0.isStarred }.sorted { $0.date > $1.date }
+        let light = (first + rest).prefix(600).map { thread -> MailThread in
             var thread = thread
             if thread.messages.contains(where: { $0.html != nil || $0.attachments.contains { $0.data != nil } }) { thread.isLoaded = false }
             thread.messages = thread.messages.map { message in
