@@ -97,7 +97,9 @@ DB.execute("CREATE TABLE IF NOT EXISTS watches (key TEXT PRIMARY KEY, kind TEXT 
 LOCK = threading.Lock()   # one connection shared by the request threads
 GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
 ID = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
-GMAIL_ID = re.compile(r"^[A-Za-z0-9_-]{6,128}$")
+# A sent email's (or conversation's) ID as the app names it: Gmail's own for the main account; "~<account>~…" for the
+# others ("~ab12cd~m~3fv7ya18hlxxh" in iCloud, "~ab12cd~1a26…" in another Google account).
+GMAIL_ID = re.compile(r"^[A-Za-z0-9_~-]{6,160}$")
 STATUS = {"sent": 0, "delivered": 1, "opened": 2, "clicked": 3}
 
 
@@ -908,15 +910,22 @@ class Handler(BaseHTTPRequestHandler):
                     DB.execute("BEGIN")
                     try:
                         now = time.time()
+                        skipped = 0
                         for item in items:
-                            store_tracked(item if isinstance(item, dict) else {}, now)
+                            # One that isn't a record is left out (and said so), not the reason the rest are refused:
+                            # the app sends what's waiting together, and would otherwise send the same batch forever.
+                            try:
+                                store_tracked(item if isinstance(item, dict) else {}, now)
+                            except ValueError:
+                                skipped += 1
+                                print("tracked: left out", str(item.get("message") if isinstance(item, dict) else item)[:80])
                         DB.execute("COMMIT")
                     except Exception:
                         DB.execute("ROLLBACK")
                         raise
             except ValueError:
                 return self.send(400, b'{"error":"bad request"}')
-            return self.send(200, json.dumps({"ok": True, "saved": len(items)}).encode())
+            return self.send(200, json.dumps({"ok": True, "saved": len(items) - skipped, "skipped": skipped}).encode())
         if self.path == "/v1/devices":
             token, env = str(body.get("token", "")).lower(), body.get("env")
             if not TOKEN.match(token) or env not in ("sandbox", "production"):
