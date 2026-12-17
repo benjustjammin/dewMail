@@ -154,6 +154,9 @@ actor IMAPClient {
     private(set) var capabilities: Set<String> = []
     private(set) var selected: String?
     private var selectedReadOnly = false
+    /// The folder last opened, kept when the connection is dropped, so a command that needs one open can reopen it
+    /// on a fresh connection (another task can drop the connection between a `use(_:)` and its command).
+    private var lastFolder: (path: String, readOnly: Bool)?
 
     init(_ login: Login) { self.login = login }
 
@@ -210,17 +213,33 @@ actor IMAPClient {
     /// than a close). The server saying no (a tagged NO or BAD) isn't a connection problem and isn't retried.
     @discardableResult
     func run(_ parts: [Part]) async throws -> [Data] {
-        let folder = selected
+        let needsFolder = Self.needsFolder(parts)
         do {
             try await connect()
+            try await reopenIfNeeded(needsFolder)
             return try await command(parts)
         } catch let error where !(error is IMAPError) {
             TapLog.mail("\(login.host): connection lost (\(TapLog.describe(error))); connecting again")
             drop()
             try await connect()
-            if let folder { _ = try await select(folder) }
+            try await reopenIfNeeded(needsFolder)
             return try await command(parts)
         }
+    }
+
+    /// On a fresh connection, reopens the folder a command was meant for.
+    private func reopenIfNeeded(_ needsFolder: Bool) async throws {
+        guard needsFolder, selected == nil, let lastFolder else { return }
+        try await select(lastFolder.path, readOnly: lastFolder.readOnly)
+    }
+
+    /// Commands that only work with a folder open.
+    private static func needsFolder(_ parts: [Part]) -> Bool {
+        guard case .text(let first)? = parts.first else { return false }
+        let word = first.uppercased()
+        return word.hasPrefix("UID ") || word.hasPrefix("FETCH") || word.hasPrefix("STORE") || word.hasPrefix("SEARCH")
+            || word.hasPrefix("COPY") || word.hasPrefix("MOVE") || word.hasPrefix("EXPUNGE") || word.hasPrefix("CLOSE")
+            || word.hasPrefix("CHECK") || word.hasPrefix("IDLE")
     }
 
     /// Forgets the connection (the next command makes a fresh one): it's gone, or may have (back from the background).
@@ -334,6 +353,7 @@ actor IMAPClient {
                                    .text(capabilities.contains("CONDSTORE") ? " (CONDSTORE)" : "")])
         selected = folder
         selectedReadOnly = readOnly
+        lastFolder = (folder, readOnly)
         var state = FolderState()
         for line in lines {
             let text = String(decoding: line, as: UTF8.self)
