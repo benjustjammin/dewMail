@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 2.0 (48)</title>
+      <sparkle:version>48</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>Focus: a Focus that changed while Dew Mail was closed now applies as soon as it opens.</description>
+      <pubDate>Thu, 17 Dec 2026 11:08:07 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v2.0-48/DewMail.dmg" sparkle:edSignature="sbtsZWqPNJB4RbmGHetarFFdnIY7nahPCER9Xe1Ufu2L4TvDGlRCYPBRqdR24/TmP7939CSaibI7dz1iwZqMBg==" length="3319532" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 2.0 (47)</title>
       <sparkle:version>47</sparkle:version>
       <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
