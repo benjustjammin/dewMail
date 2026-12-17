@@ -4,6 +4,16 @@
     <title>Dew Mail</title>
     <link>https://github.com/benjustjammin/dewMail</link>
     <item>
+      <title>Dew Mail 2.0 (47)</title>
+      <sparkle:version>47</sparkle:version>
+      <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.4</sparkle:minimumSystemVersion>
+      <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+      <description>iCloud: a refresh interrupted by a dropped connection no longer fails with &quot;Please select a mailbox first&quot;.</description>
+      <pubDate>Thu, 17 Dec 2026 10:51:14 -0000</pubDate>
+      <enclosure url="https://github.com/benjustjammin/dewMail/releases/download/v2.0-47/DewMail.dmg" sparkle:edSignature="tKq0mvi5Jz8ewRu8Wi1ZiYI88R7iNg3mRN6bp6ZN/T9eIb5H4oqBGQIa7P+NvniY/7dVrF4HZgjMwz1kx0ncAg==" length="3317520" type="application/octet-stream"/>
+    </item>
+    <item>
       <title>Dew Mail 2.0 (46)</title>
       <sparkle:version>46</sparkle:version>
       <sparkle:shortVersionString>2.0</sparkle:shortVersionString>
