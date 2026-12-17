@@ -136,13 +136,17 @@ struct MailWindow: View {
         .onAppear {
             // The window shouldn't open typing into search (it's the first text field); ⌘K or a click puts you there.
             DispatchQueue.main.async { searchFocused = false; NSApp.keyWindow?.makeFirstResponder(nil) }
+            Task { await store.checkFocus() }   // the Focus may have changed while Dew Mail was closed
             AppIconChoice.current.apply()   // the Dock shows the chosen icon (and the Dock plug-in learns it)
             AppearanceChoice.current.apply()   // light, dark or as the system is
             if UserDefaults.standard.bool(forKey: "DewMailSettings") { openSettings() }   // debug: screenshots
             if let id = UserDefaults.standard.string(forKey: "DewMailPopOut") { openWindow(id: "conversation", value: id) }   // debug
         }
         .onChange(of: store.unreadCount) { store.updateBadge() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in store.lookedAtInbox() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.lookedAtInbox()
+            Task { await store.checkFocus() }   // in case the system didn't tell the filter of a change
+        }
         .overlay(alignment: .bottom) { UndoBar().padding(.bottom, 18) }
         .animation(.snappy(duration: 0.2), value: store.pending.count)
         .onChange(of: store.isComposing, initial: true) {
